@@ -1,10 +1,10 @@
 # Vendored contract schemas
 
-`schema/` holds copies of the JSON Schema artifacts for the twenty-nine wire
+`schema/` holds copies of the JSON Schema artifacts for the thirty wire
 messages the bridge speaks: the handshake (hello, hello_ok, hello_error,
 ping, pong), configuration and introspection (config, config_applied,
 introspect_request, introspect, type_request, type_definitions), telemetry
-(datapoint, datapoint_dropped), link state (link_mode), jobs (invoke, cancel, cancel_result,
+(datapoint, datapoint_dropped), link state (link_mode, failsafe_watchdog), jobs (invoke, cancel, cancel_result,
 publish, job_update, job_lost, job_query, job_status), cameras (snapshot
 [binary frame header], camera_start, camera_stop, camera_state) and assets
 (assets_available, asset_request, asset_progress).
@@ -18,6 +18,8 @@ cloud can ask about a specific job while connected instead of guessing;
 `CancelGoal` return code, correlated by the `request_id` `cancel` now
 carries. `datapoint_dropped` is the newest: the report of a datapoint value
 the bridge did not send because its frame was over `BRIDGE_FRAME_MAX_BYTES`.
+`failsafe_watchdog` is the state of the watchdog that sends a publisher's
+failsafe, once after `hello_ok` and on every change.
 
 The count and the list are both here on purpose, and they have to agree: the
 list said twenty-four and named twenty-four while twenty-five files sat in the
@@ -95,7 +97,7 @@ embeds the whole `robot-config-doc` tree (and everything nested under it,
 `bridge-type-definitions` embed the graph/field-tree shapes.
 
 **`schema-outgoing/` is a second copy of exactly
-sixteen of the twenty-nine — the ones `protocol.py` sends, never
+seventeen of the thirty — the ones `protocol.py` sends, never
 receives — in zod's *output* mode instead of `schema/`'s input mode.**
 Input mode is the right description of the wire contract (a `.default()`ed
 field reads optional, matching the real cloud's own lenient `zod.parse()`),
@@ -106,7 +108,7 @@ required and keeps `additionalProperties: false`, so `schemas.py`'s
 `validate_frame` checks an outgoing frame (`OUTGOING_FRAME_NAMES`) against
 this stricter copy by default, catching a missing or misspelled field here
 instead of letting it reach the cloud's own parser, which would just
-silently drop it. `schema/`'s copies of the same sixteen stay in service
+silently drop it. `schema/`'s copies of the same seventeen stay in service
 too, for the rarer test that deliberately proves what the *contract*
 tolerates rather than what this bridge's own serializer produces
 (`strict=False`).
@@ -132,9 +134,10 @@ The newest release when the contracts change of fleetless/fleetless#1262
 Every other vendored file is byte-identical, `schema-outgoing/` included.
 Nothing else that changed from 19.0.0 to 19.3.0 touched a file the bridge
 vendors. 19.1.0's `introspection-response` change (fleetless/fleetless#1221)
-is a REST schema this directory does not carry. 19.3.0's new
-`bridge-failsafe-watchdog` frame (fleetless/fleetless#1124) is not vendored
-either: this bridge does not send it yet.
+is a REST schema this directory does not carry. `bridge-failsafe-watchdog`, in both
+directories, is the one exception: it comes from 18.3.0-next.1, a prerelease of
+the contracts change of fleetless/fleetless#1124, until that change's release is
+vendored.
 
 `test/test_contracts_sync.py` compares these copies against a real
 `@fleetless/contracts` package when `FLEETLESS_CONTRACTS_DIR` names one — a
