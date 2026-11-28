@@ -60,7 +60,7 @@ bridge sends (1.5 MiB against the cloud's 2 MiB socket limit). `protocol.py`
 reads it; every frame that can grow past it is shaped to fit, and the writer
 refuses the rest.
 
-Since 19.1.0-next.2 it carries `ROBOT_DATAPOINT_FIELDS`, the datapoint fields
+Since 19.1.0 it carries `ROBOT_DATAPOINT_FIELDS`, the datapoint fields
 the bridge acts on, which the cloud pushes a publish for. Nothing in the
 running bridge reads it: `test_ros_runtime.py` checks it against the fields a
 config apply actually reads, so a field the bridge starts to act on cannot
@@ -113,18 +113,28 @@ tolerates rather than what this bridge's own serializer produces
 
 ## Which version these came from
 
-    Source: @fleetless/contracts@19.1.0-next.2
+    Source: @fleetless/contracts@19.3.0
             artifacts/schema/, artifacts/schema-outgoing/, artifacts/constants.json
 
-The prerelease of the contracts change of fleetless/fleetless#1262. Diffed
-file by file against the copies the previous pin (18.2.0) carried. Changed:
-`constants.json` gains `ROBOT_DATAPOINT_FIELDS`, and `schema/cloud-config`
-carries the new descriptions of `retention.enabled` (it also switches the
-robot's buffer, and switching it off drops what the robot held) and
-`retention.max_buffer_values` (it needs `enabled`, and it also holds what
-low-bandwidth mode's rate cap holds back). No shape changed. Every other
-vendored file is byte-identical, `schema-outgoing/` included: nothing that
-changed in 19.0.0 touched a file the bridge vendors.
+The newest release when the contracts change of fleetless/fleetless#1262
+(19.1.0) was vendored. Diffed file by file against the copies the previous pin
+(18.2.0) carried. Changed:
+
+- `constants.json` gains `ROBOT_DATAPOINT_FIELDS`, and its
+  `LATEST_BRIDGE_VERSION` moves from 6.1.0 to 6.6.0
+  (fleetless/fleetless#1222). `protocol.py` only reads the version into a
+  constant; the bridge acts on the one `hello_ok` names.
+- `schema/cloud-config` carries the new descriptions of `retention.enabled`
+  (it also switches the robot's buffer, and switching it off drops what the
+  robot held) and `retention.max_buffer_values` (it needs `enabled`, and it
+  also holds what low-bandwidth mode's rate cap holds back). No shape changed.
+
+Every other vendored file is byte-identical, `schema-outgoing/` included.
+Nothing else that changed from 19.0.0 to 19.3.0 touched a file the bridge
+vendors. 19.1.0's `introspection-response` change (fleetless/fleetless#1221)
+is a REST schema this directory does not carry. 19.3.0's new
+`bridge-failsafe-watchdog` frame (fleetless/fleetless#1124) is not vendored
+either: this bridge does not send it yet.
 
 `test/test_contracts_sync.py` compares these copies against a real
 `@fleetless/contracts` package when `FLEETLESS_CONTRACTS_DIR` names one — a
