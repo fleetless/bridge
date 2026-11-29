@@ -5145,6 +5145,19 @@ def _assert_settled_within_one_tick(settled, job_id, deadline):
         assert (started_at - previous) * 1000.0 <= WATCHDOG_INTERVAL_S * 1000.0 + TICK_JITTER_MS
 
 
+def _assert_settled_by_the_first_tick_from(settled, job_id, deadline):
+    """The deadline is met by the first tick that starts on or after it,
+    told by the order of the ticks, not by their times: a tick that did not
+    exist, or one on or after the deadline that left the job running, fails
+    here. How late a loaded executor runs that tick does not; the length of
+    a tick is the timer's own period, asserted on the timer."""
+    started_at, previous = settled[job_id], settled.previous[job_id]
+    assert started_at is not None, "no watchdog tick settled {}".format(job_id)
+    assert previous is None or previous < deadline, (
+        "a tick at {:.1f} ms after the deadline did not settle {}".format(
+            (previous - deadline) * 1000.0, job_id))
+
+
 def test_the_watchdog_tick_exists_only_while_a_service_call_is_due():
     """No tick on an idle bridge; one from the call's first moment, its
     timeout met within one tick (`WATCHDOG_INTERVAL_S`), and none again
@@ -5273,9 +5286,15 @@ def test_the_watchdog_tick_exists_only_while_an_action_server_is_watched(monkeyp
 
 def test_the_watchdog_tick_exists_only_while_a_reconciled_goal_is_awaited(monkeypatch):
     """A goal re-attached after a restart whose server is gone: the tick
-    exists while it is reconciled, the job ends `action_server_lost` within
-    one tick of its deadline (discovery grace plus debounce, both shrunk
-    here), and the tick goes."""
+    exists while it is reconciled, the job ends `action_server_lost` on the
+    first tick from its deadline (discovery grace plus debounce, both shrunk
+    here), and the tick goes.
+
+    The ticks are told by their order, not timed, and a tick's length is the
+    timer's period. This test runs a second runtime and an action server in
+    this process, and on a loaded machine its executor started a tick 20 to
+    22 ms after the one before, past the 15 ms a timed check allows, whatever
+    the tick did (fleetless/fleetless#1124, lyrical under a CPU hog)."""
     monkeypatch.setattr(ros_runtime, "ACTION_SERVER_DISCOVERY_GRACE_S", 0.3)
     monkeypatch.setattr(ros_runtime, "ACTION_SERVER_LIVENESS_DEBOUNCE_S", 0.3)
 
@@ -5297,17 +5316,22 @@ def test_the_watchdog_tick_exists_only_while_a_reconciled_goal_is_awaited(monkey
             await rt2.apply_actions(by_slug([_action_cfg("count")]))
             deadline = rt2._reconciling["job-1"].deadline
             due = rt2._watchdog_timer is not None
+            # On the executor, which alone creates and destroys the timer.
+            period_ns = rt2._enqueue(
+                lambda: None if rt2._watchdog_timer is None else rt2._watchdog_timer.timer_period_ns
+            ).result(timeout=5.0)
             updates = await _drain_until_terminal(rt2, timeout=10.0)
             rt2.jobs.mark_delivered(updates[-1])
             await asyncio.sleep(0.1)
-            return due, updates[-1], (settled, deadline), rt2._watchdog_timer
+            return due, period_ns, updates[-1], (settled, deadline), rt2._watchdog_timer
         finally:
             rt2.stop()
 
-    due, update, (settled, deadline), after = asyncio.run(body())
+    due, period_ns, update, (settled, deadline), after = asyncio.run(body())
     assert due
+    assert period_ns == round(WATCHDOG_INTERVAL_S * 1e9)
     assert (update.state, update.error[0]) == ("lost", "action_server_lost")
-    _assert_settled_within_one_tick(settled, "job-1", deadline)
+    _assert_settled_by_the_first_tick_from(settled, "job-1", deadline)
     assert after is None
 
 
