@@ -281,12 +281,18 @@ async def _run_client(client: BridgeClient, ros: RosRuntime) -> StopReason:
     import asyncio
 
     from fleetless_bridge.client import StopReason
+    from fleetless_bridge.live import drop_sends_after_close
 
     # A stop that came while the bridge was still starting is acted on at
     # the next seam. Here ROS has not been initialised: nothing to undo.
     if _early_stop.requested():
         return StopReason.SHUTDOWN
-    ros.start(asyncio.get_event_loop())
+    loop = asyncio.get_event_loop()
+    # Before ROS, so that every live session runs under it: a send that
+    # aioice makes after a session's connection has closed is one DEBUG line,
+    # not an ERROR traceback (live.py, `drop_sends_after_close`).
+    drop_sends_after_close(loop)
+    ros.start(loop)
     try:
         return await _serve(client)
     finally:
