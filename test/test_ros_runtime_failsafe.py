@@ -639,8 +639,9 @@ def test_a_stop_while_a_crashed_process_is_replaced_still_sends_its_failsafe():
 
 
 def test_a_publisher_removed_while_its_owed_failsafe_waits_still_sends_it():
-    """Removed as soon as the replacement is back: its type may still be
-    loading, or its writer may not have found a reader yet."""
+    """Removed as soon as the replacement is back: its writer may not have
+    found a reader yet. Removed while its type still loads, before `ok`:
+    `test_failsafe_process_unit.py`."""
 
     async def body(rt, witnesses):
         assert await rt.apply_publishers(_cfg(timeout_ms=60_000)) == []
@@ -723,13 +724,50 @@ def _no_reader_warnings(handler):
     return [line for line in handler.lines if "no reader" in line and "'drive'" in line]
 
 
-def _has_writer(rt, slug="drive"):
-    """Whether the failsafe process created the slug's writer. `ok` says a
-    replacement passed its self-test; its loader imports the slug's type
-    only once no deadline is due, the self-test's included, so the writer
-    can come later, and a publish before it is dropped ("its writer is not
-    created yet")."""
-    return rt._failsafe.subscription_count(slug) >= 0
+def _dropped(handler):
+    return [line for line in handler.lines if "publish dropped" in line]
+
+
+def _fired(handler):
+    return [line for line in handler.lines if line.startswith("Publisher slug 'drive': no publish for")]
+
+
+@pytest.mark.parametrize("load_delay_s", [0.0, 0.5], ids=["as-is", "slow-import"])
+def test_a_publish_the_moment_a_restart_is_ok_is_never_dropped(load_delay_s):
+    """`ok` after a restart says the replacement has every armed publisher's
+    writer, not only that it passed its self-test. Its loader imports a
+    publisher's type once the self-test's deadline is past, and a publish
+    before the writer exists is dropped ("its writer is not created yet").
+    So a client's publish sent the moment the state is `ok` again reaches
+    the writer, and its failsafe follows.
+
+    `slow-import` makes each import half a second longer (a test's seam), so
+    that a writer later than `ok` would be later every time."""
+    handler = _logging_failsafe()
+
+    async def body(rt):
+        assert await rt.apply_publishers(_cfg()) == []
+        loop = asyncio.get_running_loop()
+        published = []
+
+        def on_state(state, reason, lateness_ms):
+            if state == STATE_OK and not published:
+                published.append(loop.create_task(rt.publish("drive", {"speed": 1.0})))
+
+        rt.on_failsafe_state(on_state)
+        os.kill(rt._failsafe.pid, signal.SIGKILL)  # our own child, by its PID
+        await _until(lambda: published, 30.0, "no `ok` after the restart")
+        await published[0]
+        assert rt._publishers["drive"].last_activity_at is not None  # the bridge took it
+        await _until(lambda: _fired(handler) or _dropped(handler), 5.0,
+                     "neither a failsafe nor a drop after the publish")
+
+    try:
+        run(body, failsafe_options={"load_delay_s": load_delay_s})
+    finally:
+        logging.getLogger("fleetless_bridge.failsafe").removeHandler(handler)
+    assert not _dropped(handler), handler.lines
+    assert _fired(handler), handler.lines
 
 
 def test_a_stop_right_after_a_crash_says_when_the_owed_failsafe_reached_no_reader():
@@ -755,9 +793,10 @@ def test_a_stop_right_after_a_crash_says_when_the_owed_failsafe_reached_no_reade
 
 
 def test_a_stop_after_a_command_to_nobody_in_the_window_says_its_failsafe_reached_no_reader():
-    """After a restart, once the replacement has the publisher's writer, a
-    command with nobody subscribed; the runtime's teardown removes the
-    publisher, its parting failsafe reaches nobody, and the stop says so."""
+    """After a restart, a command with nobody subscribed, as soon as the
+    state is `ok`, which says the replacement has the publisher's writer;
+    the runtime's teardown removes the publisher, its parting failsafe
+    reaches nobody, and the stop says so."""
     handler = _logging_failsafe()
 
     async def body(rt):
@@ -765,7 +804,6 @@ def test_a_stop_after_a_command_to_nobody_in_the_window_says_its_failsafe_reache
         os.kill(rt._failsafe.pid, signal.SIGKILL)  # our own child, by its PID
         wait_until(lambda: rt.failsafe_state()[0] == STATE_FAILED, timeout=3.0)
         wait_until(lambda: rt.failsafe_state()[0] == STATE_OK, timeout=20.0)
-        wait_until(lambda: _has_writer(rt), timeout=20.0)  # the command must reach the writer
         await rt.publish("drive", {"speed": 1.0})
 
     try:

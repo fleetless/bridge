@@ -752,6 +752,41 @@ def test_a_kept_writer_not_acknowledged_at_the_window_s_end_leaves_after_the_typ
     assert old in process._node.destroyed
 
 
+def _self_tested(proc):
+    """The self-test asked for and reported, as `_turn` reports it."""
+    proc._handle(("self_test",))
+    proc._say_writers()  # nothing before the self-test's own report
+    proc._self_test_at = None
+
+
+def test_writers_is_said_after_the_self_test_once_every_arm_has_its_writer(process):
+    """The bridge says `ok` on it: until an arm's type is loaded, its slug
+    has no writer and a publish to it is dropped."""
+    process._arm("drive", TOPIC, TYPE, {}, 100, False)  # its type still to load
+    _self_tested(process)
+    process._say_writers()
+    assert _reports(process) == []
+    _loader_delivers(process)
+    process._say_writers()
+    process._say_writers()
+    assert _reports(process) == [("writers",)]
+    process._handle(("publish", "drive", "command", 1))
+    assert ("dropped", "drive") not in _reports(process)
+    assert process._writers["drive"].publisher.sent == ["command"]
+
+
+def test_writers_is_not_held_back_by_a_type_change_on_the_topic(process):
+    """A new type's writer waits for the old type's kept writer, up to a
+    replacement's window: only that publisher's publishes are dropped
+    meanwhile, not every publisher's."""
+    _retargeted_in_the_window(process)
+    assert process._writers["drive"].publisher is None
+    _reports(process)
+    _self_tested(process)
+    process._say_writers()
+    assert _reports(process) == [("writers",)]
+
+
 def test_a_waiting_writer_that_owed_a_failsafe_is_reported_when_it_goes(process):
     _retargeted_in_the_window(process)
     process._writers["drive"].owed_since = process.clock()

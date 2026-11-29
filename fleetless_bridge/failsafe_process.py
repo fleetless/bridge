@@ -24,7 +24,9 @@ would hold every deadline that falls due meanwhile. Reports go back through a
 sender thread, so a parent that stops reading never blocks a fire. A loader
 thread imports a message type the first time an arm names it, and only while
 no deadline is due within `IMPORT_MARGIN_S`: the import holds this
-interpreter's GIL. The arm takes effect once the type is loaded.
+interpreter's GIL. The arm takes effect once the type is loaded. After its
+self-test the process says `writers` once every arm it has got its writer,
+and the bridge says `ok` only then.
 Nothing here imports `ros_runtime`: the child loads rclpy, the message types
 and `params`, nothing else.
 
@@ -202,6 +204,9 @@ class FailsafeProcess:
         self._writers: Dict[str, _Writer] = {}
         self._retiring: List[_Retiring] = []
         self._self_test_at: Optional[float] = None
+        # Asked with the self-test: `writers` follows its report once every
+        # arm has its writer (`_say_writers`).
+        self._writers_asked = False
         self._next_alive = 0.0
         self._outbox: "queue.SimpleQueue" = queue.SimpleQueue()
         self._sender = threading.Thread(
@@ -256,10 +261,15 @@ class FailsafeProcess:
     def _load_loop(self) -> None:
         from rosidl_runtime_py.utilities import get_message
 
+        # A test's seam: a slow import, so that a writer comes well after
+        # the self-test every time.
+        delay_s = self._options.get("load_delay_s", 0.0)
         while True:
             type_name = self._load_requests.get()
             if type_name is None:
                 return
+            if delay_s:
+                time.sleep(delay_s)
             try:
                 message_class = get_message(type_name)
                 # The compiled typesupport loads lazily, on the first
@@ -402,6 +412,7 @@ class FailsafeProcess:
         self._dispatch_loads(now)
         self._create_pending(now)
         self._reap_retiring(now)
+        self._say_writers()
         message = self._take_message()
         if message is not None:
             # Due first, handled second: a publish that arrives at the
@@ -426,6 +437,20 @@ class FailsafeProcess:
                 raise EOFError("the bridge closed the pipe")
             self._inbox += data
         return True
+
+    def _say_writers(self) -> None:
+        """`writers`, once, after the self-test's report: every arm has its
+        writer, so no publish from here on is dropped for want of one. The
+        bridge says `ok` only then (fleetless/fleetless#1124). An arm whose
+        type is loaded has its writer at once (`_arm`, `_create_pending`),
+        unless it waits for a retiring writer of another type on its topic.
+        That wait is a type change's, which can last a replacement's window,
+        so it does not hold `writers` back; a publish to that one publisher
+        is dropped meanwhile, as before."""
+        if not self._writers_asked or self._self_test_at is not None or self._pending_arms:
+            return
+        self._writers_asked = False
+        self._report("writers")
 
     def _take_message(self):
         """The next whole message in the inbox, or `None` while it is still
@@ -556,6 +581,7 @@ class FailsafeProcess:
                 self._parting_pending.append((message[1], pending))
             self._disarm(message[1], parting=True)
         elif kind == "self_test":
+            self._writers_asked = True
             block_s = self._options.get("block_before_self_test_s", 0.0)
             if block_s:
                 time.sleep(block_s)  # a test's seam: a self-test made late on purpose

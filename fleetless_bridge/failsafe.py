@@ -6,8 +6,10 @@ What the bridge sees:
 
 - `start()` starts the supervisor, which spawns the process and self-tests it:
   the process arms an internal deadline 50 ms ahead and says how late it
-  fired. At most `LATENESS_BOUND_MS` late is `ok`; anything else is a failed
-  watchdog. Until then the state is `starting`.
+  fired. More than `LATENESS_BOUND_MS` late is a failed watchdog. Within it,
+  the state is `ok` once the process also says it has the writer of every
+  publisher armed so far (`writers`): until a writer exists, a publish to
+  it is dropped. Until then the state is `starting`.
 - `publish(slug, msg)` serializes a client's message and sends it to the
   process, which owns the publisher's only writer. It returns `False` and
   sends nothing while the watchdog is not `ok`, `starting` included. That is fail closed:
@@ -35,7 +37,8 @@ old process by its PID. A process that answers the SIGTERM within
 readers need to acknowledge them; one that does not answer (stopped, or stuck
 in C) is SIGKILLed, and the new process fires what it owed. Then the
 supervisor starts a new one, re-arms it and self-tests it, and retries every
-second until a self-test passes.
+second until a self-test passes. It is `ok` again once that process has
+every armed publisher's writer, as at the start.
 """
 from __future__ import annotations
 
@@ -75,6 +78,11 @@ TERM_ANSWER_TIMEOUT_S = 1.0
 
 #: How long the self-test's answer may take, beyond its own 50 ms.
 SELF_TEST_TIMEOUT_S = 5.0
+
+#: How long the process may take, once its self-test passed, to have every
+#: armed publisher's writer: their message types, imported one after another
+#: (7 to 42 ms each on an idle core), on a slow robot.
+WRITERS_TIMEOUT_S = 20.0
 
 #: Two loop errors within this window are a crash.
 ERROR_WINDOW_S = 60.0
@@ -459,7 +467,9 @@ class FailsafeWatchdog:
 
     def _spawn_and_test(self, replacement: bool = False) -> float:
         """A new process, re-armed and self-tested; returns the self-test's
-        lateness. Raises `_Gone` when the process does not answer. A
+        lateness. A self-test within the bound returns only once the process
+        has every armed publisher's writer, so that `ok` takes a publish to
+        any of them. Raises `_Gone` when the process does not answer. A
         `replacement` of a failed one resends its first fires to readers
         that match late."""
         parent_sock, child_sock = socket.socketpair()
@@ -518,8 +528,14 @@ class FailsafeWatchdog:
                                    seqs.get(slug, 0)))
             self._send_locked(("self_test",))
             self._rearmed.set()
-        reply = self._await(parent_conn, "self_test", SELF_TEST_TIMEOUT_S)
-        return float(reply[1])
+        lateness_ms = float(self._await(parent_conn, "self_test", SELF_TEST_TIMEOUT_S)[1])
+        if lateness_ms <= LATENESS_BOUND_MS:
+            # The process imports the arms' message types only once the
+            # self-test's deadline is past, and a publish to a publisher
+            # whose writer it has not created yet is dropped: `ok` waits for
+            # them (fleetless/fleetless#1124).
+            self._await(parent_conn, "writers", WRITERS_TIMEOUT_S)
+        return lateness_ms
 
     def _warn_transports_once(self, value: Optional[str]) -> None:
         if self._transports_warned:
@@ -744,6 +760,8 @@ class FailsafeWatchdog:
                 answer[0].set()
         elif kind == "self_test":
             pass  # a late answer to a test already judged
+        elif kind == "writers":
+            pass  # an answer to a start already given up on
         elif kind == "terminating":
             pass  # a SIGTERM this process did not send, or one already judged
         # "alive" and "ready" only refresh `_last_word_at`.
