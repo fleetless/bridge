@@ -33,7 +33,7 @@ Description: Fleetless Bridge: connects a ROS 2 robot to the Fleetless cloud. No
  .
  https://docs.fleetless.dev/#safety-notice
  .
- Runs on a robot alongside its ROS2 graph, exposes configured datapoints,
+ Runs on a robot alongside its ROS 2 graph, exposes configured datapoints,
  cameras and remote invocations to the Fleetless cloud, and carries the
  robot's job and asset-sync traffic. See https://docs.fleetless.dev.
  .
