@@ -723,6 +723,15 @@ def _no_reader_warnings(handler):
     return [line for line in handler.lines if "no reader" in line and "'drive'" in line]
 
 
+def _has_writer(rt, slug="drive"):
+    """Whether the failsafe process created the slug's writer. `ok` says a
+    replacement passed its self-test; its loader imports the slug's type
+    only once no deadline is due, the self-test's included, so the writer
+    can come later, and a publish before it is dropped ("its writer is not
+    created yet")."""
+    return rt._failsafe.subscription_count(slug) >= 0
+
+
 def test_a_stop_right_after_a_crash_says_when_the_owed_failsafe_reached_no_reader():
     """Killed while driven, nobody subscribed, the bridge stopped at once:
     the owed failsafe goes out to nobody, and the bridge's log says so.
@@ -746,9 +755,9 @@ def test_a_stop_right_after_a_crash_says_when_the_owed_failsafe_reached_no_reade
 
 
 def test_a_stop_after_a_command_to_nobody_in_the_window_says_its_failsafe_reached_no_reader():
-    """After a restart, a command with nobody subscribed; the runtime's
-    teardown removes the publisher, its parting failsafe reaches nobody,
-    and the stop says so."""
+    """After a restart, once the replacement has the publisher's writer, a
+    command with nobody subscribed; the runtime's teardown removes the
+    publisher, its parting failsafe reaches nobody, and the stop says so."""
     handler = _logging_failsafe()
 
     async def body(rt):
@@ -756,6 +765,7 @@ def test_a_stop_after_a_command_to_nobody_in_the_window_says_its_failsafe_reache
         os.kill(rt._failsafe.pid, signal.SIGKILL)  # our own child, by its PID
         wait_until(lambda: rt.failsafe_state()[0] == STATE_FAILED, timeout=3.0)
         wait_until(lambda: rt.failsafe_state()[0] == STATE_OK, timeout=20.0)
+        wait_until(lambda: _has_writer(rt), timeout=20.0)  # the command must reach the writer
         await rt.publish("drive", {"speed": 1.0})
 
     try:
