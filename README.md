@@ -85,7 +85,7 @@ the console decides what it exposes; the bridge only follows.
 
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
-| `FLEETLESS_TOKEN` | yes | — | The robot's token, created once in the console. It binds this bridge to exactly one robot. |
+| `FLEETLESS_TOKEN` | yes | none | The robot's token, created once in the console. It binds this bridge to exactly one robot. |
 | `FLEETLESS_CLOUD_URL` | no | `wss://api.fleetless.dev/bridge` | The cloud endpoint. |
 | `FLEETLESS_STATE_DIR` | no | `~/.local/state/fleetless-bridge` | Where the bridge persists which goal belongs to which job, across a restart. Never `/tmp`. If it cannot be written, jobs still run, but a restart finds their goals as external ones (a warning is logged). |
 
@@ -98,7 +98,7 @@ Fast DDS participant profile for a robot's selected action-server process
 and its Fleetless Bridge process. It advertises a 1 s participant lease
 every 250 ms. The bridge retains its 3 s liveness debounce, so a missed
 announcement alone does not end a job. In three simulator kill tests, jobs
-settled in 3.840–4.065 s. Measure discovery and false-loss behavior on the
+settled in 3.840 to 4.065 s. Measure discovery and false-loss behavior on the
 robot's own link before enabling the profile there.
 
 In a ROS launch file, add
