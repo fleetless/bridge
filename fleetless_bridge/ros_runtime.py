@@ -1192,6 +1192,27 @@ class _ActionEntry:
 
 
 @dataclass
+class _ReconciledGoal:
+    """A persisted goal re-attached after a restart, from the config that
+    created its slug's action until its job settles (`RosRuntime._reconciling`).
+    Every time is `time.monotonic()`. Executor-thread state."""
+
+    slug: str
+    goal_id: str
+    # When `_reconcile_persisted_goals` re-attached it: the zero of the log
+    # line `_end_reconciling` writes.
+    attached_at: float
+    # Past this the job settles `lost` (`_check_reconciled_goals`); `None`
+    # once the goal is seen active or its terminal status is known.
+    deadline: Optional[float]
+    # When the tracker's result service was first seen matched, and when the
+    # first `get_result` went out: the same tick, for the log line.
+    ready_at: Optional[float] = None
+    first_request_at: Optional[float] = None
+    requests: int = 0
+
+
+@dataclass
 class _ServiceEntry:
     ros_name: str
     type_name: str
@@ -1848,15 +1869,14 @@ class RosRuntime:
         # exists, or settled by `_settle_unreconciled_goals` when a config
         # no longer configures it. Executor-thread state after `start()`.
         self._unreconciled_goals: Dict[str, Tuple[str, str]] = {}
-        # job_id -> [slug, goal_id, deadline, result_requested] for a
-        # re-attached persisted goal whose result has not arrived yet —
-        # `_check_reconciled_goals` sends its `get_result` once the
-        # service is matched and, until the tracker has seen the goal
-        # active (from then on the ordinary liveness check watches it),
-        # bounds the wait: an action server that is simply gone publishes
-        # no status and answers no `get_result`, so nothing else would
-        # ever end the job. Executor-thread state.
-        self._reconciling: Dict[str, List[Any]] = {}
+        # job_id -> `_ReconciledGoal` for a re-attached persisted goal whose
+        # result has not arrived yet — `_check_reconciled_goals` sends its
+        # `get_result` once the service is matched and, until the tracker
+        # has seen the goal active (from then on the ordinary liveness
+        # check watches it), bounds the wait: an action server that is
+        # simply gone publishes no status and answers no `get_result`, so
+        # nothing else would ever end the job. Executor-thread state.
+        self._reconciling: Dict[str, _ReconciledGoal] = {}
         # When `_save_goal_mapping` last logged a failed write — the
         # rate limit for that warning (`GOAL_STATE_ERROR_LOG_INTERVAL_S`).
         self._goal_mapping_error_logged_at: Optional[float] = None
@@ -2228,6 +2248,7 @@ class RosRuntime:
             self._destroy(slug)
 
     def _destroy_all_actions(self) -> None:
+        self._end_reconciling_at_stop()
         for slug in list(self._actions):
             self._destroy_action(slug)
 
@@ -3943,10 +3964,11 @@ class RosRuntime:
             observed_wall = self._terminal_observations.get(job_id)
             if observed_wall is not None:
                 entry.tracker.restore_terminal_seen_at(goal_id, observed_wall)
-            deadline = (
-                time.monotonic() + ACTION_SERVER_DISCOVERY_GRACE_S + ACTION_SERVER_LIVENESS_DEBOUNCE_S
+            now = time.monotonic()
+            self._reconciling[job_id] = _ReconciledGoal(
+                slug=slug, goal_id=goal_id, attached_at=now,
+                deadline=now + ACTION_SERVER_DISCOVERY_GRACE_S + ACTION_SERVER_LIVENESS_DEBOUNCE_S,
             )
-            self._reconciling[job_id] = [slug, goal_id, deadline, False]
         self._check_reconciled_goals()
         self._arm_watchdog()
 
@@ -3976,44 +3998,91 @@ class RosRuntime:
         if not self._reconciling:
             return
         now = time.monotonic()
-        for job_id, record in list(self._reconciling.items()):
-            slug, goal_id, deadline, requested = record
+        for job_id, goal in list(self._reconciling.items()):
             if self.jobs.state_of(job_id) != "running":
-                del self._reconciling[job_id]  # settled some other way
+                self._end_reconciling(job_id)  # settled some other way
                 continue
-            entry = self._actions.get(slug)
+            entry = self._actions.get(goal.slug)
             if entry is None or entry.tracker is None:
                 continue
-            if not requested and entry.tracker.result_service_ready():
-                record[3] = True
-                entry.tracker.request_result(
-                    goal_id,
-                    lambda future, job_id=job_id, slug=slug: self._on_reconciled_goal_result(
-                        job_id, slug, future
-                    ),
-                )
-            if entry.tracker.terminal_seen_at(goal_id) is not None:
-                record[2] = None
+            tracker = entry.tracker
+            if goal.first_request_at is None and tracker.result_service_ready():
+                goal.ready_at = now
+                self._request_reconciled_result(job_id, goal, tracker, now)
+            if tracker.terminal_seen_at(goal.goal_id) is not None:
+                goal.deadline = None
                 continue
-            if deadline is None:
+            if goal.deadline is None:
                 continue
-            if goal_id in entry.tracker.active_goal_ids():
-                record[2] = None
+            if goal.goal_id in tracker.active_goal_ids():
+                goal.deadline = None
                 continue
-            if now < deadline:
+            if now < goal.deadline:
                 continue
-            del self._reconciling[job_id]
             self._server_lost_job_ids.add(job_id)
             self._emit_job(
-                job_id, slug, "lost",
+                job_id, goal.slug, "lost",
                 error=(
                     "action_server_lost",
                     "the action server for slug {!r} did not answer for this goal within "
                     "{:.0f}s of the bridge restarting".format(
-                        slug, ACTION_SERVER_DISCOVERY_GRACE_S + ACTION_SERVER_LIVENESS_DEBOUNCE_S
+                        goal.slug, ACTION_SERVER_DISCOVERY_GRACE_S + ACTION_SERVER_LIVENESS_DEBOUNCE_S
                     ),
                 ),
             )
+            self._end_reconciling(job_id)
+
+    def _request_reconciled_result(
+        self, job_id: str, goal: _ReconciledGoal, tracker: "GoalTracker", now: float
+    ) -> None:
+        """Sends one `get_result` for a re-attached goal; the answer arrives
+        on the executor thread (`_on_reconciled_goal_result`)."""
+        goal.requests += 1
+        if goal.first_request_at is None:
+            goal.first_request_at = now
+        tracker.request_result(
+            goal.goal_id,
+            lambda future, job_id=job_id, slug=goal.slug: self._on_reconciled_goal_result(
+                job_id, slug, future
+            ),
+        )
+
+    def _end_reconciling(
+        self, job_id: str, answered_at: Optional[float] = None, outcome: Optional[str] = None,
+    ) -> None:
+        """Drops the record of a re-attached goal and writes its one log
+        line: the job, the slug, the seconds from the config that
+        re-attached it to the result service matching, to the first request
+        and to the answer, the number of requests, and how the job ended
+        (its terminal update, or `outcome`). No goal or result content.
+        What a load run reads to tell a slow machine from a defect."""
+        goal = self._reconciling.pop(job_id, None)
+        if goal is None:
+            return
+        if outcome is None:
+            update = self.jobs.terminal_update_of(job_id)
+            if update is None:
+                outcome = "settled, already delivered"
+            elif update.error is not None:
+                outcome = "{}/{}".format(update.state, update.error[0])
+            else:
+                outcome = update.state
+
+        def since(moment: Optional[float]) -> str:
+            return "never" if moment is None else "{:+.2f}s".format(moment - goal.attached_at)
+
+        log.info(
+            "Re-attached job %r (slug %r): result service matched %s, first request %s, "
+            "answer %s after the config; %d request%s; %s",
+            job_id, goal.slug, since(goal.ready_at), since(goal.first_request_at),
+            since(answered_at), goal.requests, "" if goal.requests == 1 else "s", outcome,
+        )
+
+    def _end_reconciling_at_stop(self) -> None:
+        """`stop()`: a re-attached goal still waiting gets its log line too,
+        so that a bridge stopped mid-wait still says where it was."""
+        for job_id in list(self._reconciling):
+            self._end_reconciling(job_id, outcome="still running when the bridge stopped")
 
     def _settle_unreconciled_goals(self) -> None:
         """After a config apply: a persisted job (`start()`) whose slug
@@ -4040,13 +4109,20 @@ class RosRuntime:
             )
 
     def _on_reconciled_goal_result(self, job_id: str, slug: str, future) -> None:
-        self._reconciling.pop(job_id, None)
+        answered_at = time.monotonic()
         if job_id in self._server_lost_job_ids or self.jobs.state_of(job_id) != "running":
             # Already settled — `action_server_lost` by the deadline above or
             # the liveness check, or `config_changed` — and the cloud told
             # so; a late result must not contradict it (same rule as
             # `_on_action_result`).
+            self._end_reconciling(job_id)
             return
+        try:
+            self._settle_reconciled_goal(job_id, slug, future)
+        finally:
+            self._end_reconciling(job_id, answered_at=answered_at)
+
+    def _settle_reconciled_goal(self, job_id: str, slug: str, future) -> None:
         try:
             response = future.result()
         except Exception as exc:  # noqa: BLE001 - reported to the caller, not raised here
@@ -4552,11 +4628,11 @@ class RosRuntime:
         if self.jobs.state_of(job_id) != "running":
             return
         self._active_goals.pop(job_id, None)
-        self._reconciling.pop(job_id, None)
         self._emit_job(
             job_id, slug, "lost",
             error=("job_lost", "a terminal status was observed, but its result was unavailable within the bounded wait"),
         )
+        self._end_reconciling(job_id)
 
     def _on_action_result(self, job_id: str, slug: str, future) -> None:
         self._active_goals.pop(job_id, None)

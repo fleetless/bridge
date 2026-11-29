@@ -3075,7 +3075,10 @@ def test_terminal_result_unavailable_settles_once_and_ignores_a_late_result():
     async def body(rt):
         rt.jobs.start("job-1", "count", "action")
         rt._active_goals["job-1"] = object()
-        rt._reconciling["job-1"] = ["count", "goal-1", None, True]
+        rt._reconciling["job-1"] = ros_runtime._ReconciledGoal(
+            slug="count", goal_id="goal-1", attached_at=time.monotonic(), deadline=None,
+            first_request_at=time.monotonic(), requests=1,
+        )
 
         rt._settle_terminal_result_unavailable("job-1", "count")
         rt._settle_terminal_result_unavailable("job-1", "count")
@@ -3854,7 +3857,7 @@ def test_terminal_result_deadline_survives_restart(repeat_status):
             if repeat_status:
                 tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_SUCCEEDED)))
                 assert tracker.terminal_seen_at(goal_id) == restored
-            rt2._reconciling["job-1"][2] = restored - 1
+            rt2._reconciling["job-1"].deadline = restored - 1
             rt2._check_reconciled_goals()
             assert rt2.jobs.state_of("job-1") == "running"
             rt2._check_terminal_result_timeouts(restored + ros_runtime.TERMINAL_RESULT_WAIT_S - 0.001)
@@ -3916,7 +3919,7 @@ def test_terminal_result_restart_uses_observed_status_instead_of_old_discovery_d
             observed = tracker.terminal_seen_at(goal_id)
             # Reconciliation began before this status arrived. Its older
             # discovery deadline must yield to the terminal-result bound.
-            rt._reconciling["job-1"][2] = observed - 1
+            rt._reconciling["job-1"].deadline = observed - 1
             rt._check_reconciled_goals()
             assert rt.jobs.state_of("job-1") == "running"
             rt._check_terminal_result_timeouts(observed + ros_runtime.TERMINAL_RESULT_WAIT_S)
@@ -3984,6 +3987,59 @@ def test_a_bridge_restart_reattaches_to_a_still_active_persisted_goal():
     assert updates[-1].state == "succeeded"
     assert updates[-1].result["sequence"][:2] == [0, 1]
     assert updates[-1].origin == "fleetless"
+
+
+@dataclasses.dataclass(frozen=True)
+class _ReattachedLine:
+    slug: str
+    requests: int
+    answered: bool
+    outcome: str
+
+
+class _RecordedLog(logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.records = []
+
+    def emit(self, record):
+        self.records.append(record)
+
+
+@pytest.fixture
+def reattached_lines():
+    """The bridge's one log line per re-attached goal
+    (`RosRuntime._end_reconciling`), as `reattached_lines(job_id)`: a list of
+    `_ReattachedLine`, without the timings. Recorded by a handler on the
+    module logger at INFO, as `test_a_non_matching_job_id_and_an_idle_slug_
+    are_logged_distinguishably` does: `caplog` does not see this logger here."""
+    handler = _RecordedLog()
+    logger = logging.getLogger("fleetless_bridge.ros_runtime")
+    level = logger.level
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    try:
+        yield lambda job_id: _reattached_lines(handler.records, job_id)
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(level)
+
+
+def _reattached_lines(records, job_id):
+    lines = []
+    prefix = "Re-attached job {!r} ".format(job_id)
+    for record in records:
+        message = record.getMessage()
+        if not message.startswith(prefix):
+            continue
+        slug = message.split("(slug ", 1)[1].split(")", 1)[0].strip("'")
+        answer = message.split("answer ", 1)[1].split(" ", 1)[0]
+        counted, outcome = message.rsplit("; ", 2)[1:]
+        lines.append(_ReattachedLine(
+            slug=slug, requests=int(counted.split(" ", 1)[0]),
+            answered=answer != "never", outcome=outcome,
+        ))
+    return lines
 
 
 async def _crash_mid_goal(state_dir, name, *, slug="count", job_id="job-1", order=5):
@@ -4127,10 +4183,11 @@ def test_a_persisted_goal_whose_server_is_gone_after_a_restart_ends_action_serve
     assert leftover is None
 
 
-def test_a_bridge_restart_fetches_the_result_of_a_goal_that_ended_while_down():
+def test_a_bridge_restart_fetches_the_result_of_a_goal_that_ended_while_down(reattached_lines):
     """The goal finishes entirely while nothing is running, and the next
     process to read the persisted mapping still gets the real, true
-    outcome, fetched from the action server rather than guessed."""
+    outcome, fetched from the action server rather than guessed. The
+    bridge's log says so in one line: one request, and the outcome."""
 
     async def body():
         state_dir = pathlib.Path(tempfile.mkdtemp())
@@ -4171,6 +4228,9 @@ def test_a_bridge_restart_fetches_the_result_of_a_goal_that_ended_while_down():
     assert updates[-1].job_id == "job-1"
     assert updates[-1].state == "succeeded"
     assert updates[-1].result["sequence"] == [0, 1, 1, 2]  # two steps (`steps=2`), from [0, 1]
+    assert reattached_lines("job-1") == [
+        _ReattachedLine(slug="count", requests=1, answered=True, outcome="succeeded"),
+    ]
 
 
 def test_the_persisted_entry_outlives_the_terminal_update_until_it_is_delivered():
@@ -4857,7 +4917,7 @@ def test_the_watchdog_tick_exists_only_while_a_reconciled_goal_is_awaited(monkey
             rt2.start(asyncio.get_event_loop())
             rt2.set_connected(True)
             await rt2.apply_actions(by_slug([_action_cfg("count")]))
-            deadline = rt2._reconciling["job-1"][2]
+            deadline = rt2._reconciling["job-1"].deadline
             due = rt2._watchdog_timer is not None
             updates = await _drain_until_terminal(rt2, timeout=10.0)
             rt2.jobs.mark_delivered(updates[-1])
