@@ -5,13 +5,13 @@ Thanks for showing up. This is how to build it, test it, and get it merged.
 ## Where the work happens
 
 The canonical repository is
-[github.com/fleetless/bridge](https://github.com/fleetless/bridge) — public.
-**Pull requests are welcome** — we read them, review them, land them.
+[github.com/fleetless/bridge](https://github.com/fleetless/bridge), and it is
+public. **Pull requests are welcome**: we read them, review them and land them.
 
 **CI runs the suite, the packaging and the release logic's own tests on
 every pull request and every push to `main`** (`.github/workflows/verify.yml`,
 three ROS distributions in parallel). That doesn't make running them yourself
-optional — a red pipeline ten minutes after you pushed is a worse loop than
+optional: a red pipeline ten minutes after you pushed is a worse loop than
 a red test on your own machine, and the pipeline runs the same commands
 this file does. The checks:
 
@@ -48,7 +48,7 @@ the downloads; Docker caches the rest.
 **A green run on one distribution says nothing about another**, so the three
 run separately and report separately. Each gets its own image tag
 (`fleetless-bridge-dev-<distro>`), built from that distribution's own base
-image — see `tools/distros.sh` for what else differs between them.
+image. See `tools/distros.sh` for what else differs between them.
 
 Extra arguments go to pytest, and **`-k` is the one that filters**:
 
@@ -57,12 +57,12 @@ Extra arguments go to pytest, and **`-k` is the one that filters**:
 ./run-tests.sh -k license             # the licence-header guard
 ```
 
-`./run-tests.sh test/test_jobs.py` does **not** run only that file — the
+`./run-tests.sh test/test_jobs.py` does **not** run only that file: the
 argument is appended to a command that already names `test/`, so you get the
 whole suite plus that file again, and the exit code is the suite's.
 
-The suite *claims* a `ROS_DOMAIN_ID` — an exclusive `flock` over 70..101,
-held for the whole run — so it can't hear, or be heard by, a robot on the
+The suite *claims* a `ROS_DOMAIN_ID` (an exclusive `flock` over 70..101,
+held for the whole run), so it can't hear, or be heard by, a robot on the
 default domain or a second copy of itself. The number is printed on every
 run; pass `ROS_DOMAIN_ID=<n>` to re-run one exact combination.
 `run-tests.sh` says what that separation does and does not cover.
@@ -79,17 +79,17 @@ One command per ROS distribution, from a bare checkout:
 
 It builds in a container of that distribution's own base image, named
 `fleetless-bridge-build-<distro>` and removed afterwards, and copies the
-artifact into `dist/` before the container exits — `dpkg-buildpackage` writes
+artifact into `dist/` before the container exits, because `dpkg-buildpackage` writes
 to the *parent* of the source tree, which inside that container is the
 container's own root, and `--rm` discards it.
 
-**There is no `debian/control` in this checkout, and that is the point.**
+**There is no `debian/control` in this checkout, on purpose.**
 The packaging is templates (`debian/*.in`) plus one table of what differs
 per distribution (`tools/distros.sh`); `build-deb.sh` renders them into
 `build/deb/<distro>/` and builds there. So the distribution is a variable,
 not three copies of `debian/` drifting apart: an unknown one is refused by
 name before anything renders, and a dependency this table has no entry for
-is a hard error — not a `ros-<guess>-` prefix nobody notices until
+is a hard error instead of a `ros-<guess>-` prefix nobody notices until
 `apt install` on a robot.
 
 Once all three are built, `./apt/verify-suites.sh` proves the apt side of
@@ -111,7 +111,7 @@ Conventional Commits since the last tag, a release PR writes it into
 entry, and merging it tags and packages the release. A release is recorded
 for staging first; apt publishes it only once the staging generation that
 carries it is promoted to production. Robots take it within minutes of
-that publish. Nobody runs this by hand outside the button — see
+that publish. Nobody runs this by hand outside the button. See
 `.github/workflows/release.yml` for what it does and in what order.
 
 ## Commit messages
@@ -124,7 +124,7 @@ fix(camera): a stalled V4L2 read no longer blocks teardown
 
 **The Debian changelog entry a release writes is your commit subjects,
 verbatim, one bullet each.** A subject that would read strangely as a
-release note — "wip", "fix typo", "address review" — reads exactly as
+release note ("wip", "fix typo", "address review") reads exactly as
 strangely to whoever runs `apt install` and checks what changed.
 
 Not every subject: the types `chore`, `ci`, `build`, `test` and `style`, and
@@ -147,7 +147,7 @@ python3 scripts/verify_commit_messages.py
   fix the code. A test added afterward usually proves the code it was
   written against, not the behaviour that was asked for.
 - **The SPDX header** `# SPDX-License-Identifier: Apache-2.0` at the top of
-  every new source file — Python, shell, anything whose comments start with
+  every new source file: Python, shell, anything whose comments start with
   `#`, including the extension-less maintainer scripts under `debian/`. Line
   1, or line 2 where a shebang has to come first.
   `test/test_license_headers.py` fails without it, and checks every file in
@@ -160,7 +160,7 @@ python3 scripts/verify_commit_messages.py
 
 If you've changed the vendored contract schemas under `test/contracts/`,
 update `test/contracts/SOURCE.md` with the `@fleetless/contracts` version
-they came from — it has the whole procedure. `test/test_contracts_sync.py`
+they came from; it has the whole procedure. `test/test_contracts_sync.py`
 catches drift, and **it only runs when you tell it where a real
 `@fleetless/contracts` package is**:
 
@@ -169,8 +169,8 @@ npm pack @fleetless/contracts@1.0.5 && tar xf fleetless-contracts-1.0.5.tgz
 FLEETLESS_CONTRACTS_DIR="$PWD/package" ./run-tests.sh
 ```
 
-Without that variable those four comparisons skip — `run-tests.sh` prints
-that they are skipping — because there is nothing to compare against. It
+Without that variable those five comparisons skip (`run-tests.sh` prints
+that they are skipping), because there is nothing to compare against. It
 isn't inferred from a directory beside your clone: a directory named
 `contracts` next to a checkout is not evidence that it holds the version
 this package vendored, and a guard that can't tell those apart reports
