@@ -1,3 +1,11 @@
+ros-@ROS_DISTRO@-fleetless-bridge (6.6.1-0@DEB_CODENAME@) @DEB_CODENAME@; urgency=medium
+
+  * fix(client): an answer to a type request no longer outgrows the cloud's frame limit; definitions that do not fit are listed as unresolved, and the bridge log names them
+  * fix(runtime): switching a datapoint's retention off empties what the robot held for it, so nothing is backfilled that the cloud would throw away
+  * fix(client): a reconnect sends buffered values only after the session's config is applied
+
+ -- Andre Dehne <andre@dehne-robotik.de>  Sun, 29 Nov 2026 04:03:31 +0000
+
 ros-@ROS_DISTRO@-fleetless-bridge (6.6.0-0@DEB_CODENAME@) @DEB_CODENAME@; urgency=medium
 
   * feat(client): a frame over the cloud's limit no longer knocks the robot offline; an oversized datapoint value is dropped and reported, a job sheds its feedback and then its result, and the graph is cut to fit
