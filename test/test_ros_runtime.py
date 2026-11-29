@@ -4261,11 +4261,27 @@ def test_the_persisted_entry_outlives_the_terminal_update_until_it_is_delivered(
     assert "job-1" in before_delivery
 
 
-def test_a_restart_between_the_end_and_its_delivery_reports_the_outcome_again():
+@pytest.mark.parametrize(
+    "downtime",
+    [
+        0.0,
+        pytest.param(
+            ros_runtime.TERMINAL_RESULT_WAIT_S + 1,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="a restarted bridge settles the job lost before it asks the "
+                "server (fleetless/fleetless#1251)",
+            ),
+        ),
+    ],
+    ids=["right-away", "longer-than-the-result-bound"],
+)
+def test_a_restart_between_the_end_and_its_delivery_reports_the_outcome_again(downtime):
     """The case the entry is kept for: the job ended and its terminal
     update was queued, but the process died before the update reached
     the cloud. The next process re-attaches from the mapping and fetches
-    the real outcome from the action server again."""
+    the real outcome from the action server again — however long it was
+    down, as long as the server still holds the result."""
 
     async def body():
         state_dir = pathlib.Path(tempfile.mkdtemp())
@@ -4284,6 +4300,15 @@ def test_a_restart_between_the_end_and_its_delivery_reports_the_outcome_again():
             assert first_run[-1].state == "succeeded"
         finally:
             rt1.stop()  # never delivered
+
+        if downtime:
+            # Downtime modelled without sleeping: the goal ended `downtime`
+            # seconds before the next process starts, which is all that
+            # process can read of it — the persisted time of its end.
+            path = mapping_path(state_dir)
+            mapping = load_mapping(path)
+            assert "job-1" in mapping
+            save_mapping(path, mapping, {"job-1": time.time() - downtime})
 
         rt2 = RosRuntime(
             node_name="test_restart_undelivered_after_{}".format(id(object())),
