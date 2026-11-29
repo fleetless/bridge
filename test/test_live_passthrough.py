@@ -21,6 +21,7 @@ import time
 import numpy as np
 import pytest
 from aiortc import RTCConfiguration, RTCPeerConnection
+from aiortc import rtcrtpreceiver as aiortc_rtcrtpreceiver
 from aiortc.codecs import h264 as aiortc_h264
 from aiortc.jitterbuffer import JitterFrame
 from aiortc.mediastreams import VIDEO_TIME_BASE, MediaStreamError
@@ -690,21 +691,142 @@ def test_a_start_that_fails_never_touched_the_stream():
 
 
 class _PacketSizes:
-    """The size of every media packet handed to the transport, before SRTP:
-    fixed header, header extensions and payload -- what `live.max_packet_bytes`
-    counts."""
+    """Every RTP packet handed to the transport, before SRTP.
+
+    `sizes` and `payloads` cover all of them, resends included. A size is
+    fixed header, header extensions and payload -- what
+    `live.max_packet_bytes` counts, and the cap covers a resend too.
+
+    `packets` keeps `(payload type, RTP timestamp, payload)` of each, in send
+    order. The media payload type is the first packet's: the feed starts
+    after the recorder is in place, and nothing is resent before it was sent.
+    `units_begun` counts the RTP timestamps begun on that type, as packets
+    arrive, so that a wait for it costs no rescan of thousands of packets."""
 
     def __init__(self, transport):
         self.sizes = []
         self.payloads = []
+        self.packets = []
+        self.media_type = None
+        self.units_begun = 0
+        self._last_timestamp = None
         self._send = transport._send_rtp
         transport._send_rtp = self._record
 
     async def _record(self, data):
         if not is_rtcp(data):
+            packet = RtpPacket.parse(data)
             self.sizes.append(len(data))
-            self.payloads.append(RtpPacket.parse(data).payload)
+            self.payloads.append(packet.payload)
+            self.packets.append((packet.payload_type, packet.timestamp, packet.payload))
+            if self.media_type is None:
+                self.media_type = packet.payload_type
+            if packet.payload_type == self.media_type and packet.timestamp != self._last_timestamp:
+                self._last_timestamp = packet.timestamp
+                self.units_begun += 1
         await self._send(data)
+
+
+def _sent_units(packets):
+    """The units the publisher sent, each as its list of payloads: the media
+    packets in send order, grouped by RTP timestamp. Resends carry RTX's
+    payload type and are left out. So is the last group, which may still be
+    growing: a unit is complete once the next one has begun."""
+    media_type = packets[0][0] if packets else None
+    groups = []
+    last_timestamp = None
+    for payload_type, timestamp, payload in packets:
+        if payload_type != media_type:
+            continue
+        if timestamp != last_timestamp:
+            groups.append([])
+            last_timestamp = timestamp
+        groups[-1].append(payload)
+    return groups[:-1]
+
+
+async def _until_deadline(condition, deadline):
+    """Waits for `condition` until `deadline`, on the loop's clock. Returns
+    either way: the caller asserts on what it has."""
+    loop = asyncio.get_running_loop()
+    while not condition() and loop.time() < deadline:
+        await asyncio.sleep(0.02)
+
+
+async def _whole_gop(track, expected, deadline, gop):
+    """Where in `expected` the first whole GOP that `track` yields starts: a
+    keyframe's picture followed directly by the `gop - 1` pictures after it,
+    each bit-exact. `None` if none came before `deadline`.
+
+    Pictures before it, and any the receiver lost, do not count. A picture
+    that breaks a run ends it; if it is a keyframe's, a new run starts
+    there."""
+    loop = asyncio.get_running_loop()
+    start, run = None, 0
+    while True:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return None
+        try:
+            frame = await asyncio.wait_for(track.recv(), timeout=remaining)
+        except asyncio.TimeoutError:
+            return None
+        picture = frame.to_ndarray(format="bgr24")
+        if start is not None and np.array_equal(picture, expected[start + run]):
+            run += 1
+        else:
+            start = next(
+                (index for index in range(0, len(expected), gop)
+                 if np.array_equal(picture, expected[index])),
+                None,
+            )
+            run = 0 if start is None else 1
+        if run == gop:
+            return start
+
+
+@pytest.fixture
+def _nack_list_bounded(monkeypatch):
+    """The receiver's NACK bounded on aiortc 1.3.0, as aiortc itself bounds
+    it from 1.6.0 on.
+
+    1.3.0's `NackGenerator` (humble) never forgets a sequence number that was
+    lost, and the receiver names all of them in every NACK. Under load, once
+    that NACK outgrows pylibsrtp's 1,500-byte buffer, `protect_rtcp` raises
+    `ValueError`, which ends the receiving transport: the receiver hears
+    nothing more (fleetless/fleetless#1268). 1.6.0 added `truncate()`, called
+    at the end of `add()`, which forgets gaps older than `RTP_HISTORY_SIZE`;
+    no sender keeps an older packet to resend. Where the class lacks it, it
+    gets that method, verbatim. Where it has it (jazzy, lyrical), nothing
+    changes.
+
+    Only a receiver that gets media fills a `NackGenerator`. The publisher's
+    connection gets none."""
+    generator = aiortc_rtcrtpreceiver.NackGenerator
+    if hasattr(generator, "truncate"):
+        return
+    from aiortc.rtcrtpsender import RTP_HISTORY_SIZE
+    from aiortc.utils import uint16_add, uint16_gt
+
+    def truncate(self):
+        # aiortc 1.6.0's `NackGenerator.truncate`, verbatim.
+        if self.max_seq is not None:
+            min_seq = uint16_add(self.max_seq, -RTP_HISTORY_SIZE)
+            for seq in list(self.missing):
+                if uint16_gt(min_seq, seq):
+                    self.missing.discard(seq)
+
+    add = generator.add
+
+    def add_then_truncate(self, packet):
+        # 1.6.0's `add()` is 1.3.0's with `self.truncate()` before its last
+        # return. Before its first, nothing is missing yet.
+        missed = add(self, packet)
+        self.truncate()
+        return missed
+
+    monkeypatch.setattr(generator, "truncate", truncate, raising=False)
+    monkeypatch.setattr(generator, "add", add_then_truncate)
 
 
 async def _source(stream, units, fps):
@@ -718,13 +840,34 @@ async def _source(stream, units, fps):
         await asyncio.sleep(1 / fps)
 
 
-def test_a_real_sender_forwards_the_units_and_a_real_receiver_decodes_the_pictures(units):
+def test_a_real_sender_forwards_the_units_and_a_real_receiver_decodes_the_pictures(
+    units, _nack_list_bounded
+):
     """A `PassthroughPublisher` with real aiortc on both ends, of whichever
-    version this distribution ships. Units go in at the stream; what comes
-    out of the other connection's decoder are the pictures those units
-    decode to, in order. Between the two: aiortc's sender, its packetizer,
-    SRTP over the loopback, its jitter buffer, depacketizer and decoder --
-    and no encoder."""
+    version this distribution ships, proved in two halves.
+
+    **The sender forwards every unit.** The RTP the publisher hands its
+    transport, before SRTP, is grouped back into units and decoded: the
+    pictures those units decode to, in order, bit-exact. Between the stream
+    and there: aiortc's sender and its packetizer, under the packet cap --
+    and no encoder. No network either, so nothing a receiver loses can touch
+    this half.
+
+    **A real receiver decodes what was sent.** The other connection -- SRTP
+    over the loopback, its jitter buffer, depacketizer and decoder -- yields
+    one whole GOP of the stream within 20 s, bit-exact. Pictures it lost on
+    the way do not count against it. On humble under load this in-process
+    receiver, which shares one loop and one GIL with the sender, cannot empty
+    its socket in time: the kernel drops datagrams, resends included, until
+    its jitter buffer gives up a frame and the next pictures decode against a
+    missing reference (fleetless/fleetless#1268). The bridge loses none; a
+    viewer's receiver is LiveKit, in another process on another machine.
+
+    On humble the receiver also needs aiortc's later bound on its NACK
+    (`_nack_list_bounded`). Without it, one run in ten under #1268's load
+    ended with pylibsrtp refusing an oversized NACK, and the receiving
+    transport stopped before a whole GOP. The bridge never sends a NACK: it
+    opens no subscriber connection."""
     expected = streams.decode_all(units)
     result = {}
     cap = 700
@@ -757,12 +900,15 @@ def test_a_real_sender_forwards_the_units_and_a_real_receiver_decodes_the_pictur
             recorder = _PacketSizes(sender.transport)
             await _until(lambda: received, 10.0, "the track on the receiving side")
             feed = asyncio.ensure_future(_source(stream, units, 30))
-            pictures = []
-            while len(pictures) < 30:
-                frame = await asyncio.wait_for(received[0].recv(), timeout=20.0)
-                pictures.append(frame.to_ndarray(format="bgr24"))
+            # One deadline for both halves: the receiver's whole GOP (a
+            # keyframe every five, as `units` was encoded), then the 31st unit
+            # begun at the sender, so that 30 are complete.
+            deadline = asyncio.get_running_loop().time() + 20.0
+            gop_start = await _whole_gop(received[0], expected, deadline, gop=5)
+            await _until_deadline(lambda: recorder.units_begun >= 31, deadline)
             result.update(
-                pictures=pictures, sizes=list(recorder.sizes), payloads=list(recorder.payloads),
+                gop_start=gop_start, packets=list(recorder.packets),
+                sizes=list(recorder.sizes), payloads=list(recorder.payloads),
                 offer=signal.offer_sdp,
                 encoder=encoder, forwarded=encoder.units_forwarded, codec=encoder.codec,
             )
@@ -777,19 +923,27 @@ def test_a_real_sender_forwards_the_units_and_a_real_receiver_decodes_the_pictur
     # The offer names H.264 and no other video codec.
     assert "H264/90000" in result["offer"] and "VP8/90000" not in result["offer"]
 
-    # The first picture decoded is a keyframe's, and every one after it is
-    # the next picture of the stream: nothing skipped, nothing repeated,
-    # nothing re-encoded -- the arrays are equal, not close.
-    pictures = result["pictures"]
+    # The sender half. The first 30 units the publisher sent decode to a
+    # keyframe's picture, and every one after it to the next picture of the
+    # stream: nothing skipped, nothing repeated, nothing re-encoded -- the
+    # arrays are equal, not close.
+    sent_units = _sent_units(result["packets"])[:30]
+    sent = streams.decode_all([_depacketize(payloads) for payloads in sent_units])
+    assert len(sent) == 30, "{} pictures sent, 30 needed".format(len(sent))
     start = next(
-        index for index, picture in enumerate(expected) if np.array_equal(picture, pictures[0])
+        (index for index, picture in enumerate(expected) if np.array_equal(picture, sent[0])),
+        None,
     )
-    assert start % 5 == 0, "the stream did not start at a keyframe"
-    for offset, picture in enumerate(pictures):
+    assert start is not None and start % 5 == 0, "the sent stream did not start at a keyframe"
+    for offset, picture in enumerate(sent):
         assert picture.shape == (HEIGHT, WIDTH, 3)
         assert np.array_equal(picture, expected[(start + offset) % len(expected)]), (
-            "picture {} is not the stream's next one".format(offset)
+            "sent picture {} is not the stream's next one".format(offset)
         )
+
+    # The receiver half. A real receiver decoded what was sent: a keyframe's
+    # picture and the four after it, each bit-exact.
+    assert result["gop_start"] is not None, "no whole GOP from the receiver within 20 s"
 
     # No packet exceeds `live.max_packet_bytes`, counted as the setting
     # counts: the whole RTP packet before SRTP. And the cap was in play:
