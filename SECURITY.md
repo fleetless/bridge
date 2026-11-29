@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Email **security@fleetless.dev** with what you did, what happened, what you
-expected, and a version — the `ros-<distro>-fleetless-bridge` package version
+expected, and a version: the `ros-<distro>-fleetless-bridge` package version
 you have installed, or the git commit. We acknowledge within three working
 days and tell you what we intend to do.
 
@@ -12,7 +12,7 @@ chance to respond.
 
 ## What this package is, for the purpose of a threat model
 
-The Fleetless Bridge runs on a robot, beside that robot's ROS 2 graph — the
+The Fleetless Bridge runs on a robot, beside that robot's ROS 2 graph, and it is the
 one Fleetless component on hardware somebody else owns. That's why the
 surface below is worth stating precisely.
 
@@ -35,7 +35,7 @@ cloud it authenticated to.
 WebRTC isn't outbound-only. While a stream runs, the ICE agent inside
 `aiortc` binds local UDP sockets to gather host candidates, then accepts
 inbound STUN binding requests, DTLS and SRTP on them from the negotiated
-peer — the media path is bidirectional by construction. When `join` names a
+peer: the media path is bidirectional by construction. When `join` names a
 TURN server (`connection_factory` in `live.py` passes `join.ice_servers`
 through verbatim), the agent also opens an outbound connection to it and
 relays through the allocation it gets there: a robot-initiated connection to
@@ -44,36 +44,36 @@ bound what's left exposed:
 
 - Only while a stream runs. The ICE agent belongs to the peer connection
   `live.py` builds in `LivePublisher.start` and closes in
-  `LivePublisher.stop` — including every path that tears down a lost
-  session. No stream, no peer connection, nothing bound.
+  `LivePublisher.stop`, including every path that tears down a lost
+  session.
 - Only the cloud can start one: a `camera_start` frame on the authenticated
   control socket, naming a camera the robot's configuration document
   declares. Nothing else in the package opens a room.
-- What arrives is media for a negotiated session, not a control channel — no
+- What arrives is media for a negotiated session, not a control channel: there is no
   path from an inbound RTP packet to a ROS publish, a job, or a
   configuration change.
 
-Need a robot that binds nothing at all? Don't configure a camera — the rest
+A robot that must bind nothing at all configures no camera: the rest
 of the bridge (datapoints, jobs, publishers, assets) never leaves the one
 outbound WebSocket. Check with `ss -lunp` on the robot; it shows the media
 sockets for as long as somebody is watching a camera.
 
 ### It runs no shell and manages no services
 
-**The bridge is ROS-pure** — no shell, systemd or HTTP features, and that's a
-security property, not a style choice. No code path runs from a cloud
+**The bridge is ROS-pure**: no shell, systemd or HTTP features. That is a
+security property. No code path runs from a cloud
 message to a system change. None runs to a process launch or to a file write
 outside the upload path either, with the one exception named below:
 GStreamer's plugin scanner, a process whose command line the cloud has no say
 in, and the files GStreamer and its libraries write for themselves. A robot
 that needs local limits (a speed cap, an area
 restriction) sets them robot-side, in ROS, in a node the robot's owner
-controls — not through this bridge.
+controls, not through this bridge.
 
 The bridge starts two child processes itself. One is a Python
 `multiprocessing` worker that owns a V4L2 capture device, so a hung driver
 read can't block the rest of the bridge. It runs this package's own function,
-not a command line — the only configuration value that reaches it is the
+not a command line, and the only configuration value that reaches it is the
 device path, and `validate_device_path` refuses anything but a non-traversing
 path under `/dev/`.
 
@@ -132,14 +132,14 @@ document, written by a developer in the Fleetless Console:
 - **read** files reachable from a `package://` URI inside the ROS share
   directory, to answer an asset request.
 
-A cloud message naming anything the document doesn't name is refused — it
+A cloud message naming anything the document doesn't name is refused: it
 can't introduce a topic, a service, an action or a file path of its own.
 
 ### File access
 
 `package://` URIs resolve against the ROS package share directory, and the
 result must stay inside it. The check is lexical (`normpath`, no symlink
-following) — deliberately: a physical-path check rejects every file in a
+following) on purpose, because a physical-path check rejects every file in a
 `colcon build --symlink-install` workspace, the standard ROS development
 layout. **The residual, stated plainly**: a symlink placed *inside* an
 installed package that points outside it is followed. Anybody who can write
@@ -150,7 +150,7 @@ into the robot's install tree can already do more than that.
 - `FLEETLESS_TOKEN` comes from the environment and binds the bridge to
   exactly one robot. Sent to the cloud on the handshake, never logged.
 - Camera credentials arrive in the configuration document and stay with the
-  source they belong to — redacted from every log line and every error the
+  source they belong to. They are redacted from every log line and every error the
   bridge reports upward. An error carries a type name, never the string that
   raised it.
 - The asset upload bearer is used in an `Authorization` header, never in a URL
@@ -159,7 +159,7 @@ into the robot's install tree can already do more than that.
 ### What is out of scope
 
 - The ROS 2 graph itself. Anything already on the robot's DDS domain can
-  publish onto the topics the bridge reads and call the services it calls —
+  publish onto the topics the bridge reads and call the services it calls:
   the bridge is a participant in that graph, not a boundary around it.
 - The robot's own operating system, its user accounts and its network.
 - The Fleetless cloud. This document covers the bridge only; report a
@@ -168,7 +168,7 @@ into the robot's install tree can already do more than that.
 ## Supported versions
 
 The most recent published version gets security fixes, **in each supported
-ROS 2 distribution's own apt suite** — `humble`, `jazzy` and `lyrical` today.
+ROS 2 distribution's own apt suite**: `humble`, `jazzy` and `lyrical` today.
 Older versions don't, and neither does a distribution past its own end of
 life: `README.md`'s **Supported ROS 2 distributions** table names each date,
 and Humble's is May 2027.
