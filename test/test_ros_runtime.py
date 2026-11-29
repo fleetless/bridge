@@ -2574,11 +2574,14 @@ def test_a_slug_freed_by_goal_timeout_accepts_a_new_invoke():
         stop_server = _start_fibonacci_server(steps=2, step_delay=0.02)
         try:
             # DDS discovery of the brand-new server is real, uncontrolled
-            # latency — waited out here rather than folded into the
-            # retry's own `patience_ms`, which is what this test is proving
-            # is generous enough once a server actually exists.
+            # latency — waited out here. The retry then gets the suite's
+            # ordinary patience: 100 ms bounds nothing a loaded machine
+            # promises about a goal's accept round trip, and CI's Humble once
+            # accepted `job-2` after its `goal_timeout` and read `failed`.
+            # This test proves that the slug is free, not how fast a server
+            # accepts.
             wait_until(lambda: rt._actions["count"].client.server_is_ready())
-            await rt.invoke("job-2", "count", {"order": 3}, patience_ms=100)
+            await rt.invoke("job-2", "count", {"order": 3}, patience_ms=15000)
             return await _drain_until_terminal(rt)
         finally:
             stop_server()
@@ -2859,7 +2862,8 @@ def test_an_action_server_vanishing_for_3s_straight_settles_lost_and_frees_the_s
         stop_new_server = _start_fibonacci_server(steps=2, step_delay=0.02)
         try:
             wait_until(lambda: rt._actions["count"].client.server_is_ready())
-            await rt.invoke("job-2", "count", {"order": 3}, patience_ms=100)
+            # The suite's ordinary patience, as in that test's retry.
+            await rt.invoke("job-2", "count", {"order": 3}, patience_ms=15000)
             second_updates = await _drain_until_terminal(rt)
         finally:
             stop_new_server()
