@@ -143,6 +143,41 @@ def _returning(reason):
     return serve
 
 
+def test_the_bridges_loop_drops_sends_after_close_before_ros_starts(monkeypatch):
+    from fleetless_bridge import live
+
+    installed = []
+    seen = {}
+    original = live.drop_sends_after_close
+
+    def recording(loop):
+        handler = original(loop)
+        installed.append((loop, handler))
+        return handler
+
+    class _Ros:
+        def start(self, loop):
+            seen["at ros.start"] = loop.get_exception_handler()
+
+        def stop(self):
+            pass
+
+    async def serve(_client):
+        loop = asyncio.get_running_loop()
+        seen["loop"] = loop
+        seen["while serving"] = loop.get_exception_handler()
+        return StopReason.SHUTDOWN
+
+    monkeypatch.setattr(live, "drop_sends_after_close", recording)
+    monkeypatch.setattr(entry, "_serve", serve)
+    assert asyncio.run(entry._run_client(object(), _Ros())) is StopReason.SHUTDOWN
+    assert len(installed) == 1
+    loop, handler = installed[0]
+    assert loop is seen["loop"]
+    assert seen["at ros.start"] is handler
+    assert seen["while serving"] is handler
+
+
 def test_shadowed_numpy_warning_names_a_numpy_in_user_site(monkeypatch):
     # Not `import numpy`, not a real pip install: the function itself must
     # never trigger the crash it warns about (verified live — a real numpy

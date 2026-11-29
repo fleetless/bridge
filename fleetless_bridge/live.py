@@ -75,6 +75,28 @@ that is handed an `encoder` uses that object instead:
   runs in a thread of its own after the peer connection is closed. An
   `encode()` that was already running may still be running then, so an
   encoder that holds something keeps the two apart itself.
+
+**A session that ends while ICE is still checking.** aioice's `close()`
+closes its sockets but leaves its connectivity checks running, and with the
+server's candidates trickled and never ended, its check loop never stops: it
+polls about fifty times a second until the process ends, and every check
+still in flight retransmits once onto the closed socket. Two things answer
+that:
+
+- **End the candidates.** Right after `pc.close()`, `_teardown` tells each
+  ICE transport that no more remote candidates are coming
+  (`_end_remote_candidates`). aioice's loop then ends by itself and cancels
+  its own checks before their timers fire. Public aiortc API, the same on
+  all three versions; nothing of aioice's internals is touched.
+- **Drop what still sends on the closed socket.** `drop_sends_after_close`,
+  installed on the bridge's loop by `main.py`, turns exactly that failure
+  into one DEBUG line: an `AttributeError` from asyncio's datagram `sendto`
+  with an aioice frame on the way, and the STUN request it leaves waiting
+  for good, when that is collected. Some checks are out of the first
+  answer's reach: aioice starts them after its own loop has ended, or
+  loses track of them. Everything else asyncio reports goes on as it would
+  have. A library that changes the shape no longer matches, and the ERROR
+  line comes back: loud, not hidden.
 """
 from __future__ import annotations
 
@@ -85,7 +107,8 @@ import logging
 import re
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from pathlib import PurePath
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 
 import cv2
 from aioice.stun import TransactionFailed, TransactionTimeout
@@ -895,9 +918,11 @@ class LivePublisher:
     async def _teardown(self) -> None:
         """Closes everything this session owns, in the order that leaves
         nothing waiting: the track first (so the sender's own loop stops
-        pulling), then the peer connection, then the encoder the connection's
-        sender was calling, then the signalling socket, which is the only one
-        that has anything to say to the server."""
+        pulling), then the peer connection, then the end of its remote ICE
+        candidates (so aioice's check loop can end, see
+        `_end_remote_candidates`), then the encoder the connection's sender
+        was calling, then the signalling socket, which is the only one that
+        has anything to say to the server."""
         self._cancel_bitrate()
         track, self._track = self._track, None
         pc, self._pc = self._pc, None
@@ -917,6 +942,13 @@ class LivePublisher:
                 # opened with a LiveKit token, so no exception on this path
                 # gets its raw message logged.
                 log.error("Error closing a live peer connection: %s", type(exc).__name__)
+            try:
+                await _end_remote_candidates(pc)
+            except Exception as exc:  # noqa: BLE001 - already stopping; the rest goes on
+                log.error(
+                    "Error ending the ICE candidates of a live connection: %s",
+                    type(exc).__name__,
+                )
         if encoder is not None:
             await self._close_encoder(encoder)
         if signal is not None:
@@ -1366,3 +1398,222 @@ def _published_track_sid(published: Any) -> Optional[str]:
         return None
     sid = track.get("sid")
     return sid if isinstance(sid, str) and sid else None
+
+
+# -- what aioice leaves behind ---------------------------------------------
+
+
+async def _end_remote_candidates(pc) -> None:
+    """Tell every ICE transport of `pc` that no more remote candidates are
+    coming. `_teardown` calls it right after `pc.close()`.
+
+    aioice's `connect()` checks in a loop until no pair is left waiting and
+    the remote side has ended its candidates. LiveKit trickles its candidates
+    and never ends them, and `close()` does not stop that loop: it marks the
+    check list failed, which the loop only reads once it has ended. Ended
+    candidates let it end, read the failure and cancel its remaining checks.
+
+    **After the close, not before.** Before it, a check still in flight can
+    complete ICE in the gap, and aiortc then starts DTLS and an RTCP loop
+    on a connection that is about to close, which nothing ever stops. After
+    it, the sockets are closed and nothing can complete any more.
+
+    `addRemoteCandidate(None)` is aiortc's own end-of-candidates, and a
+    transport whose candidates already ended ignores it. A connection
+    without a remote description never started checking, so it is left
+    alone: ending its candidates would only have aioice say, at INFO, that
+    it has none."""
+    if pc.remoteDescription is None:
+        return
+    for transceiver in pc.getTransceivers():
+        await transceiver.sender.transport.transport.addRemoteCandidate(None)
+
+
+#: How far `drop_sends_after_close` follows an exception's `__context__` and
+#: `__cause__`. The shape it looks for is two exceptions long; the rest is
+#: room for a library that wraps it, and a bound on the walk.
+_SEND_AFTER_CLOSE_LINKS = 5
+
+#: How far `drop_sends_after_close` follows a pending task's chain of awaited
+#: coroutines. aioice's is three deep (a check, the request, the
+#: transaction); the rest is room, and a bound on the walk.
+_AWAIT_CHAIN_LINKS = 16
+
+
+def drop_sends_after_close(loop: asyncio.AbstractEventLoop) -> Callable[..., None]:
+    """Install, on `loop`, the exception handler that writes what a closed
+    live connection leaves behind as one DEBUG line, and return it.
+
+    **What it recognises.** An aioice STUN request that outlived its
+    connection, in the two ways asyncio reports it:
+
+    - **The send.** A retransmission timer, a consent check or a
+      connectivity check that sends after `close()`. asyncio's datagram
+      transport has let go of its socket and its loop by then, so `sendto`
+      raises `AttributeError`, and so does the error path it falls into. A
+      context matches only if `exception` is an `AttributeError`, an
+      `AttributeError` in its chain was raised in asyncio's datagram
+      `sendto`, and a frame of the chain lies in aioice. Written as `A send
+      on a closed live connection was dropped (<name>)`.
+    - **The request it leaves.** A retransmission that raised neither arms
+      the next one nor fails the request, so the task waiting for the answer
+      waits for good, and asyncio reports it when the task is collected
+      (`Task was destroyed but it is pending!`). A context matches only if it
+      carries no exception, its `task` is not done, and the task's chain of
+      awaited coroutines is aioice's all the way and ends in `run` in
+      aioice's `stun.py`, the STUN transaction, or in a coroutine of
+      aioice's the collector has already closed (`_is_abandoned_request`). A
+      request that is still alive cannot be collected: its timer holds it.
+      Written as `A request on a closed live connection was abandoned
+      (<name>)`.
+
+    Frames and code objects, not message texts, and no aioice attribute. The
+    name is the callback's or the coroutine's qualified name. Names only:
+    the exception's text is not this module's to repeat (see
+    `LivePublisher.start`). DEBUG, because leftover work is no news to an
+    operator.
+
+    **Everything else** goes to the handler that was installed before, or to
+    `loop.default_exception_handler`, unchanged. The handler runs inside
+    asyncio's own error path and never raises: if looking at a context fails,
+    the context goes on as it came."""
+    previous = loop.get_exception_handler()
+
+    def handler(loop: asyncio.AbstractEventLoop, context: Dict[str, Any]) -> None:
+        try:
+            line = _left_by_a_closed_connection(context)
+        except Exception:  # noqa: BLE001 - asyncio's error path; it goes on as it came
+            line = None
+        if line is not None:
+            log.debug("%s", line)
+            return
+        if previous is not None:
+            previous(loop, context)
+        else:
+            loop.default_exception_handler(context)
+
+    loop.set_exception_handler(handler)
+    return handler
+
+
+def _left_by_a_closed_connection(context: Dict[str, Any]) -> Optional[str]:
+    """The DEBUG line for `context` if a closed live connection left it,
+    else `None`."""
+    if _is_send_after_close(context):
+        return "A send on a closed live connection was dropped ({})".format(
+            _context_name(context)
+        )
+    if _is_abandoned_request(context):
+        return "A request on a closed live connection was abandoned ({})".format(
+            _context_name(context)
+        )
+    return None
+
+
+def _is_send_after_close(context: Dict[str, Any]) -> bool:
+    exception = context.get("exception")
+    if not isinstance(exception, AttributeError):
+        return False
+    chain = _exception_chain(exception)
+    return any(
+        isinstance(link, AttributeError) and _raised_in_datagram_sendto(link) for link in chain
+    ) and any(_passes_through_aioice(link) for link in chain)
+
+
+def _is_abandoned_request(context: Dict[str, Any]) -> bool:
+    """A pending aioice task that is being destroyed, waiting in a STUN
+    transaction.
+
+    The task's chain of awaited coroutines (`cr_await`, at most
+    `_AWAIT_CHAIN_LINKS` deep) has to be aioice's all the way, and to end in
+    the transaction: `run` in aioice's `stun.py`.
+
+    **Or where the collector cut it.** The collector finalises the objects
+    of a garbage cycle in no fixed order, and a coroutine it closed first
+    has no frame and awaits nothing any more, so the chain ends there, at
+    the task's own coroutine or further in. A pending task is only collected
+    when nothing can ever resume it, so a chain of aioice's coroutines that
+    ends in one the collector closed is the same leftover."""
+    if context.get("exception") is not None:
+        return False
+    task = context.get("task")
+    done = getattr(task, "done", None)
+    if not callable(done) or done():
+        return False
+    get_coro = getattr(task, "get_coro", None)
+    awaited = get_coro() if callable(get_coro) else None
+    for _ in range(_AWAIT_CHAIN_LINKS):
+        code = getattr(awaited, "cr_code", None)
+        if code is None:
+            return False
+        parts = PurePath(code.co_filename).parts
+        if "aioice" not in parts[:-1]:
+            return False
+        if getattr(awaited, "cr_frame", None) is None:
+            return True
+        if code.co_name == "run" and parts[-1] == "stun.py":
+            return True
+        awaited = getattr(awaited, "cr_await", None)
+    return False
+
+
+def _exception_chain(exception: BaseException) -> List[BaseException]:
+    """`exception` and what its `__cause__`/`__context__` lead to, at most
+    `_SEND_AFTER_CLOSE_LINKS` links deep, each exception once."""
+    chain = [exception]
+    frontier = [exception]
+    for _ in range(_SEND_AFTER_CLOSE_LINKS):
+        found = []
+        for link in frontier:
+            for linked in (link.__cause__, link.__context__):
+                if linked is not None and not any(linked is seen for seen in chain):
+                    chain.append(linked)
+                    found.append(linked)
+        frontier = found
+    return chain
+
+
+def _code_objects(exception: BaseException) -> Iterator[Any]:
+    entry = exception.__traceback__
+    while entry is not None:
+        yield entry.tb_frame.f_code
+        entry = entry.tb_next
+
+
+def _raised_in_datagram_sendto(exception: BaseException) -> bool:
+    """Whether the innermost frame of `exception` is asyncio's datagram
+    transport sending: `sendto` in `asyncio/selector_events.py`."""
+    innermost = None
+    for code in _code_objects(exception):
+        innermost = code
+    if innermost is None:
+        return False
+    return (
+        innermost.co_name == "sendto"
+        and PurePath(innermost.co_filename).parts[-2:] == ("asyncio", "selector_events.py")
+    )
+
+
+def _passes_through_aioice(exception: BaseException) -> bool:
+    return any(
+        "aioice" in PurePath(code.co_filename).parts[:-1] for code in _code_objects(exception)
+    )
+
+
+def _context_name(context: Dict[str, Any]) -> str:
+    """The callback's qualified name, else the task coroutine's, else
+    `unknown`. asyncio keeps a handle's callback in `_callback`; its own
+    `Handle.__repr__` reads it the same way. A task is under `future` when
+    its exception was never retrieved, and under `task` when it was
+    destroyed pending."""
+    callback = getattr(context.get("handle"), "_callback", None)
+    name = getattr(callback, "__qualname__", None)
+    if isinstance(name, str):
+        return name
+    for key in ("future", "task"):
+        get_coro = getattr(context.get(key), "get_coro", None)
+        if callable(get_coro):
+            name = getattr(get_coro(), "__qualname__", None)
+            if isinstance(name, str):
+                return name
+    return "unknown"

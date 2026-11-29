@@ -48,14 +48,44 @@ class _FakeEncoder:
         self.target_bitrate = target_bitrate
 
 
+class _FakeIceTransport:
+    """The `RTCIceTransport` under a sender's DTLS transport: what the
+    teardown tells it about remote candidates after the close."""
+
+    def __init__(self, *, fail=None, events=None):
+        self.remote_candidates = []
+        self._fail = fail
+        self._events = events
+
+    async def addRemoteCandidate(self, candidate):
+        if self._events is not None:
+            self._events.append(("addRemoteCandidate", self, candidate))
+        if self._fail is not None:
+            raise self._fail
+        self.remote_candidates.append(candidate)
+
+
+class _FakeDtlsTransport:
+    def __init__(self, ice_transport):
+        self.transport = ice_transport
+
+
+class _FakeTransceiver:
+    def __init__(self, sender):
+        self.sender = sender
+
+
 class _FakeSender:
     """The `RTCRtpSender` half `LivePublisher` touches: the track it pulls
-    from, the keyframe request, and the private attribute the encoder lives
-    behind."""
+    from, the keyframe request, the private attribute the encoder lives
+    behind, and the transports under it."""
 
-    def __init__(self, *, encoder=None, with_encoder_attr=True):
+    def __init__(self, *, encoder=None, with_encoder_attr=True, ice_transport=None):
         self.replaced = []
         self.keyframes = 0
+        self.transport = _FakeDtlsTransport(
+            ice_transport if ice_transport is not None else _FakeIceTransport()
+        )
         if with_encoder_attr:
             setattr(self, SENDER_ENCODER_ATTR, encoder)
 
@@ -99,6 +129,13 @@ class _FakeConnection:
     def addTrack(self, track):
         self.added_tracks.append(track)
         return self.sender
+
+    def getTransceivers(self):
+        return [_FakeTransceiver(self.sender)]
+
+    @property
+    def remoteDescription(self):
+        return self.remote_descriptions[-1] if self.remote_descriptions else None
 
     async def createOffer(self):
         if self._fail_offer:

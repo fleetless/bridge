@@ -171,18 +171,21 @@ def test_with_an_encoder_the_offer_is_h264_and_its_retransmission_only():
 
 def test_without_an_encoder_the_sender_and_the_offer_are_left_alone():
     """`software`: aiortc builds its own encoder, VP8 or H.264 as the answer
-    picks. Nothing is set and nothing is asked of the connection."""
+    picks. Nothing is set, and nothing is asked of the connection while it
+    publishes. (The teardown reads the transceivers to end their ICE
+    candidates; that is test_live_send_after_close.py's subject.)"""
 
     async def scenario():
         connection = _SeamConnection()
         pub = _publisher(_FakeSignal(), connection, _FakeTrack())
         await pub.start("wss://media.example", "room-1", "test-token")
+        reads_while_publishing = connection.transceiver_reads
         await pub.stop()
-        return connection
+        return connection, reads_while_publishing
 
-    connection = asyncio.run(scenario())
+    connection, reads_while_publishing = asyncio.run(scenario())
     assert getattr(connection.sender, SENDER_ENCODER_ATTR) is None
-    assert connection.transceiver_reads == 0
+    assert reads_while_publishing == 0
     assert connection.transceiver.preferences is None
     assert connection.events[:2] == ["addTrack", ("createOffer", None)]
 
