@@ -22,7 +22,9 @@ Any of them makes the watchdog `failed`:
 - a fire later than the bound (`late_fire`);
 - a second without a word from the process (`not_alive`; any report counts,
   and it says `alive` every 0.25 s);
-- the process ending, or two loop errors within 60 s (`crashed`).
+- the process ending, or two `error` reports from it within 60 s: an exception
+  in its loop, a message type it could not load, its loader thread ending, a
+  publisher it could not destroy (`crashed`).
 
 It does not run on the executor's heartbeat timer, for one reason: the
 executor's own send to a stuck process is what could block it. On a failure

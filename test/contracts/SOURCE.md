@@ -135,9 +135,9 @@ Every other vendored file is byte-identical, `schema-outgoing/` included.
 Nothing else that changed from 19.0.0 to 19.3.0 touched a file the bridge
 vendors. 19.1.0's `introspection-response` change (fleetless/fleetless#1221)
 is a REST schema this directory does not carry. `bridge-failsafe-watchdog`, in both
-directories, is the one exception: it comes from 19.1.0-next.3, a prerelease of
-the contracts change of fleetless/fleetless#1124, until that change's release is
-vendored.
+directories, is 19.3.0's too, vendored with the bridge that sends it
+(fleetless/fleetless#1124). Against its prerelease 19.1.0-next.3, only the
+descriptions of `reason` and `lateness_ms` moved.
 
 `test/test_contracts_sync.py` compares these copies against a real
 `@fleetless/contracts` package when `FLEETLESS_CONTRACTS_DIR` names one — a
