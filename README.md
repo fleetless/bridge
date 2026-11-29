@@ -87,7 +87,7 @@ the console decides what it exposes; the bridge only follows.
 |---|---|---|---|
 | `FLEETLESS_TOKEN` | yes | — | The robot's token, created once in the console. It binds this bridge to exactly one robot. |
 | `FLEETLESS_CLOUD_URL` | no | `wss://api.fleetless.dev/bridge` | The cloud endpoint. |
-| `FLEETLESS_STATE_DIR` | no | `~/.local/state/fleetless-bridge` | Where the bridge persists its own job ↔ goal mapping across a restart. Never `/tmp`. If it cannot be written, jobs still run, but a restart finds their goals as external ones (a warning is logged). |
+| `FLEETLESS_STATE_DIR` | no | `~/.local/state/fleetless-bridge` | Where the bridge persists which goal belongs to which job, across a restart. Never `/tmp`. If it cannot be written, jobs still run, but a restart finds their goals as external ones (a warning is logged). |
 
 Set them in the launch file or in the environment.
 
@@ -132,7 +132,7 @@ time it crosses, so the console can say why a robot went quiet.
 | `low_bandwidth.exit_after_s` | `60` | How long that has to hold. |
 | `low_bandwidth.datapoint_max_hz` | `1.0` | What every datapoint is held to in the mode, unless it says `low_bandwidth: keep`. A long-run rate, not a minimum gap: after a quiet spell two samples may go out close together. |
 | `low_bandwidth.camera` | `reduce` | `reduce` re-encodes a running stream smaller; `stop` ends it. New streams are refused either way. |
-| `low_bandwidth.camera_bitrate_kbps` | `300` | What `reduce` aims at. The encoder clamps it — VP8 to 250 kbps…1.5 Mbps, H264 to 500 kbps…3 Mbps — and which codec is in use is the session's answer, not the bridge's choice, so under H264 this lands at 500. The log says so once per stream. |
+| `low_bandwidth.camera_bitrate_kbps` | `300` | What `reduce` aims at. The encoder clamps it: VP8 to 250 kbps…1.5 Mbps, H264 to 500 kbps…3 Mbps. The session picks the codec, not the bridge, so under H264 this lands at 500. The log says so once per stream. |
 
 They are ordinary ROS parameters, so they move at runtime:
 
@@ -150,8 +150,8 @@ lowering `enter_lag_ms` below the current `exit_lag_ms` is refused until
 `exit_lag_ms` is lowered first. One rule spans two keys: `exit_lag_ms`
 must stay at or below `enter_lag_ms`. Crossed, the same reading satisfies
 both thresholds and the mode leaves as it arrives, so the bridge refuses the
-pair — including when only one of the two is published and it crosses the
-parameter or the default it lands on.
+pair. The same goes for one key published alone: it is refused when it
+crosses the other's parameter or default.
 
 The published `fleetless.yaml` overrides all of them, so a fleet's settings
 live in the console rather than on each robot:
@@ -180,8 +180,8 @@ are still possible. Do not use it as an emergency-stop or other safety path.
 
 A `camera_start` that arrives while the mode holds is refused, under
 `reduce` as much as under `stop`: a new stream is new uplink, and the mode
-exists because there is none to spare. The camera says so for itself —
-`low_bandwidth`, with the sentence — rather than failing silently.
+exists because there is none to spare. The camera reports the refusal
+itself, as `low_bandwidth` with a sentence, so nothing fails silently.
 
 Nothing a retained datapoint held back is lost, only delayed: it buffers
 every sample the ceiling kept off the wire, and the history fills in once the
@@ -209,8 +209,8 @@ ros2 param set /fleetless_bridge live.max_packet_bytes 1000
 
 The packets of the next frame obey the new value; no stream restarts. A value
 outside the bounds, or one that is not an integer, is refused by the set with
-the rule, and the parameter keeps what it had. The ceiling is not a taste: the
-SRTP library protects no packet above 1356 bytes.
+the rule, and the parameter keeps what it had. The ceiling comes from the SRTP
+library, which protects no packet above 1356 bytes.
 
 The published `fleetless.yaml` overrides the parameter for as long as it names
 the key:
@@ -357,12 +357,12 @@ package, which the running process could never load.
 
 ## 📚 Documentation
 
-- **[docs.fleetless.dev](https://docs.fleetless.dev)** — the developer
+- [docs.fleetless.dev](https://docs.fleetless.dev): the developer
   documentation, from first connection to the API your app calls.
-- **[fleetless.yaml](https://docs.fleetless.dev/reference/fleetless-yaml/)**
-  — every section of the exposure document.
-- **[When the link drops](https://docs.fleetless.dev/concepts/exposure/#when-the-link-drops)**
-  and **[low-bandwidth mode](https://docs.fleetless.dev/reference/fleetless-yaml/low-bandwidth/)** —
+- [fleetless.yaml](https://docs.fleetless.dev/reference/fleetless-yaml/):
+  every section of the exposure document.
+- [When the link drops](https://docs.fleetless.dev/concepts/exposure/#when-the-link-drops)
+  and [low-bandwidth mode](https://docs.fleetless.dev/reference/fleetless-yaml/low-bandwidth/):
   what the bridge does when the network does not cooperate, and what it
   stops doing so the rest keeps arriving.
 

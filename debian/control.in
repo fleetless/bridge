@@ -39,9 +39,10 @@ Description: Fleetless Bridge: connects a ROS 2 robot to the Fleetless cloud. No
  .
  Every dependency above is an ordinary apt package. `apt install` needs
  nothing beyond what this Depends: line already asks for, and installing it
- needs no network access beyond whatever the package's own mirror requires
- — it does not reach PyPI, and no maintainer script installs anything at
+ needs no network access beyond whatever the package's own mirror requires.
+ It does not reach PyPI, and no maintainer script installs anything at
  configure time (see debian/postinst, which does nothing). This package
- used to run a PyPI install for three dependencies apt could not resolve;
- the last of those (python3-aiortc, replacing the LiveKit SDK) is why it
- no longer needs to.
+ used to install three dependencies from PyPI that apt could not resolve:
+ websockets, jsonschema and the LiveKit SDK. python3-aiohttp and
+ python3-aiortc replaced websockets and the LiveKit SDK, and jsonschema is
+ needed only by the tests, so nothing is left to install that way.
