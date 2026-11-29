@@ -6107,7 +6107,26 @@ def test_removing_an_armed_publisher_fires_its_failsafe_before_teardown():
 def test_a_removed_armed_publisher_is_destroyed_once_its_failsafe_is_acknowledged():
     """The handle outlives the parting failsafe only until the witness has
     acknowledged it -- a publisher kept alive for good would hold a topic the
-    configuration no longer names."""
+    configuration no longer names.
+
+    Gone because it was acknowledged, not because its bound ran out, is told
+    by the cause: at the bound the bridge says the failsafe was not
+    acknowledged. A time short of the bound cannot tell the two apart. The
+    acknowledgement usually lands within milliseconds, but a first exchange
+    missed on a loaded machine is repaired only at the writer's next Fast DDS
+    heartbeat, 3 s later, the period the bound is longer than. Half the bound
+    read that as the bound running out: on humble under a CPU hog, 3 of 30
+    runs left at about 3.0 s, every one acknowledged
+    (fleetless/fleetless#1124)."""
+    warnings = []
+
+    class _Warnings(logging.Handler):
+        def emit(self, record):
+            warnings.append(record.getMessage())
+
+    handler = _Warnings(level=logging.WARNING)
+    failsafe_log = logging.getLogger("fleetless_bridge.failsafe")
+    failsafe_log.addHandler(handler)
 
     async def body(rt):
         await rt.apply_publishers(by_slug([_publisher_cfg("drive", timeout_ms=60_000)]))
@@ -6118,10 +6137,9 @@ def test_a_removed_armed_publisher_is_destroyed_once_its_failsafe_is_acknowledge
             await rt.publish("drive", {"speed": 1.0})
             wait_until(lambda: len(received) == 1, timeout=DELIVERY_TIMEOUT_S)
             await rt.apply_publishers(by_slug([]))
-            # Well inside the bound: gone because it was acknowledged, not
-            # because the bound ran out.
+            # Within the bound, and the graph's word on it after that.
             wait_until(lambda: rt._node.count_publishers("/cmd_vel") == 0,
-                       timeout=PARTING_FAILSAFE_ACK_TIMEOUT_S / 2)
+                       timeout=PARTING_FAILSAFE_ACK_TIMEOUT_S + 1.0)
             # Retirement means the RTPS reader *acknowledged* the sample, not
             # that this subscriber's callback has run: the witness has its own
             # context and its own executor. Asserting on `received` straight
@@ -6132,8 +6150,13 @@ def test_a_removed_armed_publisher_is_destroyed_once_its_failsafe_is_acknowledge
             witness.stop()
         return received
 
-    received = run(body)
+    try:
+        # The stop reads the process's pipe to its end: every report is in.
+        received = run(body)
+    finally:
+        failsafe_log.removeHandler(handler)
     assert [m.linear.x for m in received] == [pytest.approx(1.0), pytest.approx(0.0)]
+    assert not [w for w in warnings if "was not acknowledged" in w], warnings
 
 
 def test_a_retiring_publisher_nobody_acknowledges_is_destroyed_at_its_bound():
