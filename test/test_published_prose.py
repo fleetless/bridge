@@ -46,11 +46,14 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import verify_commit_messages  # noqa: E402
+import internal_markers  # noqa: E402
 from internal_markers import (  # noqa: E402
     COMMIT_DETECTOR_FLOOR,
     COMMIT_EXTRA_STANCE,
     DETECTOR_FLOOR,
     DETECTOR_NAMES,
+    EXEMPT,
+    FileSet,
     SCOPED_CASE_OPT_OUT,
     STANCE,
     detectors,
@@ -66,22 +69,13 @@ from internal_markers import (  # noqa: E402
 
 DETECTORS = detectors()
 
-#: Files that must contain the strings the detectors look for.
+#: `EXEMPT` (internal_markers.py) names the files that must contain the
+#: strings the detectors look for; this guard and the CLI both skip them.
 #:
 #: An exemption list is a hole, so each entry is bounded four ways below:
 #: exact name, inside the scanned set, must exist, and **must still contain a
 #: hit**. That last one is what matters: an exemption hiding nothing is one
 #: more file this guard would have quietly stopped reading.
-EXEMPT = {
-    "scripts/internal_markers.py": "the detectors and their fixtures are spelt out here",
-    # The shared release library's test suite: copied byte for byte from
-    # every repository that carries a Release button, so a hit here is fixed
-    # upstream, never in this checkout. Its recipe-gate fixture pair spells
-    # an ordinal as a digit on the second half on purpose, to prove a diff
-    # notices it -- which this detector's numbering shape mistakes for a
-    # coordinate in a plan.
-    ".github/release/release.test.mjs": "a fixture pair whose ordinal-as-digit rewrite reads as a numbered coordinate",
-}
 
 #: A string that MUST be in the scanned bytes; its absence means we read nothing.
 CONTROL = "Fleetless"
@@ -296,6 +290,32 @@ def test_every_exemption_is_named_and_still_hides_something():
         text = (ROOT / f).read_text()
         hit = any(d.pattern.search(normalise(text, d.name)) for d in DETECTORS)
         assert hit, "{} is exempt but no longer contains anything the detectors catch".format(f)
+
+
+def test_the_cli_skips_the_exempt_files_and_reports_the_rest(monkeypatch, capsys, tmp_path):
+    # The CLI skips `EXEMPT` too, and nothing else. Run over a copy of every
+    # exempt file, each still holding its hit (the test above), and one more
+    # file holding a decision label, it reads that one file and reports only
+    # its hits. A tree of copies rather than the checkout: a full sweep costs
+    # minutes on a loaded machine.
+    label = next(d for d in DETECTORS if d.name == "an internal decision label")
+    for f in EXEMPT:
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_text((ROOT / f).read_text())
+    (tmp_path / "extra.py").write_text("# {}\n".format(label.must_match[0]))
+    files = FileSet()
+    files.readable = sorted(EXEMPT) + ["extra.py"]
+    files.tracked, files.installed, files.vendored = list(files.readable), [], []
+    monkeypatch.setattr(internal_markers, "ROOT", tmp_path)
+    monkeypatch.setattr(internal_markers, "public_file_set", lambda: files)
+
+    code = internal_markers._cli()
+    out = capsys.readouterr().out
+    hits = [line.strip() for line in out.splitlines() if line.startswith("   ")]
+    assert code == 1, out
+    assert hits and all(h.startswith("extra.py:1: ") for h in hits), out
+    assert "== an internal decision label (1) ==" in out
+    assert "scanned 1 files (tracked 3, installed 0, vendored 0)" in out
 
 
 @pytest.mark.parametrize("detector", DETECTORS, ids=lambda d: d.name)
