@@ -3,11 +3,10 @@
 
 A container is often stopped right after it started, and a supervisor reads
 nothing but the exit code. So a SIGINT or a SIGTERM ends the bridge with
-exit 0 and without a stack trace, whenever it comes: during the imports,
-while the ROS node is being created, before the cloud has answered. The
-bridge has stopped within a second of its own (`STOP_WITHIN_S`); the
-interpreter's exit after that takes what the machine gives it
-(`EXITS_WITHIN_S`).
+exit 0, within a second and without a stack trace, whenever it comes: during
+the imports, while the ROS node is being created, before the cloud has
+answered. The second is the bridge's own (`STOP_WITHIN_S`): time it waited
+for a core that other work kept busy is not counted.
 
 Every test here runs the bridge the way a robot does, as a process of its
 own (`python3 -m fleetless_bridge.main`), against the suite's fake cloud. A
@@ -24,6 +23,7 @@ import asyncio
 import logging
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import sys
@@ -64,8 +64,8 @@ def _cpu_limit() -> Optional[float]:
         return None
 
 
-#: How long a stop may take, from the signal to `Bridge stopped`: a second,
-#: where the bridge has a core to itself.
+#: How long a stop may take, from the signal to the process being gone: a
+#: second, where the bridge has a core to itself.
 #:
 #: A handler in Python runs between two steps of the interpreter, never
 #: inside one, so a stop that lands inside one long C call of the imports
@@ -78,22 +78,21 @@ def _cpu_limit() -> Optional[float]:
 #: A usable core can still be busy with somebody else's work, which
 #: `_cores()` cannot see. So the second is the bridge's own: the time its
 #: main thread was ready to run and waited for a core
-#: (`_kept_off_a_core_s`) is not counted. A stop that hangs waits for
-#: nothing of the kind and is counted in full.
+#: (`_kept_off_a_core_s`) is not counted, and everything else is. That takes
+#: in the interpreter's exit after `Bridge stopped`, whose work is on that
+#: thread: on Lyrical it collects rclpy's objects, which release their DDS
+#: participant only then (`run-tests.sh`). On Lyrical in Docker on 2 CPUs a
+#: stop, from the signal to the process gone, takes at most 0.44 s of the
+#: bridge's own with the cores free, and 0.60 s with four busy loops on
+#: them, where the clock reads up to 1.71 s (fleetless/fleetless#1124, 32
+#: stops each). A stop that sleeps or hangs waits for no core and counts in
+#: full: three seconds' sleep after `Bridge stopped` comes to 3.39 s of its
+#: own.
 STOP_WITHIN_S = 1.0 if _cores() >= 2 else 3.0
 
-#: How long the process may take to be gone once it logged `Bridge stopped`.
-#: From that line on nothing of the bridge runs: the client, ROS and the
-#: failsafe process have stopped, and what is left is the interpreter's own
-#: exit: a stack dump there finds one thread, garbage-collecting, and on
-#: Lyrical rclpy releases a DDS participant only when its object is
-#: collected (`run-tests.sh`). On Lyrical, in Docker on 2 CPUs, that exit
-#: took 0.33 to 0.46 s with the cores free, and with four busy loops on
-#: them up to 1.45 s, the same before fleetless/fleetless#1124 as after it
-#: (median 0.96 and 0.89 s, 32 stops each, side by side). On a busy core a
-#: stop comes later and is as quiet; this catches an exit that hangs, and
-#: stays well inside a supervisor's grace period.
-EXITS_WITHIN_S = 5.0
+#: How long a stop is waited for at most, by the clock, however little of it
+#: was the bridge's own: a bridge kept off its core that long is given up on.
+GIVEN_UP_AFTER_S = 30.0
 
 #: The line the bridge logs once it has stopped.
 _IT_STOPPED = "Bridge stopped"
@@ -193,10 +192,11 @@ class _Stop:
     started_before_it_listened: bool
     signal_sent: bool
     exit_code: Optional[int]
-    #: From the signal to `Bridge stopped` in the log, and to the process gone.
-    logged_stopped_after_s: Optional[float]
+    #: From the signal to the process gone, by the clock.
     stopped_after_s: Optional[float]
-    #: How much of the time after the signal its main thread waited for a core.
+    #: How long it was waited for after the signal, by the clock, and how
+    #: much of that its main thread waited for a core.
+    waited_s: float
     kept_off_a_core_s: float
     output: str
 
@@ -218,13 +218,14 @@ class _Stop:
         found = []
         if self.started_before_it_listened:
             found.append("had logged its start before it listened")
-        if self.stopped_after_s is None and self.logged_stopped_after_s is None:
+        if self.stopped_after_s is None:
             found.append(
-                "`{}` not logged {:.0f} s of its own after the signal ({:.2f} s waiting for a "
-                "core besides)".format(_IT_STOPPED, STOP_WITHIN_S, self.kept_off_a_core_s)
+                "still running {:.2f} s after the signal, {:.2f} s of it its own ({:.0f} s "
+                "allowed), `{}` {}".format(
+                    self.waited_s, self.waited_s - self.kept_off_a_core_s, STOP_WITHIN_S,
+                    _IT_STOPPED, "logged" if _IT_STOPPED in self.output else "not logged",
+                )
             )
-        elif self.stopped_after_s is None:
-            found.append("still running {:.0f} s after `{}`".format(EXITS_WITHIN_S, _IT_STOPPED))
         elif self.exit_code != 0:
             found.append("exit code {}".format(self.exit_code))
         if "Traceback" in self.output:
@@ -254,6 +255,23 @@ class _Stop:
         )
 
 
+#: The failsafe watchdog's verdict on its own self-test, an error when the
+#: self-test ran past its bound: how late a timer fired in the failsafe
+#: process on this machine, at the process's start or after a restart. A stop
+#: starts no self-test, so the verdict judges the machine and not the stop;
+#: on a starved core it comes whatever the stop does (18.5 ms late, once in
+#: twenty sweeps under a CPU hog, fleetless/fleetless#1124). It is the only
+#: error line left out: a late self-test is followed by a new process and a
+#: new self-test, whose verdict is the machine's too. A stop that ends the
+#: failsafe process wrongly, or makes it fail, says so in lines of its own
+#: ("the failsafe process ended", "no word from the failsafe process",
+#: "Failsafe watchdog failed"), and they all still count.
+_FAILSAFE_SELF_TEST_VERDICT = re.compile(
+    r"fleetless_bridge\.failsafe: Failsafe watchdog: the (?:new process's )?self-test was "
+    r"[0-9.]+ ms late"
+)
+
+
 def _error_lines(output: str) -> List[str]:
     # The bridge's own format: `<date> <time> <LEVEL> <logger>: <message>`.
     # A line counts from the level of an error upwards.
@@ -261,6 +279,7 @@ def _error_lines(output: str) -> List[str]:
         line
         for line in output.splitlines()
         if len(line.split()) > 2 and _level(line.split()[2]) >= logging.ERROR
+        and not _FAILSAFE_SELF_TEST_VERDICT.search(line)
     ]
 
 
@@ -358,16 +377,13 @@ async def _stop_at(
     listening_after_s = None
     started_before_it_listened = False
     signal_sent = False
-    logged_stopped_after_s = None
     stopped_after_s = None
+    waited_s = 0.0
     kept_off_s = 0.0
     ended_by_itself = False
 
     def has_logged_its_start() -> bool:
         return _ITS_START in log_path.read_text(errors="replace")
-
-    def has_logged_it_stopped() -> bool:
-        return _IT_STOPPED in log_path.read_text(errors="replace")
 
     try:
         while bridge.poll() is None and time.monotonic() - born < LISTENS_WITHIN_S:
@@ -396,26 +412,19 @@ async def _stop_at(
             bridge.send_signal(_SIGNALS[signal_name])
             signal_sent = True
             sent = time.monotonic()
-            # The bridge's own stop within `STOP_WITHIN_S` of its own time,
-            # then the interpreter's exit within `EXITS_WITHIN_S` of that line.
+            # Gone within `STOP_WITHIN_S` of the bridge's own time, or given
+            # up on after `GIVEN_UP_AFTER_S` by the clock.
             while True:
-                now = time.monotonic() - sent
+                waited_s = time.monotonic() - sent
                 kept_off = _kept_off_a_core_s(bridge.pid)
                 if kept_off is not None and kept_off_at_signal is not None:
                     # A count that only grows: a process on its way out
                     # never makes it shrink.
                     kept_off_s = max(kept_off_s, kept_off - kept_off_at_signal)
                 if bridge.poll() is not None:
-                    stopped_after_s = now
-                    if logged_stopped_after_s is None and has_logged_it_stopped():
-                        logged_stopped_after_s = now  # written since the last look
+                    stopped_after_s = waited_s
                     break
-                if logged_stopped_after_s is None and has_logged_it_stopped():
-                    logged_stopped_after_s = now
-                if logged_stopped_after_s is None and now - kept_off_s >= STOP_WITHIN_S:
-                    break
-                if (logged_stopped_after_s is not None
-                        and now - logged_stopped_after_s >= EXITS_WITHIN_S):
+                if waited_s - kept_off_s >= STOP_WITHIN_S or waited_s >= GIVEN_UP_AFTER_S:
                     break
                 await asyncio.sleep(0.005)
     finally:
@@ -429,8 +438,8 @@ async def _stop_at(
         started_before_it_listened=started_before_it_listened,
         signal_sent=signal_sent,
         exit_code=bridge.returncode if stopped_after_s is not None or ended_by_itself else None,
-        logged_stopped_after_s=logged_stopped_after_s,
         stopped_after_s=stopped_after_s,
+        waited_s=waited_s,
         kept_off_a_core_s=kept_off_s,
         output=log_path.read_text(errors="replace"),
     )
