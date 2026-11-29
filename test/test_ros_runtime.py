@@ -4640,6 +4640,36 @@ def test_a_lost_result_answer_is_asked_again(monkeypatch, reattached_lines):
     ]
 
 
+def test_a_reattached_job_settled_elsewhere_and_delivered_before_the_next_check_names_its_outcome(
+    reattached_lines,
+):
+    """Another path settles a re-attached job — the liveness check of a
+    server that is gone, say, on the same tick as the reconcile deadline —
+    and its update is delivered before `_check_reconciled_goals` ends the
+    record: the log line still says how the job ended."""
+
+    async def body(rt):
+        now = time.monotonic()
+        rt.jobs.start("job-1", "count", "action")
+        rt._reconciling["job-1"] = ros_runtime._ReconciledGoal(
+            slug="count", goal_id="goal-1", attached_at=now, deadline=now + 60.0,
+        )
+        _on_executor(rt, lambda: rt._emit_job(
+            "job-1", "count", "lost", error=("action_server_lost", "the server is gone"),
+        ))
+        update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
+        rt.jobs.mark_delivered(update)
+        _on_executor(rt, rt._check_reconciled_goals)
+        return update, dict(rt._reconciling)
+
+    update, reconciling = run(body)
+    assert (update.state, update.error[0]) == ("lost", "action_server_lost")
+    assert reconciling == {}
+    assert reattached_lines("job-1") == [
+        _ReattachedLine(slug="count", requests=0, answered=False, outcome="lost/action_server_lost"),
+    ]
+
+
 def test_a_bridge_restart_with_the_mapping_removed_lets_the_goal_appear_external(request):
     """The mapping file removed, or simply never written for a goal not
     yet persisted at crash time: the goal appears as an external job on
