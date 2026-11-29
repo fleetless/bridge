@@ -3864,6 +3864,22 @@ class _FakeResultService:
 #: nothing due while a test steps through its values.
 _INJECTED_CLOCK_AHEAD_S = 100.0
 
+#: How long a restart test against a real action server waits for each
+#: update of the re-attached job: the bridge's own bounds, not a guess at
+#: how fast it usually is. The result service may take the reconcile
+#: deadline to match (discovery grace 30 s plus liveness debounce 3 s), the
+#: answer may take `TERMINAL_RESULT_WAIT_S` (10 s) after the first request,
+#: and 2 s more cover the tick that settles it: 45 s. A 10 s wait gave up
+#: once in 20 runs under `docker run --cpus=2`, before the bridge's own
+#: bound had passed (fleetless#1251). The wait only bounds a failure: a
+#: bridge that answers in 70 ms passes in 70 ms.
+RESTART_SETTLE_TIMEOUT_S = (
+    ros_runtime.ACTION_SERVER_DISCOVERY_GRACE_S
+    + ros_runtime.ACTION_SERVER_LIVENESS_DEBOUNCE_S
+    + ros_runtime.TERMINAL_RESULT_WAIT_S
+    + 2.0
+)
+
 
 @pytest.mark.parametrize("repeat_status", [False, True], ids=["no-new-status", "repeated-status"])
 def test_a_restart_longer_than_the_result_bound_still_asks_the_server(repeat_status, reattached_lines):
@@ -4208,7 +4224,7 @@ def test_a_bridge_restart_reattaches_to_a_still_active_persisted_goal():
             rt2.start(asyncio.get_event_loop())
             rt2.set_connected(True)
             await rt2.apply_actions(by_slug([_action_cfg("count")]))
-            updates = await _drain_until_terminal(rt2, timeout=10.0)
+            updates = await _drain_until_terminal(rt2, timeout=RESTART_SETTLE_TIMEOUT_S)
         finally:
             rt2.stop()
             stop_server()
@@ -4315,7 +4331,7 @@ def test_a_restarted_bridge_names_its_persisted_job_before_any_config_arrives():
                 at_hello = rt2.jobs.active_jobs()
                 entries, unknown = await rt2.job_query(["job-1"])
                 await rt2.apply_actions(by_slug([_action_cfg("count")]))
-                updates = await _drain_until_terminal(rt2, timeout=10.0)
+                updates = await _drain_until_terminal(rt2, timeout=RESTART_SETTLE_TIMEOUT_S)
             finally:
                 rt2.stop()
         finally:
@@ -4450,7 +4466,7 @@ def test_a_bridge_restart_fetches_the_result_of_a_goal_that_ended_while_down(rea
             rt2.start(asyncio.get_event_loop())
             rt2.set_connected(True)
             await rt2.apply_actions(by_slug([_action_cfg("count")]))
-            updates = await _drain_until_terminal(rt2, timeout=10.0)
+            updates = await _drain_until_terminal(rt2, timeout=RESTART_SETTLE_TIMEOUT_S)
         finally:
             rt2.stop()
             stop_server()
@@ -4543,7 +4559,7 @@ def test_a_restart_between_the_end_and_its_delivery_reports_the_outcome_again(do
             rt2.start(asyncio.get_event_loop())
             rt2.set_connected(True)
             await rt2.apply_actions(by_slug([_action_cfg("count")]))
-            updates = await _drain_until_terminal(rt2, timeout=10.0)
+            updates = await _drain_until_terminal(rt2, timeout=RESTART_SETTLE_TIMEOUT_S)
         finally:
             rt2.stop()
             stop_server()
@@ -4598,7 +4614,7 @@ def test_a_lost_result_answer_is_asked_again(monkeypatch, reattached_lines):
                 rt2.start(asyncio.get_event_loop())
                 rt2.set_connected(True)
                 await rt2.apply_actions(by_slug([_action_cfg("count")]))
-                updates = await _drain_until_terminal(rt2, timeout=10.0)
+                updates = await _drain_until_terminal(rt2, timeout=RESTART_SETTLE_TIMEOUT_S)
             finally:
                 rt2.stop()
         finally:
@@ -4700,7 +4716,9 @@ def test_a_bridge_restart_against_a_server_that_no_longer_knows_the_goal_is_lost
             rt2.start(asyncio.get_event_loop())
             rt2.set_connected(True)
             await rt2.apply_actions(by_slug([_action_cfg("count")]))
-            update = await asyncio.wait_for(rt2.jobs.updates.get(), timeout=5.0)
+            update = await asyncio.wait_for(
+                rt2.jobs.updates.get(), timeout=RESTART_SETTLE_TIMEOUT_S
+            )
         finally:
             rt2.stop()
             stop_new_server()
