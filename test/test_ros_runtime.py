@@ -364,8 +364,14 @@ def _start_fibonacci_server(
         # goal-timeout tests that need a cancel to genuinely fail).
         cancel_callback=cancel_callback,
     )
+    stopped = []
 
     def stop():
+        # Once: a restart test also registers it as a finalizer, so that a
+        # failed first run cannot leave this server answering the next test.
+        if stopped:
+            return
+        stopped.append(True)
         server.destroy()
         stop_requested.set()
         with executing_changed:
@@ -4184,7 +4190,7 @@ def test_a_goal_that_ends_after_a_restart_before_its_result_service_matches_stil
     ]
 
 
-def test_a_bridge_restart_reattaches_to_a_still_active_persisted_goal():
+def test_a_bridge_restart_reattaches_to_a_still_active_persisted_goal(request):
     """The persisted job/goal mapping survives a restart: a fresh process
     (here, a second `RosRuntime` sharing the first one's state directory
     — `RosRuntime.stop()`'s plain teardown never settles an in-flight
@@ -4195,6 +4201,7 @@ def test_a_bridge_restart_reattaches_to_a_still_active_persisted_goal():
     async def body():
         state_dir = pathlib.Path(tempfile.mkdtemp())
         stop_server = _start_fibonacci_server(steps=10, step_delay=0.1, own_context=True)
+        request.addfinalizer(stop_server)
         # rt1/rt2 each wrapped in their own try/finally: `RosRuntime.stop()`
         # is idempotent, and a `rclpy.init()`/`rclpy.shutdown()` pair left
         # unbalanced by an assertion failure between them poisons every
@@ -4431,7 +4438,7 @@ def test_a_persisted_goal_whose_server_is_gone_after_a_restart_ends_action_serve
     assert leftover is None
 
 
-def test_a_bridge_restart_fetches_the_result_of_a_goal_that_ended_while_down(reattached_lines):
+def test_a_bridge_restart_fetches_the_result_of_a_goal_that_ended_while_down(reattached_lines, request):
     """The goal finishes entirely while nothing is running, and the next
     process to read the persisted mapping still gets the real, true
     outcome, fetched from the action server rather than guessed. The
@@ -4440,6 +4447,7 @@ def test_a_bridge_restart_fetches_the_result_of_a_goal_that_ended_while_down(rea
     async def body():
         state_dir = pathlib.Path(tempfile.mkdtemp())
         stop_server = _start_fibonacci_server(steps=2, step_delay=0.02, own_context=True)
+        request.addfinalizer(stop_server)
         rt1 = RosRuntime(
             node_name="test_restart_ended_before_{}".format(id(object())), goal_state_dir=state_dir
         )
@@ -4517,7 +4525,7 @@ def test_the_persisted_entry_outlives_the_terminal_update_until_it_is_delivered(
     ],
     ids=["right-away", "longer-than-the-result-bound"],
 )
-def test_a_restart_between_the_end_and_its_delivery_reports_the_outcome_again(downtime):
+def test_a_restart_between_the_end_and_its_delivery_reports_the_outcome_again(downtime, request):
     """The case the entry is kept for: the job ended and its terminal
     update was queued, but the process died before the update reached
     the cloud. The next process re-attaches from the mapping and fetches
@@ -4527,6 +4535,7 @@ def test_a_restart_between_the_end_and_its_delivery_reports_the_outcome_again(do
     async def body():
         state_dir = pathlib.Path(tempfile.mkdtemp())
         stop_server = _start_fibonacci_server(steps=2, step_delay=0.02, own_context=True)
+        request.addfinalizer(stop_server)
         rt1 = RosRuntime(
             node_name="test_restart_undelivered_before_{}".format(id(object())),
             goal_state_dir=state_dir,
@@ -4631,7 +4640,7 @@ def test_a_lost_result_answer_is_asked_again(monkeypatch, reattached_lines):
     ]
 
 
-def test_a_bridge_restart_with_the_mapping_removed_lets_the_goal_appear_external():
+def test_a_bridge_restart_with_the_mapping_removed_lets_the_goal_appear_external(request):
     """The mapping file removed, or simply never written for a goal not
     yet persisted at crash time: the goal appears as an external job on
     the fresh process instead — no exception, no silent loss, just the
@@ -4642,6 +4651,7 @@ def test_a_bridge_restart_with_the_mapping_removed_lets_the_goal_appear_external
         # Long enough to outlast one runtime's stop and the next one's start,
         # each of which starts and ends a failsafe process.
         stop_server = _start_fibonacci_server(steps=80, step_delay=0.05, own_context=True)
+        request.addfinalizer(stop_server)
         rt1 = RosRuntime(
             node_name="test_restart_no_mapping_before_{}".format(id(object())),
             goal_state_dir=state_dir,
@@ -4680,7 +4690,7 @@ def test_a_bridge_restart_with_the_mapping_removed_lets_the_goal_appear_external
     assert update.state == "running"
 
 
-def test_a_bridge_restart_against_a_server_that_no_longer_knows_the_goal_is_lost():
+def test_a_bridge_restart_against_a_server_that_no_longer_knows_the_goal_is_lost(request):
     """The persisted mapping names a goal a *different* action server
     (or the same one, its result already expired) no longer recognises —
     `GoalStatus.STATUS_UNKNOWN` from `get_result` — becomes `lost`/
@@ -4689,6 +4699,7 @@ def test_a_bridge_restart_against_a_server_that_no_longer_knows_the_goal_is_lost
     async def body():
         state_dir = pathlib.Path(tempfile.mkdtemp())
         stop_server = _start_fibonacci_server(steps=40, step_delay=0.05, own_context=True)
+        request.addfinalizer(stop_server)
         rt1 = RosRuntime(
             node_name="test_restart_unknown_before_{}".format(id(object())),
             goal_state_dir=state_dir,
@@ -4708,6 +4719,7 @@ def test_a_bridge_restart_against_a_server_that_no_longer_knows_the_goal_is_lost
         stop_server()
 
         stop_new_server = _start_fibonacci_server(steps=2, step_delay=0.02, own_context=True)
+        request.addfinalizer(stop_new_server)
         rt2 = RosRuntime(
             node_name="test_restart_unknown_after_{}".format(id(object())),
             goal_state_dir=state_dir,
