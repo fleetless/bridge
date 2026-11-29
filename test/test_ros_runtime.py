@@ -3821,8 +3821,59 @@ def test_an_unwritable_state_directory_neither_kills_the_executor_nor_the_job():
 # process restart --------------------------------------------------------
 
 
+def _on_executor(rt, fn):
+    """Runs `fn` on `rt`'s executor thread and returns its result: where
+    the watchdog tick and every ROS callback run, so an injected clock
+    never races the real tick halfway through a check."""
+    return rt._enqueue(fn).result(timeout=10.0)
+
+
+def _check_both_at(rt, now):
+    """Both checks a re-attached goal's bounds live in, at an injected
+    clock value, on the executor."""
+
+    def check():
+        rt._check_terminal_result_timeouts(now)
+        rt._check_reconciled_goals(now)
+
+    _on_executor(rt, check)
+
+
+class _FakeResultService:
+    """Stands in for a tracker's `get_result` service: matched or not, and
+    each request recorded with the callback its answer would reach.
+    Nothing goes on the wire. Install it on the executor (`_on_executor`),
+    in the same call as the check that should see it first."""
+
+    def __init__(self, tracker, matched=True):
+        self.matched = matched
+        self.requests = []
+        tracker.result_service_ready = lambda: self.matched
+        tracker.request_result = lambda goal_id, callback: self.requests.append((goal_id, callback))
+
+    def answer(self, index, status):
+        from types import SimpleNamespace
+
+        _goal_id, callback = self.requests[index]
+        callback(SimpleNamespace(result=lambda: SimpleNamespace(
+            status=status, result=Fibonacci.Result(),
+        )))
+
+
+#: An injected clock this far after the real one finds the real tick with
+#: nothing due while a test steps through its values.
+_INJECTED_CLOCK_AHEAD_S = 100.0
+
+
 @pytest.mark.parametrize("repeat_status", [False, True], ids=["no-new-status", "repeated-status"])
-def test_terminal_result_deadline_survives_restart(repeat_status):
+def test_a_restart_longer_than_the_result_bound_still_asks_the_server(repeat_status, reattached_lines):
+    """The goal ended longer than `TERMINAL_RESULT_WAIT_S` before the
+    restarted bridge came back. The persisted time of its end says that it
+    ended, not that its result had its wait: the job stays `running` at
+    every clock value until the restarted bridge has asked, and the answer
+    then settles it with the real outcome (fleetless#1251)."""
+    cfg = _action_cfg("count", ros_name="/count_restart_longer_than_the_bound")
+
     async def body():
         state_dir = pathlib.Path(tempfile.mkdtemp())
         goal_id = "11111111-1111-4111-8111-111111111111"
@@ -3830,52 +3881,156 @@ def test_terminal_result_deadline_survives_restart(repeat_status):
         rt1 = RosRuntime(node_name="test_terminal_before_restart", goal_state_dir=state_dir)
         try:
             rt1.start(asyncio.get_event_loop())
-            await rt1.apply_actions(by_slug([_action_cfg("count")]))
+            await rt1.apply_actions(by_slug([cfg]))
             tracker = rt1._actions["count"].tracker
-            tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_SUCCEEDED)))
-            first_seen = tracker.terminal_seen_at(goal_id)
+            _on_executor(rt1, lambda: tracker._on_status(
+                _status_array((goal_id, GoalStatus.STATUS_SUCCEEDED))))
         finally:
             rt1.stop()
 
-        # Model five seconds of downtime without sleeping. The first
-        # process must have written the observation before the clock shift.
+        # Downtime modelled without sleeping. The first process must have
+        # written the observation before the clock shift.
         persisted = load_terminal_observations(mapping_path(state_dir))["job-1"]
         assert abs(persisted - time.time()) < 1
         save_mapping(
             mapping_path(state_dir), {"job-1": ("count", goal_id)},
-            {"job-1": persisted - 5},
+            {"job-1": persisted - (ros_runtime.TERMINAL_RESULT_WAIT_S + 1)},
         )
 
         rt2 = RosRuntime(node_name="test_terminal_after_restart", goal_state_dir=state_dir)
         try:
             rt2.start(asyncio.get_event_loop())
-            await rt2.apply_actions(by_slug([_action_cfg("count")]))
+            await rt2.apply_actions(by_slug([cfg]))
             tracker = rt2._actions["count"].tracker
+            goal = rt2._reconciling["job-1"]
             restored = tracker.terminal_seen_at(goal_id)
-            assert restored is not None
-            assert abs(restored - (first_seen - 5)) < 1
             if repeat_status:
-                tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_SUCCEEDED)))
-                assert tracker.terminal_seen_at(goal_id) == restored
-            rt2._reconciling["job-1"].deadline = restored - 1
-            rt2._check_reconciled_goals()
-            assert rt2.jobs.state_of("job-1") == "running"
-            rt2._check_terminal_result_timeouts(restored + ros_runtime.TERMINAL_RESULT_WAIT_S - 0.001)
-            assert rt2.jobs.state_of("job-1") == "running"
-            rt2._check_terminal_result_timeouts(restored + ros_runtime.TERMINAL_RESULT_WAIT_S)
-            rt2._check_terminal_result_timeouts(restored + ros_runtime.TERMINAL_RESULT_WAIT_S + 1)
+                _on_executor(rt2, lambda: tracker._on_status(
+                    _status_array((goal_id, GoalStatus.STATUS_SUCCEEDED))))
+                seen = tracker.terminal_seen_at(goal_id)
+                _on_executor(rt2, lambda: tracker._on_status(
+                    _status_array((goal_id, GoalStatus.STATUS_SUCCEEDED))))
+                assert tracker.terminal_seen_at(goal_id) == seen
+            states = []
+            for now in (
+                goal.attached_at,
+                goal.attached_at + ros_runtime.TERMINAL_RESULT_WAIT_S,
+                goal.attached_at + ros_runtime.TERMINAL_RESULT_WAIT_S + 1,
+                goal.deadline - 0.002,
+            ):
+                _check_both_at(rt2, now)
+                states.append(rt2.jobs.state_of("job-1"))
+            asked_at = goal.deadline - 0.001
+
+            def match_and_ask():
+                service = _FakeResultService(tracker)
+                rt2._check_reconciled_goals(asked_at)
+                return service
+
+            service = _on_executor(rt2, match_and_ask)
+            asked = [len(service.requests)]
+            # Past `RESULT_REQUEST_RETRY_S` with no answer: asked again,
+            # and still `running` just before the bound.
+            _check_both_at(rt2, asked_at + ros_runtime.TERMINAL_RESULT_WAIT_S - 0.001)
+            asked.append(len(service.requests))
+            states.append(rt2.jobs.state_of("job-1"))
+            _on_executor(rt2, lambda: service.answer(1, GoalStatus.STATUS_SUCCEEDED))
             update = await asyncio.wait_for(rt2.jobs.updates.get(), timeout=2.0)
-            return update, rt2.jobs.updates.try_get()
+            _check_both_at(rt2, asked_at + ros_runtime.TERMINAL_RESULT_WAIT_S + 1)
+            requested = [goal_id for goal_id, _ in service.requests]
+            return restored, states, asked, requested, update, rt2.jobs.updates.try_get()
         finally:
             rt2.stop()
 
-    update, leftover = asyncio.run(body())
+    restored, states, asked, requested, update, leftover = asyncio.run(body())
+    assert restored is None
+    assert states == ["running"] * 5
+    assert asked == [1, 2]
+    assert requested == ["11111111-1111-4111-8111-111111111111"] * 2
+    assert update.state == "succeeded"
+    assert leftover is None
+    assert reattached_lines("job-1") == [
+        _ReattachedLine(
+            slug="count", requests=0, answered=False,
+            outcome="still running when the bridge stopped",
+        ),
+        _ReattachedLine(slug="count", requests=2, answered=True, outcome="succeeded"),
+    ]
+
+
+def test_a_restarted_bridge_that_asked_and_heard_nothing_settles_job_lost_at_the_bound(reattached_lines):
+    """A goal that ended while the bridge was down, a result service that
+    is matched and never answers: asked five times, 2 s apart
+    (`RESULT_REQUEST_RETRY_S`), and `lost`/`job_lost` exactly
+    `TERMINAL_RESULT_WAIT_S` after the first request, once."""
+    cfg = _action_cfg("count", ros_name="/count_asked_and_heard_nothing")
+    retry = ros_runtime.RESULT_REQUEST_RETRY_S
+    wait = ros_runtime.TERMINAL_RESULT_WAIT_S
+
+    async def body():
+        state_dir = pathlib.Path(tempfile.mkdtemp())
+        goal_id = "11111111-1111-4111-8111-111111111111"
+        save_mapping(
+            mapping_path(state_dir), {"job-1": ("count", goal_id)}, {"job-1": time.time()},
+        )
+        rt = RosRuntime(node_name="test_restart_heard_nothing", goal_state_dir=state_dir)
+        try:
+            rt.start(asyncio.get_event_loop())
+            rt.set_connected(True)
+            await rt.apply_actions(by_slug([cfg]))
+            tracker = rt._actions["count"].tracker
+            first = time.monotonic() + _INJECTED_CLOCK_AHEAD_S
+
+            def match_and_ask():
+                service = _FakeResultService(tracker)
+                rt._check_reconciled_goals(first)
+                return service
+
+            service = _on_executor(rt, match_and_ask)
+            counted = [(0.0, len(service.requests))]
+            for k in range(1, 5):
+                _check_both_at(rt, first + k * retry - 0.001)
+                counted.append((k * retry - 0.001, len(service.requests)))
+                _check_both_at(rt, first + k * retry)
+                counted.append((k * retry, len(service.requests)))
+            _check_both_at(rt, first + wait - 0.001)
+            before_bound = (rt.jobs.state_of("job-1"), len(service.requests))
+            _check_both_at(rt, first + wait)
+            update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
+            _check_both_at(rt, first + wait + retry)
+            await asyncio.sleep(0.1)
+            return (
+                counted, before_bound, update, rt.jobs.updates.try_get(),
+                [goal_id for goal_id, _ in service.requests], rt._reconciling,
+            )
+        finally:
+            rt.stop()
+
+    counted, before_bound, update, leftover, requested, reconciling = asyncio.run(body())
+    assert counted == [
+        (0.0, 1),
+        (retry - 0.001, 1), (retry, 2),
+        (2 * retry - 0.001, 2), (2 * retry, 3),
+        (3 * retry - 0.001, 3), (3 * retry, 4),
+        (4 * retry - 0.001, 4), (4 * retry, 5),
+    ]
+    assert before_bound == ("running", 5)
     assert (update.state, update.error[0]) == ("lost", "job_lost")
     assert leftover is None
+    assert requested == ["11111111-1111-4111-8111-111111111111"] * 5
+    assert "job-1" not in reconciling
+    assert reattached_lines("job-1") == [
+        _ReattachedLine(slug="count", requests=5, answered=False, outcome="lost/job_lost"),
+    ]
 
 
-def test_restarted_terminal_goal_accepts_a_result_before_its_original_deadline():
+def test_restarted_terminal_goal_accepts_a_result_after_its_original_deadline():
+    """A result that arrives later than `TERMINAL_RESULT_WAIT_S` after the
+    goal's end, as the previous process saw it, still settles the job: that
+    bound starts when the restarted bridge asks."""
     from types import SimpleNamespace
+
+    cfg = _action_cfg("count", ros_name="/count_accepts_after_original_deadline")
 
     async def body():
         state_dir = pathlib.Path(tempfile.mkdtemp())
@@ -3886,15 +4041,16 @@ def test_restarted_terminal_goal_accepts_a_result_before_its_original_deadline()
         rt = RosRuntime(node_name="test_terminal_result_after_restart", goal_state_dir=state_dir)
         try:
             rt.start(asyncio.get_event_loop())
-            await rt.apply_actions(by_slug([_action_cfg("count")]))
-            observed = rt._actions["count"].tracker.terminal_seen_at(goal_id)
-            assert observed is not None
+            await rt.apply_actions(by_slug([cfg]))
+            observed = rt._reconciling["job-1"].attached_at
+            _check_both_at(rt, observed + ros_runtime.TERMINAL_RESULT_WAIT_S + 1)
             future = SimpleNamespace(result=lambda: SimpleNamespace(
                 status=GoalStatus.STATUS_SUCCEEDED, result=Fibonacci.Result(),
             ))
-            rt._on_reconciled_goal_result("job-1", "count", future)
-            rt._check_terminal_result_timeouts(observed + ros_runtime.TERMINAL_RESULT_WAIT_S)
-            return await rt.jobs.updates.get(), rt.jobs.updates.try_get()
+            _on_executor(rt, lambda: rt._on_reconciled_goal_result("job-1", "count", future))
+            _check_both_at(rt, observed + ros_runtime.TERMINAL_RESULT_WAIT_S + 2)
+            update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
+            return update, rt.jobs.updates.try_get()
         finally:
             rt.stop()
 
@@ -3903,7 +4059,17 @@ def test_restarted_terminal_goal_accepts_a_result_before_its_original_deadline()
     assert leftover is None
 
 
-def test_terminal_result_restart_uses_observed_status_instead_of_old_discovery_deadline():
+def test_a_restarted_bridge_whose_result_service_never_matches_settles_at_the_discovery_bound(
+    reattached_lines,
+):
+    """A goal seen ended after a restart whose result service never
+    matches: no request can go out, so `TERMINAL_RESULT_WAIT_S` never
+    starts. The reconcile deadline (discovery grace plus debounce from the
+    config) ends the job `lost`/`job_lost`, saying the result service did
+    not answer, once; a later terminal status adds nothing. The test
+    fleetless#1128 listed on Humble: every injected check runs on the executor."""
+    cfg = _action_cfg("count", ros_name="/count_result_service_never_matches")
+
     async def body():
         state_dir = pathlib.Path(tempfile.mkdtemp())
         goal_id = "11111111-1111-4111-8111-111111111111"
@@ -3912,28 +4078,94 @@ def test_terminal_result_restart_uses_observed_status_instead_of_old_discovery_d
         try:
             rt.start(asyncio.get_event_loop())
             rt.set_connected(True)
-            await rt.apply_actions(by_slug([_action_cfg("count")]))
+            await rt.apply_actions(by_slug([cfg]))
             assert rt.jobs.state_of("job-1") == "running"
             tracker = rt._actions["count"].tracker
-            tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_SUCCEEDED)))
+            _on_executor(rt, lambda: tracker._on_status(
+                _status_array((goal_id, GoalStatus.STATUS_SUCCEEDED))))
             observed = tracker.terminal_seen_at(goal_id)
-            # Reconciliation began before this status arrived. Its older
-            # discovery deadline must yield to the terminal-result bound.
-            rt._reconciling["job-1"].deadline = observed - 1
-            rt._check_reconciled_goals()
-            assert rt.jobs.state_of("job-1") == "running"
-            rt._check_terminal_result_timeouts(observed + ros_runtime.TERMINAL_RESULT_WAIT_S)
+            deadline = rt._reconciling["job-1"].deadline
+            _check_both_at(rt, observed + ros_runtime.TERMINAL_RESULT_WAIT_S)
+            at_wait = rt.jobs.state_of("job-1")
+            _check_both_at(rt, deadline - 0.001)
+            before_deadline = rt.jobs.state_of("job-1")
+            _check_both_at(rt, deadline)
             update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
-            tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_SUCCEEDED)))
-            rt._check_terminal_result_timeouts(observed + ros_runtime.TERMINAL_RESULT_WAIT_S + 1)
-            return update, rt.jobs.updates.try_get(), rt._reconciling
+            _on_executor(rt, lambda: tracker._on_status(
+                _status_array((goal_id, GoalStatus.STATUS_SUCCEEDED))))
+            _check_both_at(rt, deadline + 1)
+            await asyncio.sleep(0.1)
+            return at_wait, before_deadline, update, rt.jobs.updates.try_get(), rt._reconciling
         finally:
             rt.stop()
 
-    update, leftover, reconciling = asyncio.run(body())
+    at_wait, before_deadline, update, leftover, reconciling = asyncio.run(body())
+    assert at_wait == "running"
+    assert before_deadline == "running"
     assert (update.state, update.error[0]) == ("lost", "job_lost")
+    assert update.error[1] == (
+        "the goal ended, but its action server's result service did not answer "
+        "within 33s of the bridge restarting"
+    )
     assert leftover is None
     assert "job-1" not in reconciling
+    assert reattached_lines("job-1") == [
+        _ReattachedLine(slug="count", requests=0, answered=False, outcome="lost/job_lost"),
+    ]
+
+
+def test_a_goal_that_ends_after_a_restart_before_its_result_service_matches_still_settles(reattached_lines):
+    """Seen active after the restart, then ended, and its result service
+    never matched: being active disarmed the reconcile deadline, and no
+    request was out for `TERMINAL_RESULT_WAIT_S` to bound. The deadline
+    arms again from the goal's last active status, so the job still ends
+    `lost`/`job_lost`, once, instead of staying `running` for ever."""
+    cfg = _action_cfg("count", ros_name="/count_ends_before_result_service_matches")
+    bound = ros_runtime.ACTION_SERVER_DISCOVERY_GRACE_S + ros_runtime.ACTION_SERVER_LIVENESS_DEBOUNCE_S
+
+    async def body():
+        state_dir = pathlib.Path(tempfile.mkdtemp())
+        goal_id = "11111111-1111-4111-8111-111111111111"
+        save_mapping(mapping_path(state_dir), {"job-1": ("count", goal_id)})
+        rt = RosRuntime(node_name="test_restart_ends_unmatched", goal_state_dir=state_dir)
+        try:
+            rt.start(asyncio.get_event_loop())
+            rt.set_connected(True)
+            await rt.apply_actions(by_slug([cfg]))
+            tracker = rt._actions["count"].tracker
+            goal = rt._reconciling["job-1"]
+
+            def active_then_ended():
+                tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_EXECUTING)))
+                rt._check_reconciled_goals(time.monotonic())
+                disarmed = goal.deadline
+                tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_SUCCEEDED)))
+                ended_at = time.monotonic()
+                rt._check_reconciled_goals(ended_at)
+                return disarmed, ended_at
+
+            disarmed, ended_at = _on_executor(rt, active_then_ended)
+            rearmed = goal.deadline
+            _check_both_at(rt, ended_at + ros_runtime.TERMINAL_RESULT_WAIT_S)
+            _check_both_at(rt, ended_at + bound - 0.001)
+            before = rt.jobs.state_of("job-1")
+            _check_both_at(rt, ended_at + bound)
+            update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
+            await asyncio.sleep(0.1)
+            return disarmed, rearmed - ended_at, before, update, rt.jobs.updates.try_get()
+        finally:
+            rt.stop()
+
+    disarmed, rearmed_after, before, update, leftover = asyncio.run(body())
+    assert disarmed is None
+    assert rearmed_after == pytest.approx(bound)
+    assert before == "running"
+    assert (update.state, update.error[0]) == ("lost", "job_lost")
+    assert update.error[1].endswith("within 33s of its last active status")
+    assert leftover is None
+    assert reattached_lines("job-1") == [
+        _ReattachedLine(slug="count", requests=0, answered=False, outcome="lost/job_lost"),
+    ]
 
 
 def test_a_bridge_restart_reattaches_to_a_still_active_persisted_goal():
@@ -4265,14 +4497,7 @@ def test_the_persisted_entry_outlives_the_terminal_update_until_it_is_delivered(
     "downtime",
     [
         0.0,
-        pytest.param(
-            ros_runtime.TERMINAL_RESULT_WAIT_S + 1,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="a restarted bridge settles the job lost before it asks the "
-                "server (fleetless/fleetless#1251)",
-            ),
-        ),
+        ros_runtime.TERMINAL_RESULT_WAIT_S + 1,
     ],
     ids=["right-away", "longer-than-the-result-bound"],
 )
@@ -4328,6 +4553,66 @@ def test_a_restart_between_the_end_and_its_delivery_reports_the_outcome_again(do
     assert updates[-1].job_id == "job-1"
     assert updates[-1].state == "succeeded"
     assert updates[-1].result["sequence"] == [0, 1, 1, 2]
+
+
+def test_a_lost_result_answer_is_asked_again(monkeypatch, reattached_lines):
+    """The restarted bridge's first `get_result` gets no answer — what rmw's
+    "failed to send response (timeout)" does to it under load. The request
+    goes again `RESULT_REQUEST_RETRY_S` later, and that answer settles the
+    job with the real outcome."""
+
+    async def body():
+        state_dir = pathlib.Path(tempfile.mkdtemp())
+        stop_server = _start_fibonacci_server(steps=2, step_delay=0.02, own_context=True)
+        try:
+            rt1 = RosRuntime(
+                node_name="test_restart_lost_answer_before_{}".format(id(object())),
+                goal_state_dir=state_dir,
+            )
+            try:
+                rt1.start(asyncio.get_event_loop())
+                rt1.set_connected(True)
+                await rt1.apply_actions(by_slug([_action_cfg("count")]))
+                wait_until(lambda: rt1._actions["count"].client.server_is_ready())
+                await rt1.invoke("job-1", "count", {"order": 3}, patience_ms=15000)
+                first_run = await _drain_until_terminal(rt1, timeout=10.0)
+                assert first_run[-1].state == "succeeded"
+            finally:
+                rt1.stop()  # never delivered
+
+            request_result = ros_runtime.GoalTracker.request_result
+            swallowed = []
+
+            def losing_the_first_answer(tracker, goal_id, callback):
+                if not swallowed:
+                    swallowed.append(goal_id)
+                    return request_result(tracker, goal_id, lambda future: None)
+                return request_result(tracker, goal_id, callback)
+
+            monkeypatch.setattr(ros_runtime.GoalTracker, "request_result", losing_the_first_answer)
+            rt2 = RosRuntime(
+                node_name="test_restart_lost_answer_after_{}".format(id(object())),
+                goal_state_dir=state_dir,
+            )
+            try:
+                rt2.start(asyncio.get_event_loop())
+                rt2.set_connected(True)
+                await rt2.apply_actions(by_slug([_action_cfg("count")]))
+                updates = await _drain_until_terminal(rt2, timeout=10.0)
+            finally:
+                rt2.stop()
+        finally:
+            stop_server()
+        return updates, swallowed
+
+    updates, swallowed = asyncio.run(body())
+    assert len(swallowed) == 1
+    assert updates[-1].job_id == "job-1"
+    assert updates[-1].state == "succeeded"
+    assert updates[-1].result["sequence"] == [0, 1, 1, 2]
+    assert reattached_lines("job-1") == [
+        _ReattachedLine(slug="count", requests=2, answered=True, outcome="succeeded"),
+    ]
 
 
 def test_a_bridge_restart_with_the_mapping_removed_lets_the_goal_appear_external():
