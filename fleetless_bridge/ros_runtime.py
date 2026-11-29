@@ -1230,6 +1230,10 @@ class _ReconciledGoal:
     # each tick it is active moves this on (`RESULT_REQUEST_RETRY_S`).
     unanswered_since: Optional[float] = None
     requests: int = 0
+    # How the job ended, set by `_emit_job` with its first terminal update:
+    # the log line names it even when another path settled the job and the
+    # update was delivered before the next tick ended the record.
+    outcome: Optional[str] = None
 
 
 @dataclass
@@ -4119,11 +4123,13 @@ class RosRuntime:
         line: the job, the slug, the seconds from the config that
         re-attached it to the result service matching, to the first request
         and to the answer, the number of requests, and how the job ended
-        (its terminal update, or `outcome`). No goal or result content.
+        (its first terminal update, or `outcome`). No goal or result content.
         What a load run reads to tell a slow machine from a defect."""
         goal = self._reconciling.pop(job_id, None)
         if goal is None:
             return
+        if outcome is None:
+            outcome = goal.outcome
         if outcome is None:
             update = self.jobs.terminal_update_of(job_id)
             if update is None:
@@ -7898,6 +7904,9 @@ class RosRuntime:
             ),
         )
         if state in _JOB_TERMINAL_STATES:
+            reconciled = self._reconciling.get(job_id)
+            if reconciled is not None and reconciled.outcome is None:
+                reconciled.outcome = state if error is None else "{}/{}".format(state, error[0])
             self._forget_goal_mapping(job_id, slug)
 
     def _forget_goal_mapping(self, job_id: str, slug: str) -> None:
