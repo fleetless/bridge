@@ -162,10 +162,11 @@ If you've changed the vendored contract schemas under `test/contracts/`,
 update `test/contracts/SOURCE.md` with the `@fleetless/contracts` version
 they came from; it has the whole procedure. `test/test_contracts_sync.py`
 catches drift, and **it only runs when you tell it where a real
-`@fleetless/contracts` package is**:
+`@fleetless/contracts` package is**. `<version>` is the one
+`test/contracts/SOURCE.md` names under "Which version these came from":
 
 ```sh
-npm pack @fleetless/contracts@1.0.5 && tar xf fleetless-contracts-1.0.5.tgz
+npm pack @fleetless/contracts@<version> && tar xf fleetless-contracts-<version>.tgz
 FLEETLESS_CONTRACTS_DIR="$PWD/package" ./run-tests.sh
 ```
 
