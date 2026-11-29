@@ -3893,7 +3893,8 @@ def test_a_restart_longer_than_the_result_bound_still_asks_the_server(repeat_sta
     restarted bridge came back. The persisted time of its end says that it
     ended, not that its result had its wait: the job stays `running` at
     every clock value until the restarted bridge has asked, and the answer
-    then settles it with the real outcome (fleetless#1251)."""
+    then settles it with the real outcome (fleetless#1251). The earlier
+    request's answer, arriving after that, is dropped."""
     cfg = _action_cfg("count", ros_name="/count_restart_longer_than_the_bound")
 
     async def body():
@@ -3958,7 +3959,11 @@ def test_a_restart_longer_than_the_result_bound_still_asks_the_server(repeat_sta
             states.append(rt2.jobs.state_of("job-1"))
             _on_executor(rt2, lambda: service.answer(1, GoalStatus.STATUS_SUCCEEDED))
             update = await asyncio.wait_for(rt2.jobs.updates.get(), timeout=2.0)
+            # The first request's answer, after the second one settled the
+            # job: dropped, no second update and no second line.
+            _on_executor(rt2, lambda: service.answer(0, GoalStatus.STATUS_SUCCEEDED))
             _check_both_at(rt2, asked_at + ros_runtime.TERMINAL_RESULT_WAIT_S + 1)
+            await asyncio.sleep(0.1)
             requested = [goal_id for goal_id, _ in service.requests]
             return restored, states, asked, requested, update, rt2.jobs.updates.try_get()
         finally:
@@ -3984,7 +3989,8 @@ def test_a_restarted_bridge_that_asked_and_heard_nothing_settles_job_lost_at_the
     """A goal that ended while the bridge was down, a result service that
     is matched and never answers: asked five times, 2 s apart
     (`RESULT_REQUEST_RETRY_S`), and `lost`/`job_lost` exactly
-    `TERMINAL_RESULT_WAIT_S` after the first request, once."""
+    `TERMINAL_RESULT_WAIT_S` after the first request, once. An answer after
+    that changes nothing."""
     cfg = _action_cfg("count", ros_name="/count_asked_and_heard_nothing")
     retry = ros_runtime.RESULT_REQUEST_RETRY_S
     wait = ros_runtime.TERMINAL_RESULT_WAIT_S
@@ -4019,6 +4025,8 @@ def test_a_restarted_bridge_that_asked_and_heard_nothing_settles_job_lost_at_the
             before_bound = (rt.jobs.state_of("job-1"), len(service.requests))
             _check_both_at(rt, first + wait)
             update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
+            # An answer after the bound: the `job_lost` stays the only word.
+            _on_executor(rt, lambda: service.answer(0, GoalStatus.STATUS_SUCCEEDED))
             _check_both_at(rt, first + wait + retry)
             await asyncio.sleep(0.1)
             return (
