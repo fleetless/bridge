@@ -238,6 +238,148 @@ def test_a_value_whose_frame_is_exactly_the_limit_is_sent(recording_log):
     assert len(recording_log.warnings) == 1
 
 
+# --- drops per source, and a fit ends the report window (fleetless/fleetless#1301)
+
+
+def _reports(reports):
+    stamps = []
+    while True:
+        payload = reports.try_next()
+        if payload is None:
+            return stamps
+        stamps.append(json.loads(payload)["timestamp_ms"])
+
+
+def test_a_buffered_drop_within_a_minute_of_a_live_report_is_reported_too_and_the_other_way_round(recording_log):
+    guard = DatapointDropGuard(now=Clock())
+    reports = _DropReportSource(guard)
+    guard.dropped("map", 3_000_000, 10)
+    guard.dropped("map", 3_000_000, 5, buffered=True)
+    assert _reports(reports) == [10, 5]
+
+    other = DatapointDropGuard(now=Clock())
+    other_reports = _DropReportSource(other)
+    other.dropped("map", 3_000_000, 5, buffered=True)
+    other.dropped("map", 3_000_000, 10)
+    assert _reports(other_reports) == [5, 10]
+
+
+def test_two_live_drops_within_a_minute_still_give_one_report(recording_log):
+    guard = DatapointDropGuard(now=Clock())
+    reports = _DropReportSource(guard)
+    guard.dropped("map", 3_000_000, 1)
+    guard.dropped("map", 3_000_000, 2)
+    assert _reports(reports) == [1]
+
+
+@pytest.mark.parametrize("buffered", [False, True])
+def test_drop_fit_drop_within_a_minute_gives_two_reports(recording_log, buffered):
+    guard = DatapointDropGuard(now=Clock())
+    reports = _DropReportSource(guard)
+    guard.dropped("map", 3_000_000, 1, buffered=buffered)
+    guard.fitted("map", buffered=buffered)
+    guard.dropped("map", 3_000_000, 3, buffered=buffered)
+    assert _reports(reports) == [1, 3]
+
+
+def test_a_fit_ends_only_its_own_sources_report_window(recording_log):
+    guard = DatapointDropGuard(now=Clock())
+    reports = _DropReportSource(guard)
+    guard.dropped("map", 3_000_000, 1)
+    guard.dropped("map", 3_000_000, 2, buffered=True)
+    guard.fitted("map", buffered=True)
+    guard.dropped("map", 3_000_000, 3)  # the live window still holds
+    guard.dropped("map", 3_000_000, 4, buffered=True)  # the buffered one ended
+    assert _reports(reports) == [1, 2, 4]
+
+    guard.fitted("map")
+    guard.dropped("map", 3_000_000, 5, buffered=True)  # the buffered window still holds
+    guard.dropped("map", 3_000_000, 6)  # the live one ended
+    assert _reports(reports) == [6]
+
+
+def test_the_buffered_log_line_says_buffered_value_and_logs_stay_once_a_minute_per_source(recording_log):
+    clock = Clock()
+    guard = DatapointDropGuard(now=clock)
+    guard.dropped("map", 3_000_000, 1, buffered=True)
+    guard.dropped("map", 3_000_000, 2)
+    assert recording_log.warnings == [
+        "Dropped a 3000000-byte buffered value of datapoint 'map': over the "
+        f"{BRIDGE_FRAME_MAX_BYTES}-byte frame limit. Expose one field instead of the whole message.",
+        "Dropped a 3000000-byte value of datapoint 'map': over the "
+        f"{BRIDGE_FRAME_MAX_BYTES}-byte frame limit. Expose one field instead of the whole message.",
+    ]
+    # A fit ends the report window, not the log window: a log is for a person.
+    guard.fitted("map")
+    guard.fitted("map", buffered=True)
+    guard.dropped("map", 3_000_000, 3)
+    guard.dropped("map", 3_000_000, 4, buffered=True)
+    assert len(recording_log.warnings) == 2
+    clock.now += 60.0
+    guard.dropped("map", 3_000_000, 5)
+    guard.dropped("map", 3_000_000, 6, buffered=True)
+    assert len(recording_log.warnings) == 4
+
+
+def test_a_config_apply_prunes_both_sources_windows(recording_log):
+    guard = DatapointDropGuard(now=Clock())
+    reports = _DropReportSource(guard)
+    guard.dropped("gone", 3_000_000, 1)
+    guard.dropped("gone", 3_000_000, 2, buffered=True)
+    guard.keep_only({"map"})
+    assert _reports(reports) == []
+    guard.dropped("gone", 3_000_000, 3)
+    guard.dropped("gone", 3_000_000, 4, buffered=True)
+    assert _reports(reports) == [3, 4]
+    assert len(recording_log.warnings) == 4
+
+
+class RecordingGuard:
+    def __init__(self):
+        self.calls = []
+
+    def dropped(self, slug, size, timestamp_ms, buffered=False):
+        self.calls.append(("dropped", slug, timestamp_ms, buffered))
+
+    def fitted(self, slug, buffered=False):
+        self.calls.append(("fitted", slug, buffered))
+
+
+def test_the_live_source_calls_dropped_and_fitted_as_live(recording_log):
+    guard = RecordingGuard()
+    ros = FakeRos(samples=[_oversized("map", 1), _small("map", 2)])
+    source = _SampleSource(ros, 2, drops=guard)
+    assert json.loads(source.try_next())["timestamp_ms"] == 2
+    assert guard.calls == [("dropped", "map", 1, False), ("fitted", "map", False)]
+
+
+def test_the_backfill_source_calls_dropped_and_fitted_as_buffered(recording_log):
+    guard = RecordingGuard()
+    ros = FakeRos(backlog=[_oversized("map", 1), _small("map", 2)])
+    source = _BackfillSource(ros, guard)
+    assert json.loads(source.try_next())["timestamp_ms"] == 2
+    assert guard.calls == [("dropped", "map", 1, True), ("fitted", "map", True)]
+
+
+def test_through_the_sources_a_drop_after_a_fit_is_reported_at_once_and_a_buffered_fit_does_not_end_the_live_window(recording_log):
+    guard = DatapointDropGuard(now=Clock())
+    reports = _DropReportSource(guard)
+    live = _SampleSource(FakeRos(samples=[_oversized("map", 100), _small("map", 101), _oversized("map", 102)]), 2, drops=guard)
+    assert live.try_next() is not None  # drops 100, sends 101
+    assert live.try_next() is None  # drops 102: news after the fit at 101
+    assert _reports(reports) == [100, 102]
+
+    # The catch-up's values fit, but they are not the present: the live
+    # window stays, and a live value that stays too large reports once a
+    # minute.
+    backfill = _BackfillSource(FakeRos(backlog=[_small("map", 10), _small("map", 11)]), guard)
+    assert backfill.try_next() is not None
+    assert backfill.try_next() is not None
+    live = _SampleSource(FakeRos(samples=[_oversized("map", 103)]), 2, drops=guard)
+    assert live.try_next() is None
+    assert _reports(reports) == []
+
+
 def test_datapoint_dropped_matches_the_outgoing_schema():
     validate_frame("bridge-datapoint-dropped", json.loads(datapoint_dropped_message("map", 3_000_000, BRIDGE_FRAME_MAX_BYTES, 7)))
 

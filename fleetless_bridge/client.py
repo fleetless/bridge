@@ -1051,6 +1051,9 @@ class _Window:
         self._last[key] = at
         return True
 
+    def forget(self, key: str) -> None:
+        self._last.pop(key, None)
+
     def keep_only(self, keys: Collection[str]) -> None:
         for key in [k for k in self._last if k not in keys]:
             del self._last[key]
@@ -1059,41 +1062,67 @@ class _Window:
 class DatapointDropGuard:
     """What happens to a datapoint value whose frame is over
     `BRIDGE_FRAME_MAX_BYTES`: it is not sent, it is logged at most once a
-    minute per slug, and it is reported to the cloud (`datapoint_dropped`)
-    at most once a minute per slug.
+    minute per slug and source, and it is reported to the cloud
+    (`datapoint_dropped`) at most once a minute per slug and source while
+    its values stay too large.
+
+    **Two sources, live and buffered** (fleetless/fleetless#1301). Each has
+    its own log window and its own report window per slug. The catch-up
+    after an outage replays values older than the live ones; with one
+    window between them, a buffered drop held back the report of a live one
+    for a minute, and the other way round. The buffered log line says
+    "buffered value", so a person can tell an old gap from a current one.
+
+    **A value that fits ends its source's report window for that slug**
+    (`fitted`): the next drop after it is news and is reported at once. A
+    slug whose values stay too large still reports once a minute, and one
+    that flips between fit and drop reports once per flip. The log window
+    does not reset: it is for a person reading a log.
 
     One per client, not per session: a reconnect does not make the cloud
     forget a drop it was told about, and a robot reconnecting every few
-    seconds must not log once per session. A config apply prunes both
-    windows to the slugs it still has (`keep_only`), so a slug removed and
+    seconds must not log once per session. A config apply prunes every
+    window to the slugs it still has (`keep_only`), so a slug removed and
     added back starts afresh.
 
     The reports wait here until `_DropReportSource` hands them to the
-    writer, on the telemetry tier — never behind buffered history."""
+    writer, on the telemetry tier — never behind buffered history. The
+    frame is the same for both sources: the cloud orders a drop by its
+    capture time."""
 
     def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
-        self._logged = _Window(now)
-        self._reported = _Window(now)
+        self._logged = {False: _Window(now), True: _Window(now)}
+        self._reported = {False: _Window(now), True: _Window(now)}
         self._pending: Deque[Tuple[str, str]] = deque()
 
-    def dropped(self, slug: str, size: int, timestamp_ms: int) -> None:
-        if self._logged.due(slug):
-            log.warning(
-                "Dropped a %d-byte value of datapoint '%s': over the %d-byte "
-                "frame limit. Expose one field instead of the whole message.",
-                size, slug, BRIDGE_FRAME_MAX_BYTES,
-            )
-        if self._reported.due(slug):
+    def dropped(self, slug: str, size: int, timestamp_ms: int, buffered: bool = False) -> None:
+        if self._logged[buffered].due(slug):
+            if buffered:
+                log.warning(
+                    "Dropped a %d-byte buffered value of datapoint '%s': over the %d-byte "
+                    "frame limit. Expose one field instead of the whole message.",
+                    size, slug, BRIDGE_FRAME_MAX_BYTES,
+                )
+            else:
+                log.warning(
+                    "Dropped a %d-byte value of datapoint '%s': over the %d-byte "
+                    "frame limit. Expose one field instead of the whole message.",
+                    size, slug, BRIDGE_FRAME_MAX_BYTES,
+                )
+        if self._reported[buffered].due(slug):
             self._pending.append(
                 (slug, datapoint_dropped_message(slug, size, BRIDGE_FRAME_MAX_BYTES, timestamp_ms))
             )
+
+    def fitted(self, slug: str, buffered: bool = False) -> None:
+        self._reported[buffered].forget(slug)
 
     def next_report(self) -> Optional[str]:
         return self._pending.popleft()[1] if self._pending else None
 
     def keep_only(self, slugs: Collection[str]) -> None:
-        self._logged.keep_only(slugs)
-        self._reported.keep_only(slugs)
+        for window in (*self._logged.values(), *self._reported.values()):
+            window.keep_only(slugs)
         self._pending = deque(item for item in self._pending if item[0] in slugs)
 
 
@@ -1105,7 +1134,8 @@ def _fits(payload: str) -> Tuple[bool, int]:
 class _DropReportSource:
     """Tier 2: the `datapoint_dropped` reports `DatapointDropGuard` holds.
     Registered ahead of the camera states and the samples: a report is rare
-    — once a minute per slug at most — and the sample stream that causes it
+    — once a minute per slug and source, or once per flip between fit and
+    drop (`DatapointDropGuard`) — and the sample stream that causes it
     must not be what keeps it off the wire. Nothing to track: a report lost
     to a dropped connection is made good by the next drop."""
 
@@ -1259,6 +1289,7 @@ class _SampleSource:
             if not fits:
                 self._drops.dropped(sample.slug, size, sample.timestamp_ms)
                 continue
+            self._drops.fitted(sample.slug)
             self._inflight_ms = sample.timestamp_ms
             return payload
 
@@ -1369,8 +1400,9 @@ class _BackfillSource:
         self._drops = drops if drops is not None else DatapointDropGuard()
 
     def try_next(self):
-        # Same drop rule as `_SampleSource`: a buffered value over the frame
-        # limit is a gap, reported once, and the next one goes in this call.
+        # Same drop rule as `_SampleSource`, on the buffered windows: a
+        # buffered value over the frame limit is a gap, reported once a minute
+        # at most, and the next one goes in this call.
         while True:
             sample = self._ros.backlog.pop_any()
             if sample is None:
@@ -1385,8 +1417,9 @@ class _BackfillSource:
             )
             fits, size = _fits(payload)
             if not fits:
-                self._drops.dropped(sample.slug, size, sample.timestamp_ms)
+                self._drops.dropped(sample.slug, size, sample.timestamp_ms, buffered=True)
                 continue
+            self._drops.fitted(sample.slug, buffered=True)
             return payload
 
     def on_sent(self, payload) -> None:
