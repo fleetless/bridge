@@ -492,6 +492,8 @@ def test_a_stop_at_any_moment_of_its_first_seconds_ends_the_bridge_quietly(
 #: sent from there lands exactly between two steps of the start, which no
 #: sleep can promise.
 #:
+#:   in-the-logging-setup `logging.basicConfig` has added the root logger's
+#:                      handler and not set the root's level yet
 #:   during-the-imports the first slow import has begun, nothing is started
 #:   before-ros         the imports are done, ROS has not been initialised
 #:   before-the-node    `rclpy.init` has returned, the node does not exist yet
@@ -530,7 +532,20 @@ class AtTheFirstSlowImport:
             then()
         return None
 
-if where == "during-the-imports":
+if where == "in-the-logging-setup":
+    import logging
+    from fleetless_bridge import main
+
+    add_handler = logging.Logger.addHandler
+
+    def adding(self, handler):
+        add_handler(self, handler)
+        if self is logging.getLogger():
+            logging.Logger.addHandler = add_handler
+            first(lambda: None)()
+
+    logging.Logger.addHandler = adding
+elif where == "during-the-imports":
     # Nothing slow is imported here: this seam is in the bridge's own
     # imports, wherever the bridge does them.
     sys.meta_path.insert(0, AtTheFirstSlowImport())
@@ -578,7 +593,9 @@ def _run_with(what: str, *, at: str, tmp_path, sigint_ignored: bool = False):
 
 
 @pytest.mark.parametrize(
-    "seam", ["during-the-imports", "before-ros", "before-the-node", "before-the-loop"]
+    "seam",
+    ["in-the-logging-setup", "during-the-imports", "before-ros", "before-the-node",
+     "before-the-loop"],
 )
 @pytest.mark.parametrize(
     "signal_name, sigint_ignored",
@@ -606,9 +623,10 @@ def test_a_stop_at_a_seam_of_the_start_ends_the_bridge_quietly(
     ros_was_started = seam in ("before-the-node", "before-the-loop")
     assert ("ROS was initialised" in output) == ros_was_started, output
     assert ("ROS was shut down" in output) == ros_was_started, output
-    # A stop during the imports ends the bridge before it has logged its
-    # start; from then on the start is in the log.
-    assert (_ITS_START in output) == (seam != "during-the-imports"), output
+    # A stop during the imports, or before them, ends the bridge before it
+    # has logged its start; from then on the start is in the log.
+    started = seam not in ("in-the-logging-setup", "during-the-imports")
+    assert (_ITS_START in output) == started, output
 
 
 def test_a_second_signal_while_the_bridge_is_stopping_changes_nothing(tmp_path):

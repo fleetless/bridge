@@ -207,6 +207,11 @@ def _configure_logging() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
     )
+    # Again here: `basicConfig` adds the root logger's handler first and sets
+    # its level after that, and does nothing at all once the root has a
+    # handler. A stop between the two runs this from `_EarlyStop`'s handler,
+    # which would find the root at WARNING and drop both its INFO lines.
+    logging.getLogger().setLevel(logging.INFO)
     # The hello frame carries the robot's token, and an operator chasing a
     # connection problem turns on debug logging. A WebSocket library that logs
     # what it sends at DEBUG therefore writes a credential into the robot's

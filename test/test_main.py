@@ -100,9 +100,11 @@ def test_the_token_stays_out_of_the_logs_even_with_debug_turned_on():
     # (production does).
     watched = logging.getLogger("fleetless_bridge.client")
     watched.addHandler(capture)
-    root.setLevel(logging.DEBUG)
     try:
         entry._configure_logging()
+        # On a bridge whose logging is set up: `_configure_logging` sets
+        # the root's level itself.
+        root.setLevel(logging.DEBUG)
         asyncio.run(scenario())
     finally:
         watched.removeHandler(capture)
@@ -116,10 +118,10 @@ def test_the_token_stays_out_of_the_logs_even_with_debug_turned_on():
 def test_debug_logging_cannot_make_the_transport_dump_the_hello_frame():
     root = logging.getLogger()
     previous_level = root.level
-    # An operator chasing a connection problem turns on debug logging.
-    root.setLevel(logging.DEBUG)
     try:
         entry._configure_logging()
+        # An operator chasing a connection problem turns on debug logging.
+        root.setLevel(logging.DEBUG)
         # The hello frame carries the token, so no transport library may be
         # left free to log what it sends. aiohttp does not do so today; the
         # library it replaced did, with the token inside the elided middle of
