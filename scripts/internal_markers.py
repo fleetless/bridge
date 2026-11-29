@@ -1893,16 +1893,31 @@ def public_file_set(root=ROOT):
     return result
 
 
+#: Files that must contain the strings the detectors look for, so no scan
+#: reads them: neither the guard (``test/test_published_prose.py``, which
+#: bounds every entry) nor the CLI below. One list, or the sweeping tool
+#: reports what the guard lets through.
+EXEMPT = {
+    "scripts/internal_markers.py": "the detectors and their fixtures are spelt out here",
+    # The shared release library's test suite: copied byte for byte from
+    # every repository that carries a Release button, so a hit here is fixed
+    # upstream, never in this checkout. Its recipe-gate fixture pair spells
+    # an ordinal as a digit on the second half on purpose, to prove a diff
+    # notices it -- which this detector's numbering shape mistakes for a
+    # coordinate in a plan.
+    ".github/release/release.test.mjs": "a fixture pair whose ordinal-as-digit rewrite reads as a numbered coordinate",
+}
+
+
 def _cli():
     """``python3 scripts/internal_markers.py`` prints every hit in the working
     tree, grouped by class. The pytest check is the guard; this is the sweeping
-    tool."""
+    tool. Both skip ``EXEMPT`` and nothing else."""
     file_set = public_file_set()
     active = detectors()
-    exempt = {"scripts/internal_markers.py"}
     contents = {}
     for f in file_set.readable:
-        if f not in exempt:
+        if f not in EXEMPT:
             contents[f] = (ROOT / f).read_text(errors="replace")
     total = 0
     for d in active:
