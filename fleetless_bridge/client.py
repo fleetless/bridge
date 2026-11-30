@@ -1054,6 +1054,9 @@ class _Window:
     def forget(self, key: str) -> None:
         self._last.pop(key, None)
 
+    def clear(self) -> None:
+        self._last.clear()
+
     def keep_only(self, keys: Collection[str]) -> None:
         for key in [k for k in self._last if k not in keys]:
             del self._last[key]
@@ -1084,11 +1087,15 @@ class DatapointDropGuard:
     report each at most, which the cloud reads as nothing new. The log
     window does not reset: it is for a person reading a log.
 
-    One per client, not per session: a reconnect does not make the cloud
-    forget a drop it was told about, and a robot reconnecting every few
-    seconds must not log once per session. A config apply prunes every
-    window to the slugs it still has (`keep_only`), so a slug removed and
-    added back starts afresh.
+    One per client: a robot reconnecting every few seconds must not log
+    once per session. **A new session ends the report windows**
+    (`new_session`, at every hello), not the log windows: the cloud keeps
+    resource health in memory, so a cloud that restarted has forgotten the
+    drop it was told about, and the next drop tells it again at once. A
+    report lost with the old connection is made good the same way; one
+    still waiting here stays. A config apply prunes every window to the
+    slugs it still has (`keep_only`), so a slug removed and added back
+    starts afresh.
 
     The reports wait here until `_DropReportSource` hands them to the
     writer, on the telemetry tier — never behind buffered history. The
@@ -1122,6 +1129,10 @@ class DatapointDropGuard:
     def fitted(self, slug: str) -> None:
         for window in self._reported.values():
             window.forget(slug)
+
+    def new_session(self) -> None:
+        for window in self._reported.values():
+            window.clear()
 
     def next_report(self) -> Optional[str]:
         return self._pending.popleft()[1] if self._pending else None
@@ -1614,8 +1625,8 @@ class BridgeClient:
         self._param_live: Dict[str, Any] = {}
         self._yaml_live: Dict[str, Any] = {}
         self._live_settings = LiveSettings.resolve({}, {})
-        # Per client, for `DatapointDropGuard`'s reason: the windows outlive
-        # a reconnect.
+        # Per client, for `DatapointDropGuard`'s reason: the log windows
+        # outlive a reconnect, the report windows end at every hello.
         self._datapoint_drops = DatapointDropGuard()
         self._job_frame_log = _JobFrameLog()
         # The ROS names the last applied config references, per graph list,
@@ -2138,6 +2149,9 @@ class BridgeClient:
         # same lifecycle the control pump has.
         self._link_mode_task = None
         self._session_started_ms = capture_timestamp_ms()
+        # The cloud on the other end may have restarted and forgotten every
+        # drop it was told about (`DatapointDropGuard.new_session`).
+        self._datapoint_drops.new_session()
         # The handshake gets one deadline for the whole of it, not one per
         # frame, so a cloud that keeps sending other traffic without ever
         # answering the hello still times out.
