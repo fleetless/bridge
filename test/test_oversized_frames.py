@@ -16,7 +16,10 @@ import json
 from collections import deque
 
 import pytest
+from fake_cloud import FakeCloud, sequence
+from helpers import make_client, run_until
 from schemas import validate_frame
+from test_client_datapoints import FakeRos as SessionRos
 
 import fleetless_bridge.client as client_module
 from fleetless_bridge.client import (
@@ -333,6 +336,61 @@ def test_a_config_apply_prunes_both_sources_windows(recording_log):
     guard.dropped("gone", 3_000_000, 4, buffered=True)
     assert _reports(reports) == [3, 4]
     assert len(recording_log.warnings) == 4
+
+
+def test_a_new_session_ends_both_report_windows_and_keeps_the_log_windows_and_waiting_reports(recording_log):
+    guard = DatapointDropGuard(now=Clock())
+    reports = _DropReportSource(guard)
+    guard.dropped("map", 3_000_000, 1)
+    guard.dropped("map", 3_000_000, 2, buffered=True)
+    guard.dropped("other", 3_000_000, 3)
+    assert _reports(reports) == [1, 2, 3]
+
+    guard.dropped("late", 3_000_000, 4)  # not handed to the writer yet
+    guard.new_session()
+    guard.dropped("map", 3_000_000, 5)
+    guard.dropped("map", 3_000_000, 6, buffered=True)
+    assert _reports(reports) == [4, 5, 6]
+    assert len(recording_log.warnings) == 4  # map live, map buffered, other, late
+
+
+def test_a_reconnect_within_the_minute_reports_the_next_drop_at_once(recording_log):
+    # The cloud keeps resource health in memory: one that restarted has
+    # forgotten the drop it was told about (fleetless/fleetless#1301, review
+    # pass B, O1). The log line stays once a minute.
+    ros = SessionRos()
+    reported = []
+
+    async def report_a_drop(session, timestamp_ms):
+        ros.samples.put_threadsafe(
+            asyncio.get_event_loop(), Sample(slug="map", value=BIG, timestamp_ms=timestamp_ms)
+        )
+        while True:
+            frame = await session.recv()
+            if frame["type"] == "datapoint_dropped":
+                reported.append(frame["timestamp_ms"])
+                return
+
+    async def first(session):
+        await session.recv_hello()
+        await session.accept()
+        await report_a_drop(session, 1)
+        await session.close(1000)
+
+    async def second(session):
+        await session.recv_hello()
+        await session.accept()
+        await report_a_drop(session, 2)
+        await session.drain()
+
+    async def scenario():
+        async with FakeCloud(sequence(first, second)) as cloud:
+            client = make_client(cloud, ros=ros)
+            await run_until(client, lambda: len(reported) == 2)
+
+    asyncio.run(scenario())
+    assert reported == [1, 2]
+    assert len([w for w in recording_log.warnings if w.startswith("Dropped")]) == 1
 
 
 class RecordingGuard:
