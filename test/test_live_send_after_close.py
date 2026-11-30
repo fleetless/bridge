@@ -357,6 +357,89 @@ def test_a_task_destroyed_pending_outside_aioice_keeps_its_error_line(closed_fir
     assert logs.dropped() == []
 
 
+@pytest.mark.parametrize(
+    "file, name, abandoned",
+    [
+        ("stun.py", "run", True),
+        ("ice.py", "request", True),
+        ("ice.py", "check_start", True),
+        ("ice.py", "query_consent", True),
+        ("ice.py", "get_event", False),
+        ("ice.py", "run", False),
+        ("stun.py", "request", False),
+    ],
+)
+def test_a_closed_coroutine_of_aioice_counts_only_if_it_waits_on_a_stun_transaction(
+    file, name, abandoned
+):
+    """Where the collector closed the task's own coroutine first, which a
+    plain collection does, the coroutine's file and name are all that is
+    left. Only aioice's four that wait on a STUN transaction count, each in
+    its own file."""
+    waits = _compiled(
+        "async def {}(future):\n    return await future\n".format(name),
+        "/usr/lib/python3/dist-packages/aioice/" + file,
+        name,
+    )
+
+    async def scenario():
+        drop_sends_after_close(asyncio.get_running_loop())
+        waiting = asyncio.ensure_future(waits(asyncio.get_running_loop().create_future()))
+        await asyncio.sleep(0.01)
+        assert not waiting.done()
+        waiting.get_coro().close()
+        del waiting
+        gc.collect()
+
+    with _Logs() as logs:
+        asyncio.run(scenario())
+        gc.collect()
+    if abandoned:
+        assert logs.asyncio_errors() == []
+        assert logs.dropped() == [ABANDONED.format(name)]
+    else:
+        assert [error.split("\n")[0] for error in logs.asyncio_errors()] == [
+            "Task was destroyed but it is pending!"
+        ]
+        assert logs.dropped() == []
+
+
+@pytest.mark.parametrize("order", ["collected", "whole-chain"])
+def test_a_real_connections_pending_get_event_keeps_its_error_line(order):
+    """An aioice task that waits on something other than a STUN transaction:
+    `Connection.get_event` on its event queue, the connection dropped and
+    no STUN anywhere. `collected`: a plain collection. `whole-chain`: asked
+    about while it still waits, so the chain is whole and ends in asyncio's
+    queue."""
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        drop_sends_after_close(loop)
+        connection = aioice.ice.Connection(ice_controlling=True)
+        waiting = asyncio.ensure_future(connection.get_event())
+        await asyncio.sleep(0.01)
+        assert not waiting.done()
+        if order == "whole-chain":
+            loop.call_exception_handler(
+                {"message": "Task was destroyed but it is pending!", "task": waiting}
+            )
+            waiting.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await waiting
+            return
+        del waiting, connection
+        gc.collect()
+        await asyncio.sleep(0)
+
+    with _Logs() as logs:
+        asyncio.run(scenario())
+        gc.collect()
+    assert [error.split("\n")[0] for error in logs.asyncio_errors()] == [
+        "Task was destroyed but it is pending!"
+    ]
+    assert logs.dropped() == []
+
+
 # --- what does not have the shape --------------------------------------------
 
 
