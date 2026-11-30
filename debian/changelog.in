@@ -1,3 +1,11 @@
+ros-@ROS_DISTRO@-fleetless-bridge (6.6.4-0@DEB_CODENAME@) @DEB_CODENAME@; urgency=medium
+
+  * fix(client): a buffered value that is too large no longer holds back the report of a newer one
+  * fix(client): a value that fits, live or buffered, lets the next drop of either kind be reported at once
+  * fix(client): after a reconnect, the next value that is too large is reported at once
+
+ -- Andre Dehne <andre@dehne-robotik.de>  Mon, 30 Nov 2026 11:13:21 +0000
+
 ros-@ROS_DISTRO@-fleetless-bridge (6.6.3-0@DEB_CODENAME@) @DEB_CODENAME@; urgency=medium
 
   * fix(live): a live session that ends while ICE is still checking leaves no burst of tracebacks and no ICE checks running (fleetless/fleetless#1247)
