@@ -133,7 +133,7 @@ from aiortc.sdp import candidate_from_sdp
 from av import VideoFrame
 
 from fleetless_bridge.camera import LatestFrameHolder
-from fleetless_bridge.live_encoder import MAX_BITRATE_BPS, MIN_BITRATE_BPS
+from fleetless_bridge.live_encoder import MAX_BITRATE_BPS, MIN_BITRATE_BPS, RUNNING_CLOSE_BOUND_S
 from fleetless_bridge.live_settings import check_max_packet_bytes
 from fleetless_bridge.livekit_signal import IceServer, SignalClient
 from fleetless_bridge.protocol import LIVE_DEFAULTS
@@ -191,7 +191,13 @@ ENCODER_CLAMP_BPS = {
 #: stop for good, because the next start of that camera waits for the stop.
 #: A close that takes longer is left behind in its own thread, which nothing
 #: waits for, the end of the process included.
-ENCODER_CLOSE_TIMEOUT_S = 5.0
+#:
+#: The hardware encoder's own bound for a running frame and its pipeline's
+#: stop (`RUNNING_CLOSE_BOUND_S`, 6 s), and a second's margin: a close inside
+#: its own bounds is waited for, not reported as left behind
+#: (fleetless/fleetless#1147). A frame that still probes its chains can take
+#: far longer, and is still cut here.
+ENCODER_CLOSE_TIMEOUT_S = RUNNING_CLOSE_BOUND_S + 1.0
 
 
 #: The least time between two frames the track produces ahead of its pacing.

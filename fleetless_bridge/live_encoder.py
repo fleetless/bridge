@@ -112,6 +112,14 @@ STOP_TIMEOUT_S = 2.0
 #: the memory and a log line.
 _RECORDED_WAIT_S = 1.0
 
+#: The longest `HardwareH264Encoder.close()` takes while a frame runs that is
+#: not probing: that frame (a bitrate change, a keyframe request and the frame
+#: itself, `FRAME_TIMEOUT_S` each), the pipeline's stop (`STOP_TIMEOUT_S`) and
+#: the watcher's record of a stop that did not come (`_RECORDED_WAIT_S`). A
+#: frame that still probes can take far longer; the publisher's wait
+#: (`live.ENCODER_CLOSE_TIMEOUT_S`) cuts that one on purpose.
+RUNNING_CLOSE_BOUND_S = 3 * FRAME_TIMEOUT_S + STOP_TIMEOUT_S + _RECORDED_WAIT_S
+
 #: Frames between two keyframes nobody asked for. Viewers ask when they need
 #: one, so this is the backstop, at libx264's own default.
 KEYFRAME_INTERVAL_FRAMES = 250
