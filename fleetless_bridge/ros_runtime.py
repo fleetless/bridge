@@ -1403,6 +1403,30 @@ class AssetProgress:
     state: str
 
 
+async def _finish_stop(publisher) -> None:
+    """`publisher.stop()`, run to its end even when the caller is cancelled
+    meanwhile; the cancellation is raised once the stop is done.
+
+    `start_live` and `stop_live` run as fire-and-forget tasks, and the loop
+    cancels them when the bridge stops. A stop cut short there skips the
+    teardown order `LivePublisher._teardown` keeps (track, connection,
+    end of candidates, encoder, signalling) and leaves the room joined
+    (fleetless/fleetless#1247). An error of the stop itself goes to the
+    caller as before."""
+    stop = asyncio.ensure_future(publisher.stop())
+    cancelled = False
+    while True:
+        try:
+            await asyncio.shield(stop)
+            break
+        except asyncio.CancelledError:
+            if stop.cancelled():
+                raise
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError()
+
+
 def _done_future() -> "concurrent.futures.Future":
     """A future that already holds `None`: for work that was asked for and
     turned out to be nothing to do, where the caller is promised a future."""
@@ -2039,6 +2063,14 @@ class RosRuntime:
         # One asyncio.Lock per slug — see _live_lock's docstring
         # for the start_live/stop_live race it closes.
         self._live_locks: Dict[str, asyncio.Lock] = {}
+        # The `start_live` calls not finished yet, by slug: waiting for the
+        # slug's lock or joining. `stop_all_live` waits for them as well as
+        # for the committed publishers (fleetless/fleetless#1247).
+        self._live_starting: Dict[str, int] = {}
+        # Counts the cloud sessions that ended (`stop_all_live`). A start
+        # whose session ended while it joined does not commit: it stops its
+        # publisher instead, and answers nobody.
+        self._live_session = 0
         # What start_live/stop_live made of a camera_start/camera_stop —
         # drained by client.py's tier-2 writer source into bridgeCameraState
         # frames. Not a cross-thread queue like SampleQueue: everything that
@@ -3287,7 +3319,28 @@ class RosRuntime:
         # Read before the lock: the publisher logs how long this start took,
         # and a stop still running for the same slug is part of that time.
         received_s = time.monotonic()
+        # The session that asked, and this start counted as one in flight:
+        # `stop_all_live` waits for it, and it commits only if its session
+        # is still the current one (fleetless/fleetless#1247).
+        session = self._live_session
+        self._live_starting[slug] = self._live_starting.get(slug, 0) + 1
+        try:
+            await self._start_live(slug, url, room, token, request_id, received_s, session)
+        finally:
+            left = self._live_starting.pop(slug, 1) - 1
+            if left > 0:
+                self._live_starting[slug] = left
+
+    async def _start_live(
+        self, slug: str, url: str, room: str, token: str, request_id: str,
+        received_s: float, session: int,
+    ) -> None:
+        """`start_live`'s body, counted in flight around it."""
         async with self._live_lock(slug):
+            if session != self._live_session:
+                # The session ended while this start waited for the lock:
+                # nothing was started, and nobody is left to answer.
+                return
             if slug in self._live_publishers:
                 return
             entry = self._cameras.get(slug)
@@ -3439,6 +3492,12 @@ class RosRuntime:
             )
             try:
                 await publisher.start(url, room, token)
+            except asyncio.CancelledError:
+                # The bridge is stopping, and its loop cancels this start. The
+                # half-joined publisher is stopped, in its own order, before
+                # the cancellation goes on.
+                await _finish_stop(publisher)
+                raise
             except Exception as exc:  # noqa: BLE001 - see docstring: any failure, not only LiveStartError
                 # Same class as the module-wide rule in
                 # camera_sources.py: `token` is a LiveKit access token —
@@ -3459,7 +3518,7 @@ class RosRuntime:
                 message = str(exc) if isinstance(exc, live.LiveStartError) else type(exc).__name__
                 log.error("Could not start live for camera slug %r: %s", slug, message)
                 try:
-                    await publisher.stop()
+                    await _finish_stop(publisher)
                 except Exception as cleanup_exc:  # noqa: BLE001 - already failed; nothing to report to
                     log.error(
                         "Error cleaning up a live publisher that failed to start for slug %r: %s",
@@ -3473,6 +3532,15 @@ class RosRuntime:
                     )
                 )
                 return
+            if session != self._live_session:
+                # The session that asked ended while this join was in flight.
+                # `stop_all_live` found nothing committed for it, so this
+                # stream would publish into the room with no session to stop
+                # it, and the next session's `camera_start` would find it
+                # "already live" and answer nothing.
+                await _finish_stop(publisher)
+                log.info("Live start for camera slug %r ended with its session", slug)
+                return
             if self._lb_active:
                 # The mode entered while this join was in flight. The check
                 # before the join passed, and the lever that ran meanwhile
@@ -3484,7 +3552,7 @@ class RosRuntime:
                 # A passthrough stream has no bitrate to reduce, so `reduce`
                 # ends it as `stop` does.
                 if self._lb_camera == "stop" or passthrough_kwargs:
-                    await publisher.stop()
+                    await _finish_stop(publisher)
                     self.camera_states.put(
                         CameraStateUpdate(
                             slug, False,
@@ -3510,7 +3578,7 @@ class RosRuntime:
                 # A `CompressedImage` topic changed what it carries while
                 # this join was in flight. The publisher was built for the
                 # other kind, and the change found no running stream to end.
-                await publisher.stop()
+                await _finish_stop(publisher)
                 self.camera_states.put(
                     CameraStateUpdate(
                         slug, False,
@@ -3530,7 +3598,7 @@ class RosRuntime:
                 # refusal looked for a running stream to end and found none
                 # yet, so this one would commit with nothing to forward.
                 code, message, observed_at_ms = entry.last_source_error
-                await publisher.stop()
+                await _finish_stop(publisher)
                 self.camera_states.put(
                     CameraStateUpdate(
                         slug, False, (code, message),
@@ -3609,7 +3677,12 @@ class RosRuntime:
             publisher = self._live_publishers.get(slug)
             if publisher is None:
                 return
-            await publisher.stop()
+            try:
+                await _finish_stop(publisher)
+            except asyncio.CancelledError:
+                # Stopped all the same (`_finish_stop`): the slug is free.
+                self._live_publishers.pop(slug, None)
+                raise
             self._live_publishers.pop(slug, None)
             self.camera_states.put(
                 CameraStateUpdate(
@@ -3626,13 +3699,19 @@ class RosRuntime:
         socket left to carry it, and the next session starts with nothing
         live regardless, reported fresh only if the cloud asks again.
         Goes through the same per-slug lock `start_live`/`stop_live` do, so
-        a session ending mid-`start_live` for some slug cannot race this."""
-        for slug in list(self._live_publishers):
+        a session ending mid-`start_live` for some slug cannot race this:
+        the session counts as ended first, so a start still joining stops
+        its own publisher instead of committing it, and this waits for that
+        start's lock too, not only for the committed slugs
+        (fleetless/fleetless#1247)."""
+        self._live_session += 1
+        slugs = list(dict.fromkeys(list(self._live_publishers) + list(self._live_starting)))
+        for slug in slugs:
             async with self._live_lock(slug):
                 publisher = self._live_publishers.pop(slug, None)
                 if publisher is None:
-                    continue  # already stopped or lost between the snapshot above and now
-                await publisher.stop()
+                    continue  # never committed, or stopped or lost meanwhile
+                await _finish_stop(publisher)
 
     # --- config apply: runs on the executor thread -------------------------
 
