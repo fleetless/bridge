@@ -1638,7 +1638,15 @@ class BridgeClient:
             self._ros.on_failsafe_state(self._on_failsafe_state)
 
     def stop(self) -> None:
-        """Ask the bridge to shut down; safe to call from a signal handler."""
+        """Ask the bridge to shut down; safe to call from a signal handler.
+
+        The runtime hears it first (`stopping()`, a flag): a SIGTERM to the
+        whole process group ends the failsafe process too, often before the
+        runtime's own stop runs, and that end is the bridge's stop, not a
+        crash (fleetless/fleetless#1124)."""
+        stopping = getattr(self._ros, "stopping", None)
+        if stopping is not None:
+            stopping()
         self._stop.set()
 
     async def run(self) -> StopReason:
