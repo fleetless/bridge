@@ -39,6 +39,16 @@ in C) is SIGKILLed, and the new process fires what it owed. Then the
 supervisor starts a new one, re-arms it and self-tests it, and retries every
 second until a self-test passes. It is `ok` again once that process has
 every armed publisher's writer, as at the start.
+
+A stop sent to the whole process group (systemd's default for a unit, or
+`kill -TERM -<pgid>`) reaches the process together with the bridge, and the
+process usually ends first: it says `terminating`, fires every armed
+failsafe and exits before the bridge's own stop reaches the watchdog. That
+end is no crash. A process that said `terminating` unasked, or ended with
+nothing owed, gives the bridge's stop `GROUP_STOP_GRACE_S` to arrive
+(`stopping()` from the signal handler, or `stop()`). If it does, the
+supervisor logs one INFO line and ends, and starts no replacement; if not,
+the process crashed.
 """
 from __future__ import annotations
 
@@ -92,6 +102,15 @@ RETRY_INTERVAL_S = 1.0
 
 #: How often the supervisor wakes when nothing arrives.
 SUPERVISE_INTERVAL_S = 0.1
+
+#: How long a process that ended on its own, owing nothing, waits for the
+#: bridge's stop before it counts as crashed: a SIGTERM to the whole process
+#: group reaches both at once, and the process can end 15 to 35 ms before the
+#: bridge's stop reaches the watchdog, or later on a busy core.
+GROUP_STOP_GRACE_S = 1.0
+
+#: How often that wait looks.
+_GRACE_POLL_S = 0.01
 
 #: How long a process with writers still retiring is waited for at its end:
 #: an owed failsafe waits for a reader up to `OWED_MATCH_WAIT_S`, then for
@@ -206,6 +225,10 @@ class _Gone(Exception):
     """The process ended or did not answer in time."""
 
 
+class _Ended(_Gone):
+    """The process ended: its end of the pipe closed."""
+
+
 class FailsafeWatchdog:
     def __init__(
         self,
@@ -253,6 +276,20 @@ class FailsafeWatchdog:
         self._last_word_at = 0.0
         self._errors: List[float] = []
         self._stopping = False
+        # The bridge's stop was asked for (`stopping()`); `stop()` follows.
+        # A plain flag, set from a signal handler and read by the supervisor.
+        self._stop_asked = False
+        # The current process said `terminating` without a SIGTERM of ours,
+        # after it had answered its self-test and so had read its arms: it
+        # fired every armed failsafe and is ending (since `_term_unasked_at`).
+        self._term_unasked = False
+        self._term_unasked_at = 0.0
+        # The current process answered its self-test: every arm sent before
+        # it was read, as the process reads in order.
+        self._tested = False
+        # The supervisor saw the process end with the bridge's stop, and
+        # ended without a replacement.
+        self._ended_with_stop = False
         # The current process said `ready`.
         self._ready = False
         # Whether any publish went to a process: only then can a parting
@@ -290,11 +327,19 @@ class FailsafeWatchdog:
         )
         self._supervisor.start()
 
+    def stopping(self) -> None:
+        """The bridge is about to stop; `stop()` follows. Changes nothing
+        about the process: it only tells the supervisor that a process
+        ending now, owing nothing, went with the bridge (a SIGTERM to the
+        whole process group) and did not crash. Safe from a signal
+        handler: it sets a flag."""
+        self._stop_asked = True
+
     def _first_start(self) -> None:
         try:
             lateness_ms = self._spawn_and_test()
         except Exception as exc:  # noqa: BLE001 - becomes the failed state, retried
-            if self._stopping:
+            if self._stopping or (isinstance(exc, _Ended) and self._ended_with_the_bridge()):
                 return
             log.error("Failsafe watchdog: did not start (%s); publishers take no publishes", exc)
             self._set_failed(REASON_SELF_TEST, None)
@@ -487,6 +532,8 @@ class FailsafeWatchdog:
                 parent_conn.close()
                 raise _Gone("the bridge is stopping")
             self._ready = False
+            self._tested = False
+            self._term_unasked = False
             self._rearmed.clear()
             # An argument list, no shell: this interpreter, the module, its
             # end of the socket pair, and `child_environment`.
@@ -529,6 +576,7 @@ class FailsafeWatchdog:
             self._send_locked(("self_test",))
             self._rearmed.set()
         lateness_ms = float(self._await(parent_conn, "self_test", SELF_TEST_TIMEOUT_S)[1])
+        self._tested = True
         if lateness_ms <= LATENESS_BOUND_MS:
             # The process imports the arms' message types only once the
             # self-test's deadline is past, and a publish to a publisher
@@ -561,7 +609,7 @@ class FailsafeWatchdog:
                     continue
                 message = conn.recv()
             except (OSError, EOFError) as exc:
-                raise _Gone("the failsafe process ended before {!r}".format(kind)) from exc
+                raise _Ended("the failsafe process ended before {!r}".format(kind)) from exc
             self._last_word_at = self._clock()
             if message[0] == kind:
                 return message
@@ -615,9 +663,33 @@ class FailsafeWatchdog:
 
     # --- the supervisor ------------------------------------------------------------
 
+    def _ended_with_the_bridge(self) -> bool:
+        """Whether the process that just ended went with the bridge's stop:
+        it said `terminating` unasked after its self-test (and fired every
+        armed failsafe on the way out), or nothing was owed, and the
+        bridge's stop came within
+        `GROUP_STOP_GRACE_S`. Then it is said at INFO, and the supervisor
+        ends without a replacement. A process that ended owing a failsafe
+        without saying `terminating` crashed, stop or no stop: its
+        replacement sends what it owed."""
+        with self._lock:
+            nothing_owed = not any(self._owed.values()) and not self._parting
+        if not (self._term_unasked or nothing_owed):
+            return False
+        # The real clock: this waits for another thread, not for the
+        # process's own timing.
+        deadline = time.monotonic() + GROUP_STOP_GRACE_S
+        while not (self._stop_asked or self._stopping):
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(_GRACE_POLL_S)
+        log.info("Failsafe watchdog: the failsafe process ended with the bridge's stop")
+        self._ended_with_stop = True
+        return True
+
     def _supervise(self) -> None:
         self._first_start()
-        while not self._stopping:
+        while not self._stopping and not self._ended_with_stop:
             if self._state == STATE_FAILED:
                 self._restart()
                 continue
@@ -628,7 +700,7 @@ class FailsafeWatchdog:
                     self._last_word_at = self._clock()
                     self._handle(message)
             except (OSError, EOFError):
-                if self._stopping:
+                if self._stopping or self._ended_with_the_bridge():
                     return
                 log.error("Failsafe watchdog: the failsafe process ended (exit code %s)",
                           self._process.exitcode if self._process is not None else None)
@@ -636,6 +708,7 @@ class FailsafeWatchdog:
                 continue
             if (self._state == STATE_OK
                     and self._clock() - self._last_word_at > ALIVE_TIMEOUT_S
+                    and not self._leaving()
                     and not self._word_waiting(conn)):
                 log.error("Failsafe watchdog: no word from the failsafe process for %.1f s",
                           self._clock() - self._last_word_at)
@@ -643,6 +716,15 @@ class FailsafeWatchdog:
             if self._state == STATE_OK:
                 with self._lock:
                     self._end_replacement_window(self._clock())
+
+    def _leaving(self) -> bool:
+        """Whether the process is on its way out after an unasked
+        `terminating`: it says no `alive` while it waits for its readers'
+        acknowledgements, `RETIRING_WAIT_S` at most. Its end is judged at
+        EOF (`_ended_with_the_bridge`); one still there after that is
+        stuck, and the alive check applies again."""
+        return (self._term_unasked
+                and self._clock() - self._term_unasked_at <= RETIRING_WAIT_S)
 
     def _word_waiting(self, conn) -> bool:
         """Whether the process has said something this thread has not read
@@ -763,7 +845,15 @@ class FailsafeWatchdog:
         elif kind == "writers":
             pass  # an answer to a start already given up on
         elif kind == "terminating":
-            pass  # a SIGTERM this process did not send, or one already judged
+            # A SIGTERM the supervisor did not send (its own answer is read
+            # in `_answered_term`): most often the bridge's own stop, sent
+            # to the whole process group. The process fires every armed
+            # failsafe and ends; its end is judged in `_ended_with_the_bridge`.
+            # Only from a process that answered its self-test: before that it
+            # may not have read its arms, and fired none of them.
+            if self._tested:
+                self._term_unasked = True
+                self._term_unasked_at = self._clock()
         # "alive" and "ready" only refresh `_last_word_at`.
 
     def _sent(self, slug: str, seq: int, topic: Optional[str]) -> None:
@@ -871,7 +961,7 @@ class FailsafeWatchdog:
         try:
             lateness_ms = self._spawn_and_test(replacement=True)
         except Exception as exc:  # noqa: BLE001 - retried after a pause
-            if self._stopping:
+            if self._stopping or (isinstance(exc, _Ended) and self._ended_with_the_bridge()):
                 return
             log.error("Failsafe watchdog: a new failsafe process did not start (%s); retrying", exc)
             time.sleep(RETRY_INTERVAL_S)

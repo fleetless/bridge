@@ -2264,6 +2264,15 @@ class RosRuntime:
         )
         self._thread.start()
 
+    def stopping(self) -> None:
+        """The bridge's stop was asked for, and `stop()` follows. Passed to
+        the failsafe watchdog, so that its process ending now with the same
+        signal (a SIGTERM to the whole process group) is no crash. Only a
+        flag: safe from a signal handler."""
+        failsafe = self._failsafe
+        if failsafe is not None:
+            failsafe.stopping()
+
     def stop(self) -> None:
         """Tear everything down. Safe to call even if `start` never ran, and
         safe to call more than once."""
