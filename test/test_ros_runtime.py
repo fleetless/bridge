@@ -7973,6 +7973,130 @@ def test_a_slug_can_start_live_again_after_stop_all_live():
     assert count == 2  # a genuinely new LivePublisher, not blocked as "already live"
 
 
+# --- a session that ends while a start joins (fleetless/fleetless#1247) -----
+
+
+def _camera_states_of(states):
+    return [(state.slug, state.publishing, state.request_id) for state in states]
+
+
+def test_a_start_still_joining_when_the_session_ends_is_stopped_not_committed():
+    """The session ends 0.1 s into a 0.5 s join. Before the fix the start
+    committed afterwards and kept publishing with no session: `stop_all_live`
+    had iterated the committed publishers only."""
+    _FakeLivePublisher.instances.clear()
+
+    async def body(rt):
+        await rt.apply_cameras(by_slug([_camera_cfg("front")]))
+        start = asyncio.ensure_future(
+            rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-1")
+        )
+        await asyncio.sleep(0.1)
+        await rt.stop_all_live()
+        # `stop_all_live` waited for the start, not only for what was committed.
+        finished_with_it = start.done()
+        await start
+        return (finished_with_it, list(rt._live_publishers),
+                [pub.stop_calls for pub in _FakeLivePublisher.instances],
+                _camera_states_of(await _drain_camera_states(rt)))
+
+    finished_with_it, live, stop_calls, states = run(
+        body, live_publisher_factory=_fake_live_factory(start_delay=0.5)
+    )
+    assert finished_with_it
+    assert live == []
+    assert stop_calls == [1]
+    # Nobody to answer: the session that asked is gone.
+    assert states == []
+
+
+def test_the_next_session_s_start_is_answered_after_a_start_that_outlived_its_session():
+    """Before the fix the next session's `camera_start` found the stale
+    publisher "already live" and answered nothing."""
+    _FakeLivePublisher.instances.clear()
+
+    async def body(rt):
+        await rt.apply_cameras(by_slug([_camera_cfg("front")]))
+        start = asyncio.ensure_future(
+            rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-1")
+        )
+        await asyncio.sleep(0.1)
+        await rt.stop_all_live()
+        await start
+        await rt.start_live("front", "wss://media.example", "room-1", "tok-2", "req-2")
+        return len(_FakeLivePublisher.instances), _camera_states_of(await _drain_camera_states(rt))
+
+    count, states = run(body, live_publisher_factory=_fake_live_factory(start_delay=0.3))
+    assert count == 2
+    assert states == [("front", True, "req-2")]
+
+
+def test_a_start_waiting_behind_a_stop_when_the_session_ends_starts_nothing():
+    _FakeLivePublisher.instances.clear()
+
+    async def body(rt):
+        await rt.apply_cameras(by_slug([_camera_cfg("front")]))
+        await rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-1")
+        await _drain_camera_states(rt)
+        stop = asyncio.ensure_future(rt.stop_live("front", request_id="req-2"))
+        await asyncio.sleep(0)
+        start = asyncio.ensure_future(
+            rt.start_live("front", "wss://media.example", "room-1", "tok-3", "req-3")
+        )
+        await asyncio.sleep(0.05)
+        await rt.stop_all_live()
+        await asyncio.gather(stop, start)
+        return len(_FakeLivePublisher.instances), list(rt._live_publishers)
+
+    count, live = run(body, live_publisher_factory=_fake_live_factory(stop_delay=0.3))
+    assert count == 1
+    assert live == []
+
+
+def test_a_start_cancelled_while_joining_stops_its_publisher():
+    """At the bridge's stop the loop cancels the fire-and-forget start.
+    Before the fix `CancelledError` passed both `except Exception` blocks,
+    and `publisher.stop()` never ran."""
+    _FakeLivePublisher.instances.clear()
+
+    async def body(rt):
+        await rt.apply_cameras(by_slug([_camera_cfg("front")]))
+        start = asyncio.ensure_future(
+            rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-1")
+        )
+        await asyncio.sleep(0.1)
+        start.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await start
+        return (list(rt._live_publishers), [pub.stop_calls for pub in _FakeLivePublisher.instances],
+                dict(rt._live_starting))
+
+    live, stop_calls, starting = run(
+        body, live_publisher_factory=_fake_live_factory(start_delay=0.5, stop_delay=0.1)
+    )
+    assert live == []
+    assert stop_calls == [1]  # finished, the delay of its own stop included
+    assert starting == {}
+
+
+def test_a_stop_cancelled_while_stopping_still_finishes_and_frees_the_slug():
+    _FakeLivePublisher.instances.clear()
+
+    async def body(rt):
+        await rt.apply_cameras(by_slug([_camera_cfg("front")]))
+        await rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-1")
+        stop = asyncio.ensure_future(rt.stop_live("front", request_id="req-2"))
+        await asyncio.sleep(0.05)
+        stop.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await stop
+        return list(rt._live_publishers), [pub.stop_calls for pub in _FakeLivePublisher.instances]
+
+    live, stop_calls = run(body, live_publisher_factory=_fake_live_factory(stop_delay=0.3))
+    assert live == []
+    assert stop_calls == [1]
+
+
 # --- a publisher must never become unreachable -----------
 
 
