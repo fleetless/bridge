@@ -277,25 +277,27 @@ def test_drop_fit_drop_within_a_minute_gives_two_reports(recording_log, buffered
     guard = DatapointDropGuard(now=Clock())
     reports = _DropReportSource(guard)
     guard.dropped("map", 3_000_000, 1, buffered=buffered)
-    guard.fitted("map", buffered=buffered)
+    guard.fitted("map")
     guard.dropped("map", 3_000_000, 3, buffered=buffered)
     assert _reports(reports) == [1, 3]
 
 
-def test_a_fit_ends_only_its_own_sources_report_window(recording_log):
+def test_a_fit_ends_both_sources_report_windows(recording_log):
     guard = DatapointDropGuard(now=Clock())
     reports = _DropReportSource(guard)
     guard.dropped("map", 3_000_000, 1)
     guard.dropped("map", 3_000_000, 2, buffered=True)
-    guard.fitted("map", buffered=True)
-    guard.dropped("map", 3_000_000, 3)  # the live window still holds
-    guard.dropped("map", 3_000_000, 4, buffered=True)  # the buffered one ended
-    assert _reports(reports) == [1, 2, 4]
+    assert _reports(reports) == [1, 2]
 
     guard.fitted("map")
-    guard.dropped("map", 3_000_000, 5, buffered=True)  # the buffered window still holds
-    guard.dropped("map", 3_000_000, 6)  # the live one ended
-    assert _reports(reports) == [6]
+    guard.dropped("map", 3_000_000, 3)
+    guard.dropped("map", 3_000_000, 4, buffered=True)
+    assert _reports(reports) == [3, 4]
+
+    # Without a fit between, both windows hold again.
+    guard.dropped("map", 3_000_000, 5)
+    guard.dropped("map", 3_000_000, 6, buffered=True)
+    assert _reports(reports) == []
 
 
 def test_the_buffered_log_line_says_buffered_value_and_logs_stay_once_a_minute_per_source(recording_log):
@@ -311,7 +313,6 @@ def test_the_buffered_log_line_says_buffered_value_and_logs_stay_once_a_minute_p
     ]
     # A fit ends the report window, not the log window: a log is for a person.
     guard.fitted("map")
-    guard.fitted("map", buffered=True)
     guard.dropped("map", 3_000_000, 3)
     guard.dropped("map", 3_000_000, 4, buffered=True)
     assert len(recording_log.warnings) == 2
@@ -341,8 +342,8 @@ class RecordingGuard:
     def dropped(self, slug, size, timestamp_ms, buffered=False):
         self.calls.append(("dropped", slug, timestamp_ms, buffered))
 
-    def fitted(self, slug, buffered=False):
-        self.calls.append(("fitted", slug, buffered))
+    def fitted(self, slug):
+        self.calls.append(("fitted", slug))
 
 
 def test_the_live_source_calls_dropped_and_fitted_as_live(recording_log):
@@ -350,7 +351,7 @@ def test_the_live_source_calls_dropped_and_fitted_as_live(recording_log):
     ros = FakeRos(samples=[_oversized("map", 1), _small("map", 2)])
     source = _SampleSource(ros, 2, drops=guard)
     assert json.loads(source.try_next())["timestamp_ms"] == 2
-    assert guard.calls == [("dropped", "map", 1, False), ("fitted", "map", False)]
+    assert guard.calls == [("dropped", "map", 1, False), ("fitted", "map")]
 
 
 def test_the_backfill_source_calls_dropped_and_fitted_as_buffered(recording_log):
@@ -358,10 +359,10 @@ def test_the_backfill_source_calls_dropped_and_fitted_as_buffered(recording_log)
     ros = FakeRos(backlog=[_oversized("map", 1), _small("map", 2)])
     source = _BackfillSource(ros, guard)
     assert json.loads(source.try_next())["timestamp_ms"] == 2
-    assert guard.calls == [("dropped", "map", 1, True), ("fitted", "map", True)]
+    assert guard.calls == [("dropped", "map", 1, True), ("fitted", "map")]
 
 
-def test_through_the_sources_a_drop_after_a_fit_is_reported_at_once_and_a_buffered_fit_does_not_end_the_live_window(recording_log):
+def test_through_the_sources_a_drop_after_a_fit_is_reported_at_once(recording_log):
     guard = DatapointDropGuard(now=Clock())
     reports = _DropReportSource(guard)
     live = _SampleSource(FakeRos(samples=[_oversized("map", 100), _small("map", 101), _oversized("map", 102)]), 2, drops=guard)
@@ -369,15 +370,39 @@ def test_through_the_sources_a_drop_after_a_fit_is_reported_at_once_and_a_buffer
     assert live.try_next() is None  # drops 102: news after the fit at 101
     assert _reports(reports) == [100, 102]
 
-    # The catch-up's values fit, but they are not the present: the live
-    # window stays, and a live value that stays too large reports once a
-    # minute.
-    backfill = _BackfillSource(FakeRos(backlog=[_small("map", 10), _small("map", 11)]), guard)
-    assert backfill.try_next() is not None
-    assert backfill.try_next() is not None
-    live = _SampleSource(FakeRos(samples=[_oversized("map", 103)]), 2, drops=guard)
+
+def test_through_the_sources_a_buffered_fit_after_a_live_drop_reopens_the_live_window(recording_log):
+    # Review pass A's case: a live drop is reported, the link goes down,
+    # the values buffered meanwhile fit and end the cloud's mark, and the
+    # live values are too large again. That next live drop is news.
+    guard = DatapointDropGuard(now=Clock())
+    reports = _DropReportSource(guard)
+    live = _SampleSource(FakeRos(samples=[_oversized("map", 100)]), 2, drops=guard)
     assert live.try_next() is None
-    assert _reports(reports) == []
+    assert _reports(reports) == [100]
+
+    backfill = _BackfillSource(FakeRos(backlog=[_small("map", 101), _small("map", 102)]), guard)
+    assert backfill.try_next() is not None
+    assert backfill.try_next() is not None
+    live = _SampleSource(FakeRos(samples=[_oversized("map", 103), _oversized("map", 104)]), 2, drops=guard)
+    assert live.try_next() is None
+    assert _reports(reports) == [103]  # at once, then once a minute again
+
+
+def test_through_the_sources_a_live_fit_after_a_buffered_drop_reopens_the_buffered_window(recording_log):
+    # The mirror: in low-bandwidth mode live values are buffered, so a
+    # buffered drop can be newer than the live value that fit before it.
+    guard = DatapointDropGuard(now=Clock())
+    reports = _DropReportSource(guard)
+    backfill = _BackfillSource(FakeRos(backlog=[_oversized("map", 10)]), guard)
+    assert backfill.try_next() is None
+    assert _reports(reports) == [10]
+
+    live = _SampleSource(FakeRos(samples=[_small("map", 20)]), 2, drops=guard)
+    assert live.try_next() is not None
+    backfill = _BackfillSource(FakeRos(backlog=[_oversized("map", 30), _oversized("map", 31)]), guard)
+    assert backfill.try_next() is None
+    assert _reports(reports) == [30]
 
 
 def test_datapoint_dropped_matches_the_outgoing_schema():
