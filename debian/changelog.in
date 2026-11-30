@@ -1,3 +1,39 @@
+ros-@ROS_DISTRO@-fleetless-bridge (6.6.2-0@DEB_CODENAME@) @DEB_CODENAME@; urgency=medium
+
+  * fix(failsafe): the failsafe goes out within 10 ms of its timeout however busy the bridge is, from a process of its own that owns each publisher's only writer
+  * docs(ros_runtime): three comments name the failsafe process and the watchdog tick, not the checks they replaced
+  * fix(failsafe): a large publish, a SIGTERM or a frozen failsafe process no longer delays or drops a failsafe
+  * docs(security): the bridge restarts its own failsafe process, with a fixed command line
+  * fix(failsafe): a restarted failsafe process no longer waits a third of a second on Fast DDS shared memory
+  * fix(failsafe): arming a publisher of a new message type no longer delays another publisher's failsafe
+  * fix(failsafe): an owed failsafe reaches a robot whose subscriber rediscovers the bridge late
+  * fix(failsafe): an owed failsafe reaches the robot's subscriber even when a recorder matched first
+  * fix(failsafe): a bridge stopped in its first seconds no longer waits for its failsafe process
+  * fix(failsafe): a publisher removed or a bridge stopped right after its failsafe process crashed still sends the failsafe owed
+  * fix(failsafe): a command on a topic is never followed by a failsafe a removed publisher there still owed
+  * fix(failsafe): only a command a reader received on the same topic supersedes a failsafe owed from a crashed process
+  * fix(failsafe): a failsafe reported sent no longer clears the owed mark of a newer command already on its way
+  * fix(failsafe): a robot that rediscovers a restarted failsafe process late still gets the failsafe of a command only a recorder saw
+  * fix(failsafe): a publisher removed right after the failsafe process restarted still reaches a robot that rediscovers it late
+  * fix(failsafe): a publisher retargeted to another type right after a failsafe-process restart no longer cuts off its old readers' failsafe
+  * fix(failsafe): a second failsafe-process failure right after a restart no longer loses the failsafe a late robot reader still needs
+  * fix(failsafe): a stop gives an owed failsafe its whole wait for a reader, and says when one went to nobody
+  * fix(failsafe): a stop's word about a failsafe that reached no reader now reaches the bridge's log
+  * fix(failsafe): a stop right after a restart sends a failsafe a recorder had again to the robot's reader, and gives a late one its acknowledgement time
+  * fix(failsafe): a stop right after a restart, with no teardown before it, keeps a publisher's failsafe for the robot's late reader
+  * docs(failsafe): the watchdog's module comment says not_alive counts any word from the process, not only alive (fleetless/fleetless#1124)
+  * docs: the README and the apt description say the same in plainer words, and the apt description names the three dependencies it once installed from PyPI (fleetless/fleetless#1322)
+  * docs: the README writes its kill-test range and the token's missing default in words, and the apt description says ROS 2 (fleetless/fleetless#1322)
+  * fix(jobs): the bridge's log says, for each job it re-attached after a restart, how long its action server took to answer and how the job ended
+  * fix(jobs): a restarted bridge asks the action server how a goal ended, however long it was down
+  * fix(jobs): the log line of a re-attached job names how it ended even when another check settled it and the update was already sent
+  * docs: the apt and rosdep READMEs, CONTRIBUTING and SECURITY say the same in plainer words, and the apt README says where the signing key lives now
+  * docs: CONTRIBUTING packs the contracts version test/contracts/SOURCE.md names, not 1.0.5
+  * fix(failsafe): after a restart the watchdog is `ok` only once its new process has every publisher's writer, so a publish right after it is no longer dropped (fleetless/fleetless#1124)
+  * fix: a stop the moment the bridge sets up its logging still logs that it stopped (fleetless/fleetless#1124)
+
+ -- Andre Dehne <andre@dehne-robotik.de>  Mon, 30 Nov 2026 06:02:35 +0000
+
 ros-@ROS_DISTRO@-fleetless-bridge (6.6.1-0@DEB_CODENAME@) @DEB_CODENAME@; urgency=medium
 
   * fix(client): an answer to a type request no longer outgrows the cloud's frame limit; definitions that do not fit are listed as unresolved, and the bridge log names them
