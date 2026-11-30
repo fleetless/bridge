@@ -424,6 +424,20 @@ def test_a_close_that_raises_is_logged_by_type_name_and_stop_returns():
     assert not any("secret" in line for line in logged)
 
 
+def test_the_close_wait_outlasts_the_hardware_encoder_s_own_close_of_a_running_frame():
+    """`HardwareH264Encoder.close()` with a frame running takes up to three
+    frame bounds (a bitrate change, a keyframe request, the frame), the
+    pipeline's stop and the watcher's record: 6 s. A wait shorter than that
+    logged a close inside its own bounds as left behind, and the camera's
+    next start probed a new encoder beside it (fleetless/fleetless#1147)."""
+    from fleetless_bridge import live_encoder
+
+    running = (3 * live_encoder.FRAME_TIMEOUT_S + live_encoder.STOP_TIMEOUT_S
+               + live_encoder._RECORDED_WAIT_S)
+    assert live_encoder.RUNNING_CLOSE_BOUND_S == running
+    assert live.ENCODER_CLOSE_TIMEOUT_S > running
+
+
 def test_a_close_that_does_not_return_is_left_behind_after_the_wait(monkeypatch):
     monkeypatch.setattr(live, "ENCODER_CLOSE_TIMEOUT_S", 0.05)
 
