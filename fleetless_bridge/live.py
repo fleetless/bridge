@@ -1439,6 +1439,17 @@ _SEND_AFTER_CLOSE_LINKS = 5
 #: transaction); the rest is room, and a bound on the walk.
 _AWAIT_CHAIN_LINKS = 16
 
+#: aioice's coroutines that wait on a STUN transaction, by file and
+#: `co_name` (3.10's code objects have no `co_qualname`): the transaction,
+#: the request that runs it, and the connectivity and consent checks that
+#: send one. The same four in aioice 0.7.7, 0.9.0 and 0.10.2.
+_STUN_WAITERS = frozenset({
+    ("stun.py", "run"),
+    ("ice.py", "request"),
+    ("ice.py", "check_start"),
+    ("ice.py", "query_consent"),
+})
+
 
 def drop_sends_after_close(loop: asyncio.AbstractEventLoop) -> Callable[..., None]:
     """Install, on `loop`, the exception handler that writes what a closed
@@ -1461,9 +1472,10 @@ def drop_sends_after_close(loop: asyncio.AbstractEventLoop) -> Callable[..., Non
       (`Task was destroyed but it is pending!`). A context matches only if it
       carries no exception, its `task` is not done, and the task's chain of
       awaited coroutines is aioice's all the way and ends in `run` in
-      aioice's `stun.py`, the STUN transaction, or in a coroutine of
-      aioice's the collector has already closed (`_is_abandoned_request`). A
-      request that is still alive cannot be collected: its timer holds it.
+      aioice's `stun.py`, the STUN transaction, or in a coroutine the
+      collector has already closed that is one of aioice's four that wait on
+      a STUN transaction (`_is_abandoned_request`). A request that is still
+      alive cannot be collected: its timer holds it.
       Written as `A request on a closed live connection was abandoned
       (<name>)`.
 
@@ -1531,9 +1543,12 @@ def _is_abandoned_request(context: Dict[str, Any]) -> bool:
     **Or where the collector cut it.** The collector finalises the objects
     of a garbage cycle in no fixed order, and a coroutine it closed first
     has no frame and awaits nothing any more, so the chain ends there, at
-    the task's own coroutine or further in. A pending task is only collected
-    when nothing can ever resume it, so a chain of aioice's coroutines that
-    ends in one the collector closed is the same leftover."""
+    the task's own coroutine or further in. In practice a plain collection
+    closes the task's own coroutine before asyncio reports the task. A
+    closed coroutine no longer says what it waited on, so its file and name
+    have to: it counts only if it is one of `_STUN_WAITERS`. Any other
+    pending task of aioice's, such as `Connection.get_event` on its queue,
+    keeps its ERROR line."""
     if context.get("exception") is not None:
         return False
     task = context.get("task")
@@ -1550,7 +1565,7 @@ def _is_abandoned_request(context: Dict[str, Any]) -> bool:
         if "aioice" not in parts[:-1]:
             return False
         if getattr(awaited, "cr_frame", None) is None:
-            return True
+            return (parts[-1], code.co_name) in _STUN_WAITERS
         if code.co_name == "run" and parts[-1] == "stun.py":
             return True
         awaited = getattr(awaited, "cr_await", None)
