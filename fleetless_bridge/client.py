@@ -1073,11 +1073,16 @@ class DatapointDropGuard:
     for a minute, and the other way round. The buffered log line says
     "buffered value", so a person can tell an old gap from a current one.
 
-    **A value that fits ends its source's report window for that slug**
-    (`fitted`): the next drop after it is news and is reported at once. A
-    slug whose values stay too large still reports once a minute, and one
-    that flips between fit and drop reports once per flip. The log window
-    does not reset: it is for a person reading a log.
+    **A value that fits, live or buffered, ends both sources' report
+    windows for that slug** (`fitted`): the next drop after it is news and
+    is reported at once. The cloud lets a buffered value captured after a
+    drop end its mark, so a live drop after that fit must be reported, not
+    held back by the live window of the drop before it; the same holds the
+    other way round. A slug whose values stay too large still reports once
+    a minute, and one that flips between fit and drop reports once per flip.
+    While the live values stay too large, a catch-up's fits cost one ~150-byte
+    report each at most, which the cloud reads as nothing new. The log
+    window does not reset: it is for a person reading a log.
 
     One per client, not per session: a reconnect does not make the cloud
     forget a drop it was told about, and a robot reconnecting every few
@@ -1114,8 +1119,9 @@ class DatapointDropGuard:
                 (slug, datapoint_dropped_message(slug, size, BRIDGE_FRAME_MAX_BYTES, timestamp_ms))
             )
 
-    def fitted(self, slug: str, buffered: bool = False) -> None:
-        self._reported[buffered].forget(slug)
+    def fitted(self, slug: str) -> None:
+        for window in self._reported.values():
+            window.forget(slug)
 
     def next_report(self) -> Optional[str]:
         return self._pending.popleft()[1] if self._pending else None
@@ -1419,7 +1425,7 @@ class _BackfillSource:
             if not fits:
                 self._drops.dropped(sample.slug, size, sample.timestamp_ms, buffered=True)
                 continue
-            self._drops.fitted(sample.slug, buffered=True)
+            self._drops.fitted(sample.slug)
             return payload
 
     def on_sent(self, payload) -> None:
