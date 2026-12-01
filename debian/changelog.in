@@ -1,3 +1,11 @@
+ros-@ROS_DISTRO@-fleetless-bridge (6.6.5-0@DEB_CODENAME@) @DEB_CODENAME@; urgency=medium
+
+  * fix(live): a teardown waits for the hardware encoder's close as long as the encoder's own bounds allow (fleetless/fleetless#1147)
+  * fix(live): a live start still joining when the cloud session ends no longer keeps publishing after it (fleetless/fleetless#1247)
+  * fix(failsafe): a stop sent to the bridge's whole process group no longer reports the failsafe process as crashed or starts a new one (fleetless/fleetless#1124)
+
+ -- Andre Dehne <andre@dehne-robotik.de>  Tue, 01 Dec 2026 03:58:52 +0000
+
 ros-@ROS_DISTRO@-fleetless-bridge (6.6.4-0@DEB_CODENAME@) @DEB_CODENAME@; urgency=medium
 
   * fix(client): a buffered value that is too large no longer holds back the report of a newer one
