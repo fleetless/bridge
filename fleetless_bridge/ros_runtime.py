@@ -2589,7 +2589,11 @@ class RosRuntime:
         """The hourly INFO line (`WORK_SUMMARY_INTERVAL_S`): the period's
         triggers, drains (and how many found the queue empty), jobs taken
         (and how many the safety net took), the longest wait from enqueue
-        to taken, and the stalls by cause.
+        to taken, and the stalls by cause. The safety net's count is an
+        upper bound on lost wake-ups: rclpy serves a due timer before a
+        ready guard condition, so a tick can take a job whose wake-up was
+        late rather than lost, and that wake-up's drain then finds the
+        queue empty.
         Runs on the executor thread, from its own timer; the period starts
         again after it."""
         try:
