@@ -1,3 +1,10 @@
+ros-@ROS_DISTRO@-fleetless-bridge (6.6.6-0@DEB_CODENAME@) @DEB_CODENAME@; urgency=medium
+
+  * fix(work-queue): a queued job whose wake-up was lost now runs within a second instead of waiting up to 10 s (fleetless/fleetless#1238)
+  * docs(work-queue): the summary's safety-net count is an upper bound on lost wake-ups
+
+ -- Andre Dehne <andre@dehne-robotik.de>  Wed, 02 Dec 2026 09:44:29 +0000
+
 ros-@ROS_DISTRO@-fleetless-bridge (6.6.5-0@DEB_CODENAME@) @DEB_CODENAME@; urgency=medium
 
   * fix(live): a teardown waits for the hardware encoder's close as long as the encoder's own bounds allow (fleetless/fleetless#1147)
