@@ -1440,12 +1440,13 @@ class _WorkJob:
     that say where it spent its time (`time.monotonic()`): queued, taken by
     a drain, finished. `looks_at_enqueue` is `RosRuntime._work_looks` at the
     append, both read under `_work_lock`: a larger count later means a drain
-    looked at the queue while this job was in it.
+    looked at the queue while this job was in it. `by_net` says the safety
+    net took it (`RosRuntime._drain_by_net`), not a wake-up.
 
     Three clock reads and a few attribute writes per job, nothing else: what
     a job did is only ever put into words when its waiter has timed out."""
 
-    __slots__ = ("fn", "future", "enqueued_at", "taken_at", "done_at", "looks_at_enqueue")
+    __slots__ = ("fn", "future", "enqueued_at", "taken_at", "done_at", "looks_at_enqueue", "by_net")
 
     def __init__(self, fn, future: "concurrent.futures.Future", enqueued_at: float) -> None:
         self.fn = fn
@@ -1454,6 +1455,7 @@ class _WorkJob:
         self.taken_at: Optional[float] = None
         self.done_at: Optional[float] = None
         self.looks_at_enqueue = 0
+        self.by_net = False
 
 
 def _raised_by_the_job(job: _WorkJob) -> bool:
@@ -1845,6 +1847,7 @@ class RosRuntime:
         self._work_drains = 0
         self._work_drains_empty = 0
         self._work_jobs_taken = 0
+        self._work_net_drains = 0
         self._work_longest_wait = 0.0
         self._work_stalls = {"H1": 0, "H2": 0, "H3": 0, "H4": 0}
         self._work_record_failures = 0
@@ -2228,7 +2231,8 @@ class RosRuntime:
         # "permanent for the life of the node" reasoning as the failsafe
         # timer: a heartbeat with nothing running simply emits nothing
         # (`_emit_job_heartbeats` walks `_active_goals`, which is empty),
-        # so there is no configuration gate to wire it through.
+        # so there is no configuration gate to wire it through. The same
+        # tick is the work queue's safety net (`_drain_by_net`).
         self._job_heartbeat_timer = self._node.create_timer(
             JOB_HEARTBEAT_INTERVAL_MS / 1000.0, self._emit_job_heartbeats
         )
@@ -2351,21 +2355,28 @@ class RosRuntime:
 
     # --- the work queue: everything below runs ON the executor thread -----
 
-    def _drain_work(self) -> None:
+    def _drain_work(self, by_net: bool = False) -> None:
+        """Runs queued jobs until the queue is empty: the guard condition's
+        callback, and the safety net's (`by_net`, `_drain_by_net`). A net
+        drain counts as no drain, so drains still answer to triggers; each
+        job it takes counts in `net_drains` instead."""
         first = True
         while True:
             with self._work_lock:
                 self._work_looks += 1
-                if first:
-                    first = False
+                if first and not by_net:
                     self._work_drains += 1
                     if not self._work_queue:
                         self._work_drains_empty += 1
+                first = False
                 if not self._work_queue:
                     return
                 job = self._work_queue.popleft()
                 job.taken_at = time.monotonic()
                 self._work_jobs_taken += 1
+                if by_net:
+                    job.by_net = True
+                    self._work_net_drains += 1
                 wait = job.taken_at - job.enqueued_at
                 if wait > self._work_longest_wait:
                     self._work_longest_wait = wait
@@ -2426,6 +2437,20 @@ class RosRuntime:
         lose one wake-up on purpose."""
         self._guard.trigger()
 
+    def _drain_by_net(self) -> None:
+        """The safety net for a lost wake-up (fleetless/fleetless#1238): the
+        1 Hz heartbeat tick drains whatever is still queued. On a robot, a
+        trigger of the guard condition was now and then never served while
+        the executor served everything else, and the job waited for the
+        next trigger or its own 10 s timeout. With the net it waits at most
+        one tick, plus whatever runs ahead of it.
+
+        Executor thread only, like every drain. The length is read without
+        the lock because `_drain_work` checks again under it. A method of
+        its own so that a test can take the net away and see the loss."""
+        if self._work_queue:
+            self._drain_work(by_net=True)
+
     def _submit(self, fn, timeout: float = WORK_TIMEOUT_S):
         """Enqueue `fn` and block the calling thread for its result.
 
@@ -2479,7 +2504,8 @@ class RosRuntime:
         - **H1**: still queued, nothing running, and no drain looked at the
           queue after its enqueue: the wake-up was lost.
 
-        Every reason ends the same way: the jobs queued, the drain looks
+        A job the safety net took says so after its reason. Every reason
+        ends the same way: the jobs queued, the drain looks
         since its enqueue, and the age of the newest subscription callback,
         which says whether the executor was serving other callbacks all the
         while.
@@ -2494,6 +2520,7 @@ class RosRuntime:
             running_taken_at = running.taken_at if running is not None else None
             looks_since = self._work_looks - job.looks_at_enqueue
             queued = len(self._work_queue)
+            by_net = job.by_net
             last_subscription_at = self._last_subscription_at
         enqueued_at = job.enqueued_at
         if done_at is not None and done_at - enqueued_at <= timeout:
@@ -2517,6 +2544,8 @@ class RosRuntime:
             cause, reason = "H2", "a drain looked at the queue since its enqueue"
         else:
             cause, reason = "H1", "no drain since its enqueue"
+        if by_net:
+            reason += ", taken by the safety net"
         if last_subscription_at is None:
             callback = "no subscription callback yet"
         else:
@@ -2558,8 +2587,9 @@ class RosRuntime:
 
     def _log_work_summary(self) -> None:
         """The hourly INFO line (`WORK_SUMMARY_INTERVAL_S`): the period's
-        triggers, drains (and how many found the queue empty), jobs taken,
-        the longest wait from enqueue to taken, and the stalls by cause.
+        triggers, drains (and how many found the queue empty), jobs taken
+        (and how many the safety net took), the longest wait from enqueue
+        to taken, and the stalls by cause.
         Runs on the executor thread, from its own timer; the period starts
         again after it."""
         try:
@@ -2568,11 +2598,11 @@ class RosRuntime:
                 minutes = (now - self._work_period_started_at) / 60.0
                 line = (
                     "work queue, last {:.0f} min: {} triggers, {} drains ({} empty), "
-                    "{} jobs taken, longest wait to be taken {:.3f} s, "
+                    "{} jobs taken ({} by the safety net), longest wait to be taken {:.3f} s, "
                     "stalls H1 {}, H2 {}, H3 {}, H4 {}"
                 ).format(
                     minutes, self._work_triggers, self._work_drains, self._work_drains_empty,
-                    self._work_jobs_taken, self._work_longest_wait,
+                    self._work_jobs_taken, self._work_net_drains, self._work_longest_wait,
                     self._work_stalls["H1"], self._work_stalls["H2"],
                     self._work_stalls["H3"], self._work_stalls["H4"],
                 )
@@ -2583,6 +2613,7 @@ class RosRuntime:
                 self._work_drains = 0
                 self._work_drains_empty = 0
                 self._work_jobs_taken = 0
+                self._work_net_drains = 0
                 self._work_longest_wait = 0.0
                 self._work_stalls = {"H1": 0, "H2": 0, "H3": 0, "H4": 0}
                 self._work_record_failures = 0
@@ -4862,7 +4893,11 @@ class RosRuntime:
         derived from it); a foreign goal discovered before the first
         successful `hello_ok` is simply skipped for this tick and
         discovered again, identically, on the next one, once there is
-        somewhere to tell the cloud about it at all."""
+        somewhere to tell the cloud about it at all.
+
+        Before all that, the tick drains whatever is still queued
+        (`_drain_by_net`)."""
+        self._drain_by_net()
         # A backstop for an insertion that forgot to arm the watchdog tick,
         # never the path a bound depends on (each insertion arms it).
         self._arm_watchdog()

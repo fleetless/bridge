@@ -7,18 +7,26 @@ an hour.
 Each cause is made to happen for real, against a spinning runtime (the
 `run(body)` harness of `test_ros_runtime.py`), with a short timeout:
 
-- H1: the `_trigger_guard` seam loses one wake-up;
+- H1: the `_trigger_guard` seam loses one wake-up, and the `_drain_by_net`
+  seam takes the safety net away, which would otherwise take the job
+  within a second;
 - H2: a job ahead of it holds the executor;
 - H3: the job itself outlasts the timeout;
 - H4: the waiter is made to give up on a job that has finished.
+
+The safety net itself: a lost wake-up costs a job at most one 1 Hz tick,
+and a stress run holds every job to that bound.
 
 The log is read by a handler on the module logger: `caplog` does not see
 this module's records in this test container (see `test_ros_runtime.py`).
 """
 import asyncio
 import concurrent.futures
+import contextlib
 import functools
+import itertools
 import logging
+import random
 import re
 import threading
 import time
@@ -74,6 +82,22 @@ def records():
         logger.setLevel(level)
 
 
+@contextlib.contextmanager
+def _lost_wake_ups(rt, net=False):
+    """Every wake-up inside is lost (`_trigger_guard`), and with `net=False`
+    the safety net is gone too (`_drain_by_net`): a queued job then waits
+    for the next wake-up outside, or for its timeout."""
+    rt._trigger_guard = lambda: None
+    if not net:
+        rt._drain_by_net = lambda: None
+    try:
+        yield
+    finally:
+        del rt._trigger_guard  # the class's own again
+        if not net:
+            del rt._drain_by_net
+
+
 def _one_stall(records):
     stalls = records.stalls()
     assert len(stalls) == 1, records.messages(logging.WARNING)
@@ -125,12 +149,9 @@ def test_a_lost_wake_up_is_h1_while_the_executor_serves_subscriptions(records):
             await asyncio.get_running_loop().run_in_executor(
                 None, wait_until, lambda: rt._last_subscription_at is not None
             )
-            rt._trigger_guard = lambda: None
-            try:
+            with _lost_wake_ups(rt):
                 with pytest.raises(_WAIT_TIMEOUT_ERRORS):
                     await rt._submit_async(lambda: ran.append("lost"), timeout=0.5)
-            finally:
-                del rt._trigger_guard  # the class's own again
             assert ran == []
             assert await rt._submit_async(lambda: "next") == "next"
             assert ran == ["lost"]
@@ -152,12 +173,9 @@ def test_a_lost_wake_up_is_h1_while_the_executor_serves_subscriptions(records):
 
 def test_a_lost_wake_up_without_subscriptions_says_so(records):
     async def body(rt):
-        rt._trigger_guard = lambda: None
-        try:
+        with _lost_wake_ups(rt):
             with pytest.raises(_WAIT_TIMEOUT_ERRORS):
                 await rt._submit_async(lambda: None, timeout=0.3)
-        finally:
-            del rt._trigger_guard
 
     run(body)
     line = _one_stall(records)
@@ -244,12 +262,9 @@ def test_a_finished_job_whose_waiter_timed_out_is_h4(records):
 
 def test_the_blocking_waiter_of_stop_reports_the_same_way(records):
     async def body(rt):
-        rt._trigger_guard = lambda: None
-        try:
+        with _lost_wake_ups(rt):
             with pytest.raises(_WAIT_TIMEOUT_ERRORS):
                 rt._submit(lambda: None, timeout=0.3)
-        finally:
-            del rt._trigger_guard
 
     run(body)
     line = _one_stall(records)
@@ -288,6 +303,134 @@ def test_a_job_that_answers_in_time_writes_no_line(records):
     assert records.stalls() == []
 
 
+# --- the safety net ----------------------------------------------------------
+
+# The bound for a job whose wake-up was lost: one tick of the 1 Hz heartbeat
+# timer, and 0.1 s for the timer's own lateness.
+_NET_BOUND_S = 1.1
+
+
+def test_without_the_net_a_lost_wake_up_waits_for_the_next_one(records):
+    """The loss the net is for, reproduced with the net taken away: the job
+    is still queued after two and a half heartbeat ticks and runs only with
+    the next wake-up. Without the net, that or its own timeout is all it
+    gets."""
+
+    async def body(rt):
+        with _lost_wake_ups(rt):
+            job = rt._enqueue_job(lambda: "lost")
+            await asyncio.sleep(2.5)
+            assert job.taken_at is None
+        assert await rt._submit_async(lambda: "next") == "next"
+        assert job.future.result(timeout=0) == "lost"
+        return job
+
+    job = run(body)
+    assert not job.by_net
+    assert job.taken_at - job.enqueued_at >= 2.5
+    assert records.stalls() == []
+
+
+def test_the_net_takes_a_job_whose_wake_up_was_lost_within_one_tick(records):
+    """Three times over, so the tick falls at a different point of each
+    wait: the job runs although nothing woke the executor for it, within
+    1.1 s of its enqueue, and the summary counts what the net took."""
+
+    async def body(rt):
+        assert rt._job_heartbeat_timer.timer_period_ns == 1_000_000_000
+        loop = asyncio.get_running_loop()
+        jobs = []
+        for n in range(3):
+            with _lost_wake_ups(rt, net=True):
+                job = rt._enqueue_job(lambda n=n: n)
+            assert await loop.run_in_executor(None, job.future.result, 5.0) == n
+            jobs.append(job)
+        await rt._submit_async(rt._log_work_summary)
+        return jobs
+
+    jobs = run(body)
+    for job in jobs:
+        assert job.by_net
+        assert job.taken_at - job.enqueued_at <= _NET_BOUND_S, job.taken_at - job.enqueued_at
+    assert records.stalls() == []
+    (summary,) = records.summaries()
+    assert re.search(r", \d+ jobs taken \(3 by the safety net\), ", summary), summary
+
+
+def test_a_job_the_net_took_says_so_when_it_times_out(records):
+    async def body(rt):
+        with _lost_wake_ups(rt, net=True):
+            with pytest.raises(_WAIT_TIMEOUT_ERRORS):
+                await rt._submit_async(lambda: time.sleep(2.5), timeout=2.0)
+
+    run(body)
+    line = _one_stall(records)
+    assert line["cause"] == "H3"
+    assert re.fullmatch(
+        r"taken after [0-9.]+ s, running for [0-9.]+ s, taken by the safety net"
+        r", 0 jobs queued, [0-9]+ drain looks since its enqueue, "
+        r"(newest subscription callback [0-9.]+ s ago|no subscription callback yet)",
+        line["reason"],
+    ), line["reason"]
+
+
+def test_under_load_every_job_is_taken_within_one_tick_of_its_turn(records):
+    """The stress run: for 60 s four threads enqueue while the executor
+    serves a 50 Hz subscription, and one wake-up in ten is lost on purpose
+    so the net has work too. Every job is taken within the bound of its
+    turn: its enqueue, or the end of the job ahead of it, whichever is
+    later. The jobs ahead are what the bound adds to its second."""
+    jobs = []
+    lock = threading.Lock()
+
+    async def body(rt):
+        await rt.apply_config(by_slug([_dp("battery", topic="/work_queue_stress")]))
+        done = _keep_publishing("/work_queue_stress", hz=50)
+        stop = threading.Event()
+        trigger = rt._trigger_guard
+        triggers = itertools.count()
+
+        def enqueue_until_stopped(seed):
+            pace = random.Random(seed)
+            mine = []
+            while not stop.is_set():
+                mine.append(rt._enqueue_job(lambda: None))
+                stop.wait(pace.uniform(0.0, 0.2))
+            with lock:
+                jobs.extend(mine)
+
+        rt._trigger_guard = lambda: None if next(triggers) % 10 == 9 else trigger()
+        try:
+            loop = asyncio.get_running_loop()
+            threads = asyncio.gather(
+                *(loop.run_in_executor(None, enqueue_until_stopped, n) for n in range(4))
+            )
+            await asyncio.sleep(60.0)
+            stop.set()
+            await threads
+            await loop.run_in_executor(
+                None, lambda: [job.future.result(timeout=5.0) for job in list(jobs)]
+            )
+            assert time.monotonic() - rt._last_subscription_at < 2.0
+        finally:
+            stop.set()
+            del rt._trigger_guard
+            done()
+
+    run(body)
+    assert len(jobs) > 1000
+    jobs.sort(key=lambda job: job.taken_at)
+    ahead_done = 0.0
+    late = []
+    for job in jobs:
+        turn = max(job.enqueued_at, ahead_done)
+        if job.taken_at - turn > _NET_BOUND_S:
+            late.append(job.taken_at - turn)
+        ahead_done = job.done_at
+    assert late == [], "{} of {} jobs late, worst {:.3f} s".format(len(late), len(jobs), max(late))
+    assert records.stalls() == []
+
+
 # --- what a job is called ------------------------------------------------------
 
 
@@ -318,20 +461,17 @@ def test_the_summary_names_the_periods_counters_and_starts_again(records):
         assert rt._work_summary_timer.timer_period_ns == int(WORK_SUMMARY_INTERVAL_S * 1e9)
         for _ in range(5):
             await rt._submit_async(lambda: None)
-        rt._trigger_guard = lambda: None
-        try:
+        with _lost_wake_ups(rt):
             with pytest.raises(_WAIT_TIMEOUT_ERRORS):
                 await rt._submit_async(lambda: None, timeout=0.3)
-        finally:
-            del rt._trigger_guard
         await rt._submit_async(rt._log_work_summary)
         await rt._submit_async(rt._log_work_summary)
 
     run(body)
     first, second = records.summaries()
     match = re.fullmatch(
-        r"work queue, last \d+ min: (\d+) triggers, (\d+) drains \((\d+) empty\), (\d+) jobs taken, "
-        r"longest wait to be taken ([0-9.]+) s, stalls H1 1, H2 0, H3 0, H4 0",
+        r"work queue, last \d+ min: (\d+) triggers, (\d+) drains \((\d+) empty\), "
+        r"(\d+) jobs taken \(0 by the safety net\), longest wait to be taken ([0-9.]+) s, stalls H1 1, H2 0, H3 0, H4 0",
         first,
     )
     assert match, first
@@ -339,8 +479,8 @@ def test_the_summary_names_the_periods_counters_and_starts_again(records):
     assert int(triggers) >= 7 and int(taken) >= 7 and int(drains) >= 1
     assert float(longest) >= 0.3  # the lost job waited for the next wake-up
     assert re.fullmatch(
-        r"work queue, last 0 min: 1 triggers, 1 drains \(0 empty\), 1 jobs taken, "
-        r"longest wait to be taken [0-9.]+ s, stalls H1 0, H2 0, H3 0, H4 0",
+        r"work queue, last 0 min: 1 triggers, 1 drains \(0 empty\), "
+        r"1 jobs taken \(0 by the safety net\), longest wait to be taken [0-9.]+ s, stalls H1 0, H2 0, H3 0, H4 0",
         second,
     ), second
 
@@ -351,13 +491,10 @@ def test_a_failure_to_record_reaches_no_caller_and_is_logged_once(records, monke
 
     async def body(rt):
         monkeypatch.setattr(ros_runtime, "_work_kind", broken)
-        rt._trigger_guard = lambda: None
-        try:
+        with _lost_wake_ups(rt):
             for _ in range(2):
                 with pytest.raises(_WAIT_TIMEOUT_ERRORS):
                     await rt._submit_async(lambda: None, timeout=0.2)
-        finally:
-            del rt._trigger_guard
         assert await rt._submit_async(lambda: "still works") == "still works"
         await rt._submit_async(rt._log_work_summary)
 
