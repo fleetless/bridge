@@ -24,7 +24,6 @@ import asyncio
 import concurrent.futures
 import contextlib
 import functools
-import itertools
 import logging
 import random
 import re
@@ -332,9 +331,11 @@ def test_without_the_net_a_lost_wake_up_waits_for_the_next_one(records):
 
 
 def test_the_net_takes_a_job_whose_wake_up_was_lost_within_one_tick(records):
-    """Three times over, so the tick falls at a different point of each
-    wait: the job runs although nothing woke the executor for it, within
-    1.1 s of its enqueue, and the summary counts what the net took."""
+    """The job runs although nothing woke the executor for it, within
+    1.1 s of its enqueue, and the summary counts what the net took. Three
+    times over: the first job falls at a random point of the tick, the next
+    two right after one, so they wait almost a whole period, the worst
+    case for the bound."""
 
     async def body(rt):
         assert rt._job_heartbeat_timer.timer_period_ns == 1_000_000_000
@@ -376,10 +377,12 @@ def test_a_job_the_net_took_says_so_when_it_times_out(records):
 
 def test_under_load_every_job_is_taken_within_one_tick_of_its_turn(records):
     """The stress run: for 60 s four threads enqueue while the executor
-    serves a 50 Hz subscription, and one wake-up in ten is lost on purpose
-    so the net has work too. Every job is taken within the bound of its
-    turn: its enqueue, or the end of the job ahead of it, whichever is
-    later. The jobs ahead are what the bound adds to its second."""
+    serves a 50 Hz subscription. For the last 1.5 s of every 10 s every
+    wake-up is lost, longer than a tick, so only the net can take the jobs
+    enqueued then; without it they wait past the bound. Every job is taken
+    within the bound of its turn: its enqueue, or the end of the job ahead
+    of it, whichever is later. The jobs ahead are what the bound adds to
+    its second."""
     jobs = []
     lock = threading.Lock()
 
@@ -388,7 +391,12 @@ def test_under_load_every_job_is_taken_within_one_tick_of_its_turn(records):
         done = _keep_publishing("/work_queue_stress", hz=50)
         stop = threading.Event()
         trigger = rt._trigger_guard
-        triggers = itertools.count()
+        started = time.monotonic()
+        lifted = threading.Event()
+
+        def lossy_trigger():
+            if lifted.is_set() or (time.monotonic() - started) % 10.0 < 8.5:
+                trigger()
 
         def enqueue_until_stopped(seed):
             pace = random.Random(seed)
@@ -399,7 +407,7 @@ def test_under_load_every_job_is_taken_within_one_tick_of_its_turn(records):
             with lock:
                 jobs.extend(mine)
 
-        rt._trigger_guard = lambda: None if next(triggers) % 10 == 9 else trigger()
+        rt._trigger_guard = lossy_trigger
         try:
             loop = asyncio.get_running_loop()
             threads = asyncio.gather(
@@ -408,6 +416,10 @@ def test_under_load_every_job_is_taken_within_one_tick_of_its_turn(records):
             await asyncio.sleep(60.0)
             stop.set()
             await threads
+            # The loss ends, and one wake-up takes whatever the last window
+            # left: without the net, late, so the bound below says so.
+            lifted.set()
+            await rt._submit_async(lambda: None)
             await loop.run_in_executor(
                 None, lambda: [job.future.result(timeout=5.0) for job in list(jobs)]
             )
@@ -428,6 +440,7 @@ def test_under_load_every_job_is_taken_within_one_tick_of_its_turn(records):
             late.append(job.taken_at - turn)
         ahead_done = job.done_at
     assert late == [], "{} of {} jobs late, worst {:.3f} s".format(len(late), len(jobs), max(late))
+    assert any(job.by_net for job in jobs)
     assert records.stalls() == []
 
 
