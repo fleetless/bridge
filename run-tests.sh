@@ -15,6 +15,15 @@
 # with a pytest expression, and the ambiguous reading is the one that silently
 # runs Humble while the caller reads the result as Jazzy's.
 #
+# `--shard <i>/<N>` runs the i-th of N parts of the suite, for CI's matrix
+# (.github/workflows/verify.yml), and sits beside `--distro` for the same
+# reason: both come before the first pytest argument, in either order.
+#   ./run-tests.sh --distro lyrical --shard 3/8
+# A shard runs whole test files in place of `test/`; the arguments after the
+# options are still appended. The parts are cut from the test files found in
+# the checkout on every run, so a new file lands in exactly one part with no
+# list to update (see "Shards" below).
+#
 # **A green run on one distribution says nothing about another.** Each
 # distribution gets its own image (fleetless-bridge-dev-<distro>), built from
 # its own base image straight from package.xml (see below — there is nothing
@@ -27,26 +36,175 @@ cd "$(dirname "$0")"
 . tools/test-image-report.sh
 
 DISTRO=humble
-# `first` rather than `${1:-}` twice: under `set -u`, `${1#--distro=}` on a run
-# with no arguments at all is an unbound-variable error, and the default form
-# does not carry into the substitution.
-first=${1:-}
-if [ "$first" = "--distro" ]; then
-    if [ "$#" -lt 2 ]; then
-        echo "run-tests.sh: --distro needs a distribution name." >&2
-        echo "run-tests.sh: supported: $FLEETLESS_DISTROS" >&2
-        exit 2
+distro_given=
+SHARD=
+shard_given=
+# The named options, each taken once, up to the first argument that is not one
+# of them still to be taken; that one and everything after it are pytest's. So
+# a second `--distro` goes to pytest, which refuses it, as it always has.
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --distro | --distro=*) [ -z "$distro_given" ] || break ;;
+        --shard | --shard=*) [ -z "$shard_given" ] || break ;;
+        *) break ;;
+    esac
+    case "$1" in
+        --distro | --shard)
+            if [ "$#" -lt 2 ]; then
+                if [ "$1" = "--distro" ]; then
+                    echo "run-tests.sh: --distro needs a distribution name." >&2
+                    echo "run-tests.sh: supported: $FLEETLESS_DISTROS" >&2
+                else
+                    echo "run-tests.sh: --shard needs <i>/<N>, e.g. --shard 2/8." >&2
+                fi
+                exit 2
+            fi
+            option=${1#--}
+            value=$2
+            shift 2
+            ;;
+        *)
+            option=${1%%=*}
+            option=${option#--}
+            value=${1#*=}
+            shift
+            ;;
+    esac
+    if [ "$option" = distro ]; then
+        DISTRO=$value
+        distro_given=1
+    else
+        SHARD=$value
+        shard_given=1
     fi
-    DISTRO=$2
-    shift 2
-elif [ "$first" != "${first#--distro=}" ]; then
-    DISTRO=${first#--distro=}
-    shift
-fi
+done
 # Refused by name, listing the supported ones, before an image is built: a typo
 # must not fall back to the default and report a Humble result as somebody
 # else's distribution.
 fleetless_distro_require "$DISTRO"
+
+# Shards. CI runs the suite as N parts on N machines, because one machine runs
+# it serially -- one ROS domain per container, and two suites in one domain
+# redden each other (ROS_DOMAIN_ID, below). So every part runs in a container
+# of its own, never test processes beside each other.
+#
+# The parts are cut on every run from the test files found under `test/`,
+# sorted, and not from a table of which file goes where: a table goes stale the
+# day somebody adds a file, and the file it forgets runs nowhere, green. Every
+# file found lands in exactly one part; CI's `shards` job collects the suite
+# once and checks that the parts add up to it, id for id.
+#
+# A part is whole test files, with one exception: a file heavier than one
+# part's share (all the weight over N) would make its part the slowest however
+# the rest were dealt, so it is cut into the fewest pieces that each fit the
+# share. Piece j of k is every k-th test id of the file's sorted, live
+# collection, starting with the j-th, run in the file's own order. Its ids are
+# collected in the container just before the run, so a test added to that
+# file lands in exactly one piece too.
+#
+# ci/test-weights.txt only balances the parts and decides which files are cut:
+# seconds per file from a measured run, heaviest first onto the lightest part.
+# A file it does not name counts as an average one, so a stale or missing
+# weight file makes the parts uneven, never incomplete. How to refresh it is
+# written at its top.
+#
+# Refused before an image is built, like a misspelt distribution: a typo here
+# must not run the whole suite and call it one part. Three digits at most, so
+# the comparison below never meets a number the shell cannot hold.
+pytest_paths=(test/)
+if [ -n "$shard_given" ]; then
+    shard_ok=1
+    case "$SHARD" in */*) ;; *) shard_ok= ;; esac
+    SHARD_INDEX=${SHARD%%/*}
+    SHARD_COUNT=${SHARD#*/}
+    for part in "$SHARD_INDEX" "$SHARD_COUNT"; do
+        case "$part" in '' | 0* | *[!0-9]* | ????*) shard_ok= ;; esac
+    done
+    if [ -n "$shard_ok" ] && [ "$SHARD_INDEX" -gt "$SHARD_COUNT" ]; then
+        shard_ok=
+    fi
+    if [ -z "$shard_ok" ]; then
+        echo "run-tests.sh: --shard wants <i>/<N>, 1 <= i <= N <= 999, e.g. 2/8; got '$SHARD'." >&2
+        exit 2
+    fi
+
+    shard_weights=ci/test-weights.txt
+    [ -r "$shard_weights" ] || shard_weights=/dev/null
+    # pytest's own default file patterns, so `find` and pytest agree on what a
+    # test file is; the `shards` job is what proves they still do.
+    test_files=$(find test -type f \( -name 'test_*.py' -o -name '*_test.py' \) | LC_ALL=C sort)
+    total=$(printf '%s\n' "$test_files" | grep -c .) || true
+    # 1. weigh every file found ("<seconds> <path>"; unnamed: the mean, at
+    #    least 1) and cut the ones over the share into pieces ("<seconds>
+    #    <j>/<k> <path>"; a whole file is piece "-"); 2. heaviest first, ties
+    #    by path and piece; 3. each onto the part that is lightest so far, ties
+    #    to the lowest part; 4. keep this part's, in path order, which is the
+    #    order the whole suite runs them in. awk and sort under LC_ALL=C give
+    #    every machine the same parts, which is what lets the `shards` job
+    #    recompute them.
+    shard_list=$(printf '%s\n' "$test_files" | LC_ALL=C awk -v weights="$shard_weights" -v n="$SHARD_COUNT" '
+        FILENAME == weights {
+            if ($1 ~ /^[0-9]+$/ && NF >= 2) w[substr($0, index($0, " ") + 1)] = $1 < 1 ? 1 : $1
+            next
+        }
+        $0 != "" {
+            found[++files] = $0
+            if ($0 in w) { sum += w[$0]; named++ }
+        }
+        END {
+            # The mean of the files that are both named and still there: a
+            # weight left behind by a deleted file says nothing about the rest.
+            mean = named ? int(sum / named) + 1 : 1
+            for (f = 1; f <= files; f++) {
+                weight[f] = (found[f] in w) ? w[found[f]] : mean
+                all += weight[f]
+            }
+            share = all / n
+            for (f = 1; f <= files; f++) {
+                k = 1
+                while (weight[f] / k > share) k++
+                if (k == 1) { print weight[f], "-", found[f]; continue }
+                for (j = 1; j <= k; j++) print int((weight[f] + k - 1) / k), j "/" k, found[f]
+            }
+        }
+    ' "$shard_weights" - | LC_ALL=C sort -k1,1nr -k3 -k2,2 | LC_ALL=C awk -v n="$SHARD_COUNT" -v want="$SHARD_INDEX" '
+        {
+            best = 1
+            for (s = 2; s <= n; s++) if (load[s] + 0 < load[best] + 0) best = s
+            load[best] += $1
+            if (best == want) print
+        }
+    ' | LC_ALL=C sort -k3 -k2,2)
+
+    # `shard_items`: "<piece> <path>" per line, resolved into pytest arguments
+    # once the container can collect (`shard_resolve`, below the mounts).
+    shard_items=
+    shard_seconds=0
+    shard_files=0
+    while read -r seconds piece path; do
+        if [ -n "$path" ]; then
+            shard_items="$shard_items$piece $path
+"
+            shard_seconds=$((shard_seconds + seconds))
+            shard_files=$((shard_files + 1))
+        fi
+    done <<EOF
+$shard_list
+EOF
+    if [ "$shard_files" -eq 0 ]; then
+        echo "run-tests.sh: shard $SHARD_INDEX/$SHARD_COUNT has no test files: $SHARD_COUNT parts" >&2
+        echo "run-tests.sh: is more than the $total test files under test/." >&2
+        exit 2
+    fi
+    echo "run-tests.sh: shard $SHARD_INDEX/$SHARD_COUNT of $total test files, about ${shard_seconds}s by $shard_weights:" >&2
+    printf '%s' "$shard_items" | while read -r piece path; do
+        if [ "$piece" = - ]; then
+            echo "run-tests.sh:   $path" >&2
+        else
+            echo "run-tests.sh:   $path (piece ${piece%/*} of ${piece#*/})" >&2
+        fi
+    done
+fi
 
 # Same probe as run-bridge.sh: fall back to sudo when `docker info` does not
 # answer, rather than failing on the socket. Not being in the docker group is
@@ -400,11 +558,18 @@ fi
 # second policy beside the table would be a second place to look. 524288 is the
 # hard limit in all three images, so 65536 is a raise this container is allowed
 # to make for itself.
-run() {
+#
+# `container` is that one container shape, for the run and for collecting a
+# split file's ids before it (`shard_resolve`), so the two see the same tree,
+# the same environment and the same domain.
+container() {
     $DOCKER run --rm --ulimit nofile=65536:524288 \
         -e PYTHONDONTWRITEBYTECODE=1 -e "ROS_DOMAIN_ID=${TEST_ROS_DOMAIN_ID}" \
-        -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' "$@" \
-        python3 -m pytest test/ -q -p no:cacheprovider ${pytest_args[@]+"${pytest_args[@]}"}
+        -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+        "${run_args[@]}" "$IMAGE" "$@"
+}
+run() {
+    container python3 -m pytest "${pytest_paths[@]}" -q -p no:cacheprovider ${pytest_args[@]+"${pytest_args[@]}"}
 }
 # `${a[@]+"${a[@]}"}` rather than `"${a[@]}"`: under `set -u`, bash 3.2 --
 # which is what macOS ships, and what a developer runs this with -- treats an
@@ -468,4 +633,53 @@ if [ -n "${FLEETLESS_EARLY_STOP_MOMENTS:-}" ]; then
     run_args+=(-e "FLEETLESS_EARLY_STOP_MOMENTS=$FLEETLESS_EARLY_STOP_MOMENTS")
 fi
 
-run "${run_args[@]}" "$IMAGE"
+# A shard's pytest arguments: whole files as they are, and for each piece of a
+# split file (see "Shards" above) its ids, collected here. Selected by rank in
+# the sorted list, then put back in the file's own order: cutting a file is no
+# reason to also reorder what runs. pytest's `-q --collect-only` prints the ids,
+# then a blank line, then its summary; nothing is cut off early, because ending
+# the reader in a pipe would fail the writer under `pipefail`.
+shard_resolve() {
+    pytest_paths=()
+    while read -r piece path; do
+        [ -n "$path" ] || continue
+        if [ "$piece" = - ]; then
+            pytest_paths+=("$path")
+            continue
+        fi
+        if ! collected=$(container python3 -m pytest "$path" -q -p no:cacheprovider --collect-only </dev/null); then
+            printf '%s\n' "$collected"
+            echo "run-tests.sh: could not collect $path for its piece $piece (above)." >&2
+            exit 1
+        fi
+        piece_ids=$(printf '%s\n' "$collected" \
+            | awk 'NF == 0 { done = 1 } !done && index($0, "::") { print NR, $0 }' \
+            | LC_ALL=C sort -k2 \
+            | awk -v j="${piece%/*}" -v k="${piece#*/}" '(NR - 1) % k == j - 1' \
+            | LC_ALL=C sort -k1,1n | cut -d' ' -f2-)
+        piece_count=0
+        while IFS= read -r id; do
+            if [ -n "$id" ]; then
+                pytest_paths+=("$id")
+                piece_count=$((piece_count + 1))
+            fi
+        done <<EOF
+$piece_ids
+EOF
+        echo "run-tests.sh: $path piece ${piece%/*} of ${piece#*/}: $piece_count tests" >&2
+    done <<EOF
+$shard_items
+EOF
+    # Pieces of a file with fewer tests than pieces come back empty. A part of
+    # nothing but those would hand pytest no path, and pytest then collects
+    # the working directory, which is not "nothing".
+    if [ "${#pytest_paths[@]}" -eq 0 ]; then
+        echo "run-tests.sh: shard $SHARD_INDEX/$SHARD_COUNT has no tests left to run." >&2
+        exit 1
+    fi
+}
+if [ -n "$shard_given" ]; then
+    shard_resolve
+fi
+
+run
