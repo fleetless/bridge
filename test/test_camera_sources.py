@@ -1560,6 +1560,23 @@ def test_rtsp_adapter_reports_a_generic_error_for_an_unexpected_status():
     assert rec.errors[0][0] == "source_error"
 
 
+def test_a_status_line_without_a_number_leaves_the_parse_error_out_of_the_source_error():
+    # The parse error quotes the camera's own answer; the error raised in its
+    # place says what it means and carries nothing of it along.
+    with pytest.raises(_SourceError) as raised:
+        camera_sources._rtsp_describe(
+            "cam.example",
+            554,
+            "rtsp://cam.example/stream",
+            auth_header=None,
+            timeout_s=1.0,
+            socket_factory=_socket_factory(b"RTSP/1.0 OK-ish\r\nCSeq: 1\r\n\r\n"),
+        )
+    assert raised.value.code == "source_unreachable"
+    assert raised.value.__cause__ is None
+    assert raised.value.__suppress_context__
+
+
 def test_rtsp_adapter_lets_ffmpeg_attempt_a_digest_challenge_and_succeeds_quietly():
     # Digest is not classified — the preflight hands
     # off to the real connect, which may still just work.

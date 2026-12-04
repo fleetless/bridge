@@ -576,7 +576,7 @@ def _rtsp_describe(
     try:
         status_code = int(response_lines[0].split()[1])
     except (IndexError, ValueError):
-        raise _SourceError("source_unreachable", "did not answer RTSP")
+        raise _SourceError("source_unreachable", "did not answer RTSP") from None
 
     www_authenticate = None
     for line in response_lines[1:]:
@@ -1327,7 +1327,7 @@ class V4l2SourceAdapter(_ThreadedSourceAdapter):
                             "no answer opening {} within {:.0f}s".format(
                                 self._device, _V4L2_OPEN_TIMEOUT_S
                             ),
-                        )
+                        ) from None
                     continue
                 break
             else:
@@ -1341,7 +1341,7 @@ class V4l2SourceAdapter(_ThreadedSourceAdapter):
                     if silence_s >= _V4L2_READ_TIMEOUT_S:
                         raise _SourceError(
                             "source_unavailable", "the camera stopped delivering frames"
-                        )
+                        ) from None
                     continue
                 silence_s = 0.0
                 self._note_dropped_frames(dropped_total)
