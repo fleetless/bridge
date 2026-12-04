@@ -7137,13 +7137,13 @@ class RosRuntime:
         anticipated."""
         with self._urdf_lock:
             urdf_text = self._latest_urdf_text
-            cached_meshes = self._latest_urdf_meshes
             texture_uris = self._latest_urdf_texture_uris
         # `meshes` (contracts): "Which URIs to send. Empty means the URDF
         # only" — an explicit empty request, not "nothing was specified, so
         # fall back to everything last reported". `requested_meshes` is
         # already the caller's own choice either way; there is no case
-        # here that substitutes `cached_meshes` for it.
+        # here that substitutes the last reported meshes
+        # (`_latest_urdf_meshes`) for it.
         meshes = tuple(requested_meshes)
         loop = asyncio.get_event_loop()
         done = 0
