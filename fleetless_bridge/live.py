@@ -109,7 +109,7 @@ import re
 import threading
 import time
 from pathlib import PurePath
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set
 
 import cv2
 from aioice.stun import TransactionFailed, TransactionTimeout
@@ -617,6 +617,10 @@ class LivePublisher:
         # `_on_remote_candidate`.
         self._early_candidates: List[Dict[str, Any]] = []
         self._answer_applied = False
+        # The candidates being added (`_add_candidate`), each until it is
+        # done: the loop holds a task only weakly, so one nobody holds can be
+        # collected mid-add. `_teardown` ends the ones still waiting.
+        self._candidate_tasks: Set["asyncio.Task"] = set()
         self._feed_task: Optional["asyncio.Task"] = None
         # The capture time of the last frame handed to the track, by the feed
         # loop or by a resume: whichever of the two comes second leaves the
@@ -919,11 +923,12 @@ class LivePublisher:
     async def _teardown(self) -> None:
         """Closes everything this session owns, in the order that leaves
         nothing waiting: the track first (so the sender's own loop stops
-        pulling), then the peer connection, then the end of its remote ICE
-        candidates (so aioice's check loop can end, see
-        `_end_remote_candidates`), then the encoder the connection's sender
-        was calling, then the signalling socket, which is the only one that
-        has anything to say to the server."""
+        pulling), then the remote candidates still being added (so none goes
+        on against the connection closing under it), then the peer
+        connection, then the end of its remote ICE candidates (so aioice's
+        check loop can end, see `_end_remote_candidates`), then the encoder
+        the connection's sender was calling, then the signalling socket,
+        which is the only one that has anything to say to the server."""
         self._cancel_bitrate()
         track, self._track = self._track, None
         pc, self._pc = self._pc, None
@@ -935,6 +940,7 @@ class LivePublisher:
                 track.stop()
             except Exception as exc:  # noqa: BLE001 - already stopping; nothing to report to
                 log.error("Error stopping a live video track: %s", type(exc).__name__)
+        await self._cancel_candidates()
         if pc is not None:
             try:
                 await pc.close()
@@ -1056,13 +1062,24 @@ class LivePublisher:
         if not self._answer_applied:
             self._early_candidates.append(init)
             return
-        asyncio.ensure_future(self._add_remote_candidate(init))
+        self._add_candidate(init)
 
     def _release_early_candidates(self) -> None:
         self._answer_applied = True
         held, self._early_candidates = self._early_candidates, []
         for init in held:
-            asyncio.ensure_future(self._add_remote_candidate(init))
+            self._add_candidate(init)
+
+    def _add_candidate(self, init: Dict[str, Any]) -> None:
+        task = asyncio.ensure_future(self._add_remote_candidate(init))
+        self._candidate_tasks.add(task)
+        task.add_done_callback(self._candidate_tasks.discard)
+
+    async def _cancel_candidates(self) -> None:
+        tasks = list(self._candidate_tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _add_remote_candidate(self, init: Dict[str, Any]) -> None:
         pc = self._pc

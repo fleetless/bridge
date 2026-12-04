@@ -65,7 +65,7 @@ import random
 import re
 import time
 from collections import OrderedDict, deque
-from typing import Any, Awaitable, Callable, Collection, Deque, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Collection, Deque, Dict, List, Optional, Set, Tuple
 
 import aiohttp
 
@@ -1647,6 +1647,13 @@ class BridgeClient:
         # The ROS names the last applied config references, per graph list,
         # so a graph cut to fit keeps them (`fit_introspect_message`).
         self._referenced_names: Dict[str, Collection[str]] = {}
+        # The work the dispatches hand to the loop (`_spawn`), each until it
+        # is done. The loop holds a task only weakly, so one nobody holds can
+        # be collected while it waits, and an invoke or a cancel then never
+        # reaches the robot. None of it is cancelled here: none belongs to a
+        # session (a job outlives a reconnect), and when the bridge ends,
+        # `asyncio.run()` cancels what is left, as it always has.
+        self._background: Set["asyncio.Task"] = set()
         if self._ros is not None:
             self._ros.on_low_bandwidth_params(self._on_low_bandwidth_params)
             self._ros.on_live_params(self._on_live_params)
@@ -1663,6 +1670,13 @@ class BridgeClient:
         if stopping is not None:
             stopping()
         self._stop.set()
+
+    def _spawn(self, work: Awaitable[Any]) -> None:
+        """Hands `work` to the loop and returns at once, keeping its task in
+        `_background` until it is done."""
+        task = asyncio.ensure_future(work)
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
 
     async def run(self) -> StopReason:
         """Connect, and keep reconnecting, until stopped or refused for good."""
@@ -1819,7 +1833,7 @@ class BridgeClient:
         config landing between that validation and this call."""
         previous = self._param_low_bandwidth
         self._param_low_bandwidth = dict(values)
-        asyncio.ensure_future(self._apply_params_change(previous))
+        self._spawn(self._apply_params_change(previous))
 
     async def _apply_params_change(self, previous: Dict[str, Any]) -> None:
         try:
@@ -2412,7 +2426,7 @@ class BridgeClient:
         offline/timeout handling is what notices, same as it would for any
         other silence from this robot."""
         if self._ros is not None:
-            asyncio.ensure_future(
+            self._spawn(
                 self._ros.invoke(message.job_id, message.slug, message.params, message.patience_ms)
             )
 
@@ -2422,7 +2436,7 @@ class BridgeClient:
         `RosRuntime._enqueue` before the loop reads the next frame, so an
         invoke/cancel burst keeps its order — but answered: see
         `_answer_cancel`."""
-        asyncio.ensure_future(self._answer_cancel(writer, message))
+        self._spawn(self._answer_cancel(writer, message))
 
     async def _answer_cancel(self, writer: PrioritizedWriter, message: CloudCancel) -> None:
         """Cancels, then answers with one `cancel_result`: each goal the
@@ -2456,7 +2470,7 @@ class BridgeClient:
         no job) — this is fire-and-forget the same way `_dispatch_invoke`
         kicks a job off, just with nothing to report back later either."""
         if self._ros is not None:
-            asyncio.ensure_future(self._ros.publish(message.slug, message.message))
+            self._spawn(self._ros.publish(message.slug, message.message))
 
     def _dispatch_camera_start(self, message: CloudCameraStart) -> None:
         """Fire-and-forget, same shape as every other dispatch here — what
@@ -2464,7 +2478,7 @@ class BridgeClient:
         later as a `bridgeCameraState` frame via the writer's
         `_CameraStateSource`, not as a reply to this frame."""
         if self._ros is not None:
-            asyncio.ensure_future(
+            self._spawn(
                 self._ros.start_live(
                     message.slug, message.url, message.room, message.token, message.request_id
                 )
@@ -2472,7 +2486,7 @@ class BridgeClient:
 
     def _dispatch_camera_stop(self, message: CloudCameraStop) -> None:
         if self._ros is not None:
-            asyncio.ensure_future(self._ros.stop_live(message.slug, request_id=message.request_id))
+            self._spawn(self._ros.stop_live(message.slug, request_id=message.request_id))
 
     def _dispatch_asset_request(self, message: CloudAssetRequest) -> None:
         """Fire-and-forget, same shape as every other dispatch here: what
@@ -2480,7 +2494,7 @@ class BridgeClient:
         `bridgeAssetProgress` frames via the writer's `_AssetSource`, not
         as a reply to this frame."""
         if self._ros is not None:
-            asyncio.ensure_future(
+            self._spawn(
                 self._ros.sync_assets(
                     message.sync_id, message.upload_url, message.token, message.meshes
                 )

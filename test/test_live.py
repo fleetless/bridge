@@ -15,6 +15,7 @@ to invent.
 
 import asyncio
 import concurrent.futures
+import gc
 import logging
 import re
 import time
@@ -1477,6 +1478,52 @@ def test_a_candidate_whose_add_waits_still_reaches_the_peer_connection(trickle, 
         return before, after
 
     assert asyncio.run(scenario()) == (0, 1)
+
+
+@pytest.mark.parametrize("trickle, with_answer", CANDIDATE_SITES)
+def test_a_candidate_whose_add_waits_survives_a_garbage_collection(trickle, with_answer):
+    """The loop holds a task only weakly. A candidate's task that nothing else
+    holds, waiting on something that only it holds, is a cycle the collector
+    frees mid-flight, and behind NAT the relay candidate can be the one lost.
+    The publisher keeps each one until it is done."""
+
+    async def scenario():
+        connection = _GatedConnection()
+        pub, signal, _, _ = _started(
+            connection=connection, signal=_FakeSignal(trickle_with_answer=with_answer)
+        )
+        await pub.start("wss://media.example", "room-1", "tok-1")
+        trickle(signal)
+        await _until_gated(connection)
+        gc.collect()
+        opened = connection.open_gates()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        added = len(connection.remote_candidates)
+        await pub.stop()
+        return opened, added
+
+    assert asyncio.run(scenario()) == (1, 1)
+
+
+@pytest.mark.parametrize("trickle, with_answer", CANDIDATE_SITES)
+def test_a_stop_ends_a_candidate_whose_add_still_waits(trickle, with_answer):
+    """The session's teardown cancels an add still in flight and waits for it,
+    so none is left running against a closed connection."""
+
+    async def scenario():
+        connection = _GatedConnection()
+        pub, signal, _, _ = _started(
+            connection=connection, signal=_FakeSignal(trickle_with_answer=with_answer)
+        )
+        await pub.start("wss://media.example", "room-1", "tok-1")
+        trickle(signal)
+        await _until_gated(connection)
+        gate = connection.gates[0]()
+        await pub.stop()
+        return gate.cancelled(), len(connection.remote_candidates), len(pub._candidate_tasks)
+
+    assert asyncio.run(scenario()) == (True, 0, 0)
 
 
 # --- subscribedQualityUpdate ---------------------------------------------------
