@@ -1,0 +1,5 @@
+# Format settings only; the lint selection comes with the lint job.
+line-length = 100
+target-version = "py310"
+# Vendored from the contracts package and replaced whole on each re-vendor.
+extend-exclude = ["test/contracts"]
