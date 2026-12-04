@@ -1,10 +1,19 @@
 # The suite on every pull request and every push to main, once per ROS
 # distribution, then the packages.
 #
-# **One job per distribution.** A green Humble run says nothing about Jazzy
-# (run-tests.sh): each distribution has its own image, its own Python and its
-# own site directory. The matrix is held against tools/distros.sh by
-# test/test_ci_workflows.py.
+# **One job per distribution and shard.** A green Humble run says nothing
+# about Jazzy (run-tests.sh): each distribution has its own image, its own
+# Python and its own site directory. The distro matrix is held against
+# tools/distros.sh by test/test_ci_workflows.py.
+#
+# **Each distribution's suite runs as SHARD_COUNT parts, each on a machine of
+# its own** (`run-tests.sh --shard`). In one job it ran 15 to 17 minutes after
+# a two-minute image build, and it cannot run faster on one machine: it runs
+# serially, one ROS domain per container (run-tests.sh, ROS_DOMAIN_ID). The
+# `shards` job checks that the parts add up to the whole suite.
+#
+# **Each distribution's image is built once per run, by the `image` job**, and
+# the parts take it from the Actions cache instead of building it again each.
 #
 # **The packages on every pull request and every push to main, not only on
 # a release.** ci/package.sh builds all three and installs each from a
@@ -40,8 +49,32 @@ concurrency:
 permissions:
   contents: read
 
+# How many parts each distribution's suite runs as. The `shard:` list below
+# spells the same numbers out, because a matrix cannot read this; the
+# `shards` job refuses the two disagreeing.
+env:
+  SHARD_COUNT: 7
+  # docker/build-push-action's job summary and build-record upload, after
+  # every build and load: nothing here reads them, and one upload held a part
+  # for ten minutes after its tests had passed.
+  DOCKER_BUILD_SUMMARY: false
+  DOCKER_BUILD_RECORD_UPLOAD: false
+
 jobs:
-  test:
+  # Builds each distribution's test image and leaves its layers in the
+  # Actions cache, one cache scope per distribution, for the parts and the
+  # `shards` job to load. What a layer is filed under is what it was built
+  # from -- the base image's digest, Dockerfile.dev's instructions,
+  # package.xml's bytes -- so a new `ros:<distro>` or a changed package.xml
+  # misses the cache and rebuilds from there on; nothing has to be expired by
+  # hand. A miss costs this job one ordinary build plus writing the layers
+  # out; the parts then still load, they do not build.
+  #
+  # The parts run run-tests.sh unchanged: its own `docker build` meets the
+  # layers the load just put in the builder's cache and finishes without
+  # building anything. If the cache cannot be read at all, that build is an
+  # ordinary one, as slow as before and as correct.
+  image:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -49,7 +82,95 @@ jobs:
         distro: [humble, jazzy, lyrical]
     steps:
       - uses: actions/checkout@v5
-      - run: ./run-tests.sh --distro "${{ matrix.distro }}"
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.dev
+          build-args: ROS_DISTRO_TAG=${{ matrix.distro }}
+          tags: fleetless-bridge-dev-${{ matrix.distro }}
+          provenance: false
+          cache-from: type=gha,scope=test-image-${{ matrix.distro }}
+          cache-to: type=gha,mode=max,scope=test-image-${{ matrix.distro }}
+
+  test:
+    needs: image
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [humble, jazzy, lyrical]
+        shard: [1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v5
+      - name: load the test image from the cache
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.dev
+          build-args: ROS_DISTRO_TAG=${{ matrix.distro }}
+          tags: fleetless-bridge-dev-${{ matrix.distro }}
+          provenance: false
+          cache-from: type=gha,scope=test-image-${{ matrix.distro }}
+      - run: ./run-tests.sh --distro "${{ matrix.distro }}" --shard "${{ matrix.shard }}/$SHARD_COUNT"
+
+  # The parts are cut from the test files found on every run (run-tests.sh,
+  # "Shards"), so nothing lists which file goes where; this job is what
+  # proves that cut covers the suite. It collects the whole suite's test ids
+  # once, then each part's, and fails unless the parts together are exactly
+  # the suite: no id in no part, none in two. A file pytest collects and
+  # run-tests.sh's file patterns miss shows up here as missing ids, and so
+  # does a test a split file's pieces lose.
+  #
+  # One distribution is enough: which files are whole and which are cut
+  # depends on the file names and the weights alone, the same for every
+  # distribution, and the pieces of a cut file are dealt from that
+  # distribution's own collection of it, so they cover it on any of them.
+  shards:
+    needs: image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: load the test image from the cache
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.dev
+          build-args: ROS_DISTRO_TAG=humble
+          tags: fleetless-bridge-dev-humble
+          provenance: false
+          cache-from: type=gha,scope=test-image-humble
+      - name: the parts add up to the suite
+        run: |
+          set -euo pipefail
+          listed=$(sed -n 's/^ *shard: \[\(.*\)\] *$/\1/p' .github/workflows/verify.yml)
+          wanted=$(seq -s ', ' 1 "$SHARD_COUNT")
+          if [ "$listed" != "$wanted" ]; then
+            echo "the test matrix lists shards [$listed]; SHARD_COUNT=$SHARD_COUNT wants [$wanted]" >&2
+            exit 1
+          fi
+          # pytest -q --collect-only prints one id per line, then a blank line,
+          # then a summary. The output is kept whole first and cut afterwards:
+          # cutting it in the pipe would end the run early and fail it.
+          ids() {
+            ./run-tests.sh "$@" --collect-only > collect.out
+            awk 'NF == 0 { exit } { print }' collect.out
+          }
+          ids | LC_ALL=C sort > suite.txt
+          for i in $(seq 1 "$SHARD_COUNT"); do
+            ids --shard "$i/$SHARD_COUNT"
+          done | LC_ALL=C sort > parts.txt
+          echo "suite: $(wc -l < suite.txt) test ids; $SHARD_COUNT parts: $(wc -l < parts.txt)"
+          if [ ! -s suite.txt ]; then
+            echo "the suite collected no test ids; nothing was compared" >&2
+            exit 1
+          fi
+          if ! cmp -s suite.txt parts.txt; then
+            echo "in the suite, in no part:" >&2
+            LC_ALL=C comm -23 suite.txt parts.txt >&2
+            echo "in a part, not in the suite, or in two parts:" >&2
+            LC_ALL=C comm -13 suite.txt parts.txt >&2
+            exit 1
+          fi
 
   package:
     needs: test
@@ -72,29 +193,37 @@ jobs:
       - run: node --test '.github/release/*.test.mjs'
 
   # One check name a branch rule can require. The matrix's own checks are
-  # `test (humble)`, `test (jazzy)`, `test (lyrical)` — they are named after
-  # tools/distros.sh and move with it, so a rule pinned to them quietly stops
-  # protecting the distribution it can no longer find, and covers nothing for
-  # one that arrives. This name does not move.
+  # `test (humble, 1)` to `test (lyrical, 7)` — they are named after
+  # tools/distros.sh and the shard count and move with them, so a rule pinned
+  # to them quietly stops protecting the part it can no longer find, and
+  # covers nothing for one that arrives. This name does not move.
   verify:
-    needs: [test, package, release-logic]
+    needs: [image, test, shards, package, release-logic]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: every job this one stands for
         env:
+          IMAGE: ${{ needs.image.result }}
           TEST: ${{ needs.test.result }}
+          SHARDS: ${{ needs.shards.result }}
           PACKAGE: ${{ needs.package.result }}
           RELEASE_LOGIC: ${{ needs.release-logic.result }}
         run: |
           set -euo pipefail
-          echo "test=$TEST package=$PACKAGE release-logic=$RELEASE_LOGIC"
+          echo "image=$IMAGE test=$TEST shards=$SHARDS package=$PACKAGE release-logic=$RELEASE_LOGIC"
           # `if: always()` above is the load-bearing half. Without it this job
           # is *skipped* when a dependency fails, and GitHub counts a skipped
           # required check as satisfied — this would report green exactly when
           # it must not. Which is why the results are read here by hand rather
           # than left to `needs:`.
+          # The parts and `shards` skip themselves when an image fails, and
+          # would read below as a suite that did not pass.
+          [ "$IMAGE" = success ] || { echo "the test images did not build" >&2; exit 1; }
           [ "$TEST" = success ] || { echo "the suite did not pass" >&2; exit 1; }
+          # A green suite whose parts miss a file is green about less than
+          # the suite.
+          [ "$SHARDS" = success ] || { echo "the parts do not add up to the suite" >&2; exit 1; }
           # `package` skips itself when `test` fails; anything other than
           # that or success is a packaging break.
           case "$PACKAGE" in
