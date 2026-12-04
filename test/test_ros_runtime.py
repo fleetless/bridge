@@ -5342,14 +5342,38 @@ def test_the_watchdog_tick_exists_only_while_a_service_call_is_due():
     assert after is None
 
 
-def test_the_watchdog_tick_exists_only_while_a_goal_waits_for_acceptance():
+def _record_goal_armed(rt, job_id):
+    """Wraps `_arm_watchdog` to learn, on the executor and at the moment the
+    goal's deadline is armed, whether the tick exists and what the deadline
+    is. Read on the loop after `invoke` returns, both can already be gone: a
+    tick past the patience has settled the job by then."""
+    armed = {}
+    arm = rt._arm_watchdog
+
+    def recording():
+        arm()
+        entry = rt._goal_deadlines.get(job_id)
+        if entry is not None and "deadline" not in armed:
+            armed["due"] = rt._watchdog_timer is not None
+            armed["deadline"] = entry[1]
+
+    rt._arm_watchdog = recording
+    return armed
+
+
+# A loop thread that falls behind the executor: the reading after `invoke`
+# comes later than the patience, as it did once on a loaded CI machine.
+@pytest.mark.parametrize("loop_lag_s", [0.0, 0.25])
+def test_the_watchdog_tick_exists_only_while_a_goal_waits_for_acceptance(loop_lag_s):
     async def body(rt):
         idle = rt._watchdog_timer
         settled = _record_settled_at(rt)
+        armed = _record_goal_armed(rt, "job-1")
         await rt.apply_actions(by_slug([_action_cfg("count")]))
         await rt.invoke("job-1", "count", {"order": 5}, patience_ms=100)
-        due = rt._watchdog_timer is not None
-        deadline = rt._goal_deadlines["job-1"][1]
+        await asyncio.sleep(loop_lag_s)
+        due = armed["due"]
+        deadline = armed["deadline"]
         update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
         rt.jobs.mark_delivered(update)
         await asyncio.sleep(0.1)
