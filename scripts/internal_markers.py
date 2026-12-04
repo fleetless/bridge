@@ -1435,7 +1435,7 @@ COMMIT_DETECTOR_FLOOR = len(DETECTOR_NAMES) - len(STANCE) + len(COMMIT_EXTRA_STA
 #: driver script and the page it serves, both addressed to a stranger
 #: reading the code, so they are held to every class exactly as the Python
 #: beside them is.
-CODE_EXT = {".py", ".sh", ".json", ".xml", ".cfg", ".mjs", ".html"}
+CODE_EXT = {".py", ".sh", ".json", ".xml", ".cfg", ".toml", ".mjs", ".html"}
 DOC_EXT = {".md", ".txt", ".yaml", ".yml"}
 
 #: Extensionless files, and files whose extension says nothing, classified by
