@@ -1,0 +1,84 @@
+# Seconds per test file for `run-tests.sh --shard`: setup, call and teardown
+# of every test in the file, summed, from one whole run on lyrical, the
+# slowest distribution, on a shared 16-core machine (2026-12-04).
+#
+# It only balances the parts and decides which files are cut into pieces. A
+# test file not named here still runs, in exactly one part, counted as an
+# average file; a line for a file that is gone is ignored.
+#
+# Refresh it when one part runs much longer than the others: run the whole
+# suite once and replace every line below this comment with the output of
+#   ./run-tests.sh --distro lyrical --durations=0 --durations-min=0 \
+#     | awk '$1 ~ /^[0-9.]+s$/ && $3 ~ /::/ { split($3, id, "::"); t[id[1]] += $1 }
+#            END { for (f in t) printf "%d %s\n", t[f] + 1, f }' \
+#     | LC_ALL=C sort -k2
+35 test/test_apt_suites.py
+1 test/test_camera.py
+50 test/test_camera_sources.py
+16 test/test_camera_sources_passthrough.py
+1 test/test_check_served.py
+1 test/test_ci_workflows.py
+1 test/test_client_assets.py
+1 test/test_client_backfill.py
+2 test/test_client_cameras.py
+1 test/test_client_credential_audit.py
+1 test/test_client_datapoints.py
+1 test/test_client_failsafe_watchdog.py
+1 test/test_client_handshake.py
+1 test/test_client_jobs.py
+4 test/test_client_link_mode.py
+1 test/test_client_live_settings.py
+1 test/test_client_pingpong.py
+1 test/test_client_reconnect.py
+1 test/test_client_slow_config.py
+1 test/test_client_transport.py
+5 test/test_client_writer.py
+9 test/test_client_writer_wiring.py
+1 test/test_config.py
+1 test/test_contracts_sync.py
+5 test/test_cpu_sample.py
+8 test/test_distros.py
+49 test/test_early_stop.py
+10 test/test_encoder_proof.py
+1 test/test_failsafe_environment.py
+1 test/test_failsafe_process_unit.py
+1 test/test_fake_cloud.py
+6 test/test_fake_robot_pattern.py
+1 test/test_fastdds_profile.py
+1 test/test_goal_state.py
+112 test/test_group_stop.py
+1 test/test_h264.py
+1 test/test_introspection.py
+1 test/test_jobs.py
+1 test/test_license_headers.py
+1 test/test_link_mode.py
+7 test/test_live.py
+21 test/test_live_encoder.py
+4 test/test_live_encoder_pipeline.py
+3 test/test_live_encoder_seam.py
+14 test/test_live_packet_size.py
+2 test/test_live_passthrough.py
+1 test/test_live_relay.py
+26 test/test_live_send_after_close.py
+1 test/test_live_settings.py
+1 test/test_livekit_signal.py
+1 test/test_main.py
+3 test/test_oversized_frames.py
+1 test/test_packaging.py
+1 test/test_params.py
+6 test/test_passthrough.py
+1 test/test_protocol.py
+35 test/test_published_prose.py
+1 test/test_release_check.py
+259 test/test_ros_runtime.py
+13 test/test_ros_runtime_decode_gate.py
+184 test/test_ros_runtime_failsafe.py
+18 test/test_ros_runtime_live_settings.py
+23 test/test_ros_runtime_low_bandwidth.py
+10 test/test_ros_runtime_odd_size.py
+27 test/test_ros_runtime_passthrough.py
+16 test/test_ros_runtime_snapshot_passthrough.py
+78 test/test_ros_runtime_work_queue.py
+1 test/test_sampling.py
+1 test/test_templates.py
+1 test/test_type_definitions_fit.py
