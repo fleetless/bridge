@@ -54,6 +54,7 @@ config) — no writer source has to ask the connection state itself; live
 samples and backfill simply sit in different tiers, and strict priority
 does the rest.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -243,11 +244,11 @@ _PULL_TIMEOUT_ERRORS = (
 # higher tier and preempts the drain between any two items. What bounded
 # how long a drain could monopolize the link is the backlog's own
 # `buffer.max_values`, already enforced drop-oldest per slug.
-_TIER_SESSION = 0     # pong, hello
-_TIER_OUTCOME = 1     # config_applied, job_update
-_TIER_TELEMETRY = 2   # datapoint (live), datapoint_dropped, camera_state
-_TIER_TOOLING = 3     # introspect, type_definitions, assets_available, asset_progress
-_TIER_BACKFILL = 4    # datapoint (backfill)
+_TIER_SESSION = 0  # pong, hello
+_TIER_OUTCOME = 1  # config_applied, job_update
+_TIER_TELEMETRY = 2  # datapoint (live), datapoint_dropped, camera_state
+_TIER_TOOLING = 3  # introspect, type_definitions, assets_available, asset_progress
+_TIER_BACKFILL = 4  # datapoint (backfill)
 
 # How often one slug may log a dropped value, and how often it may report one
 # (`datapoint_dropped`): a whole map at 10 Hz is ten drops a second, and the
@@ -707,9 +708,7 @@ class PrioritizedWriter:
         next_push = next(push_tiers, None)
         next_source = next(sources, None)
         while next_push is not None or next_source is not None:
-            if next_source is None or (
-                next_push is not None and next_push <= next_source[0]
-            ):
+            if next_source is None or (next_push is not None and next_push <= next_source[0]):
                 tier = next_push
                 dq = self._push.get(tier)
                 next_push = next(push_tiers, None)
@@ -933,7 +932,9 @@ class PrioritizedWriter:
                 log.error(
                     "Did not send a %d-byte %s frame: over the %d-byte frame "
                     "limit the cloud enforces. The connection stays up",
-                    size, match.group(1) if match else "unknown", BRIDGE_FRAME_MAX_BYTES,
+                    size,
+                    match.group(1) if match else "unknown",
+                    BRIDGE_FRAME_MAX_BYTES,
                 )
                 if source is not None:
                     on_dropped = getattr(source, "on_dropped", None)
@@ -953,7 +954,10 @@ class PrioritizedWriter:
                     "%.1f s at %.0f B/s, over the %.1f s occupancy budget "
                     "— sent anyway, must-deliver tiers are never dropped "
                     "for size",
-                    len(payload), tier, projected, self._rate_bps,
+                    len(payload),
+                    tier,
+                    projected,
+                    self._rate_bps,
                     self._max_occupancy_s,
                 )
         started = time.monotonic()
@@ -980,9 +984,7 @@ class PrioritizedWriter:
         if elapsed <= 0:
             return
         observed = size / elapsed
-        self._rate_bps = (
-            observed if self._rate_bps is None else (self._rate_bps + observed) / 2
-        )
+        self._rate_bps = observed if self._rate_bps is None else (self._rate_bps + observed) / 2
 
 
 class _GatedSource:
@@ -1113,13 +1115,17 @@ class DatapointDropGuard:
                 log.warning(
                     "Dropped a %d-byte buffered value of datapoint '%s': over the %d-byte "
                     "frame limit. Expose one field instead of the whole message.",
-                    size, slug, BRIDGE_FRAME_MAX_BYTES,
+                    size,
+                    slug,
+                    BRIDGE_FRAME_MAX_BYTES,
                 )
             else:
                 log.warning(
                     "Dropped a %d-byte value of datapoint '%s': over the %d-byte "
                     "frame limit. Expose one field instead of the whole message.",
-                    size, slug, BRIDGE_FRAME_MAX_BYTES,
+                    size,
+                    slug,
+                    BRIDGE_FRAME_MAX_BYTES,
                 )
         if self._reported[buffered].due(slug):
             self._pending.append(
@@ -1182,8 +1188,9 @@ class _JobFrameLog:
     def shrunk(self, job_id: str, feedback_key: str, shrink: JobFrameShrink) -> None:
         if shrink.feedback_dropped and self._feedback.due(feedback_key):
             log.warning(
-                "Sent job %s without its feedback: the frame was over the "
-                "%d-byte frame limit", job_id, BRIDGE_FRAME_MAX_BYTES,
+                "Sent job %s without its feedback: the frame was over the %d-byte frame limit",
+                job_id,
+                BRIDGE_FRAME_MAX_BYTES,
             )
         if shrink.result_omitted is not None and job_id not in self._results:
             self._results[job_id] = None
@@ -1192,7 +1199,9 @@ class _JobFrameLog:
             log.warning(
                 "Sent job %s without its %d-byte result: over the %d-byte "
                 "frame limit. The job keeps its state; the result is not kept",
-                job_id, shrink.result_omitted["bytes"], BRIDGE_FRAME_MAX_BYTES,
+                job_id,
+                shrink.result_omitted["bytes"],
+                BRIDGE_FRAME_MAX_BYTES,
             )
 
 
@@ -1286,7 +1295,9 @@ class _SampleSource:
     hands the callbacks the payload, not the sample, and at most one can be
     outstanding."""
 
-    def __init__(self, ros, tier: int, on_dwell=None, drops: Optional[DatapointDropGuard] = None) -> None:
+    def __init__(
+        self, ros, tier: int, on_dwell=None, drops: Optional[DatapointDropGuard] = None
+    ) -> None:
         self._ros = ros
         self._tier = tier
         self._on_dwell = on_dwell
@@ -1350,8 +1361,11 @@ class _CameraStateSource:
         if update is None:
             return None
         return bridge_camera_state_message(
-            update.slug, update.publishing, update.error,
-            cause=update.cause, observed_at_ms=update.observed_at_ms,
+            update.slug,
+            update.publishing,
+            update.error,
+            cause=update.cause,
+            observed_at_ms=update.observed_at_ms,
             request_id=update.request_id,
         )
 
@@ -1387,8 +1401,11 @@ class _AssetSource:
         if progress is None:
             return None
         return bridge_asset_progress_message(
-            progress.sync_id, progress.done, progress.total,
-            progress.failed, progress.state,
+            progress.sync_id,
+            progress.done,
+            progress.total,
+            progress.failed,
+            progress.state,
         )
 
     def on_sent(self, payload) -> None:
@@ -1531,9 +1548,7 @@ class BridgeClient:
         # `ExponentialBackoff` with the cap at the initial value: nothing to
         # grow into, and the equal-jitter arithmetic stays in one place
         # rather than being written a second time for one wait.
-        self._refusal_wait = ExponentialBackoff(
-            initial=REFUSAL_WAIT_S, cap=REFUSAL_WAIT_S
-        )
+        self._refusal_wait = ExponentialBackoff(initial=REFUSAL_WAIT_S, cap=REFUSAL_WAIT_S)
         # Set when the cloud refused this bridge's protocol version, cleared
         # by the next `hello_ok`: `run()` reads it to choose between
         # reconnecting and waiting out a long backoff before exiting.
@@ -1754,9 +1769,10 @@ class BridgeClient:
             settings = LiveSettings.resolve(self._param_live, self._yaml_live)
         except ValueError as exc:
             log.error(
-                "%s. The bridge keeps sending RTP packets of at most %d bytes, "
-                "encoded by %s.",
-                exc, in_force.max_packet_bytes, in_force.encoder,
+                "%s. The bridge keeps sending RTP packets of at most %d bytes, encoded by %s.",
+                exc,
+                in_force.max_packet_bytes,
+                in_force.encoder,
             )
             return False
         if settings == in_force:
@@ -1769,15 +1785,19 @@ class BridgeClient:
                     "Unexpected error applying live.max_packet_bytes=%d and "
                     "live.encoder=%s; the bridge keeps sending RTP packets of at most "
                     "%d bytes, encoded by %s",
-                    settings.max_packet_bytes, settings.encoder,
-                    in_force.max_packet_bytes, in_force.encoder,
+                    settings.max_packet_bytes,
+                    settings.encoder,
+                    in_force.max_packet_bytes,
+                    in_force.encoder,
                 )
                 return False
             # One line per setting that moved, each saying from when it holds.
             if settings.max_packet_bytes != in_force.max_packet_bytes:
                 log.info(
                     "live.max_packet_bytes is %d: RTP packets are at most %d bytes from "
-                    "the next frame on", settings.max_packet_bytes, packet_bytes,
+                    "the next frame on",
+                    settings.max_packet_bytes,
+                    packet_bytes,
                 )
             if settings.encoder != in_force.encoder:
                 log.info(
@@ -1814,7 +1834,8 @@ class BridgeClient:
             log.error(
                 "The low-bandwidth parameters do not combine with the published "
                 "section: %s. The parameter is stored in ROS but not in force; "
-                "the bridge keeps the settings it had.", exc,
+                "the bridge keeps the settings it had.",
+                exc,
             )
         except Exception:  # noqa: BLE001 - nobody awaits this job; say so here or nowhere
             self._param_low_bandwidth = previous
@@ -1838,9 +1859,7 @@ class BridgeClient:
         seconds inside one session and so would never enter the mode on
         precisely the link it exists for. `LowBandwidthSettings` is a frozen
         dataclass, so `!=` is exact and this costs one comparison."""
-        settings = LowBandwidthSettings.resolve(
-            self._param_low_bandwidth, self._yaml_low_bandwidth
-        )
+        settings = LowBandwidthSettings.resolve(self._param_low_bandwidth, self._yaml_low_bandwidth)
         if self._ros is not None:
             # The runtime validates a `ros2 param set` against this, so it
             # has to hold what just resolved rather than what was published.
@@ -1889,9 +1908,7 @@ class BridgeClient:
             self._levers_pending = False
             return
         try:
-            await self._ros.set_low_bandwidth(
-                self._link_mode.active, self._lb_settings
-            )
+            await self._ros.set_low_bandwidth(self._link_mode.active, self._lb_settings)
         except Exception:  # noqa: BLE001 - retried on the next tick, not swallowed
             self._levers_pending = True
             log.exception("Could not apply the low-bandwidth levers; retrying")
@@ -1951,7 +1968,9 @@ class BridgeClient:
             link_mode_message(low_bandwidth, reason, capture_timestamp_ms()),
         )
 
-    def _on_failsafe_state(self, state: str, reason: Optional[str], lateness_ms: Optional[float]) -> None:
+    def _on_failsafe_state(
+        self, state: str, reason: Optional[str], lateness_ms: Optional[float]
+    ) -> None:
         """The failsafe watchdog changed state (on the loop, from the runtime)."""
         self._report_failsafe_watchdog(state, reason, lateness_ms)
 
@@ -1987,9 +2006,7 @@ class BridgeClient:
         mode."""
         if captured_ms < self._session_started_ms:
             return
-        self._link_mode.observe_dwell(
-            capture_timestamp_ms() - captured_ms, self._now()
-        )
+        self._link_mode.observe_dwell(capture_timestamp_ms() - captured_ms, self._now())
 
     async def _start_link_mode(self) -> None:
         """At `hello_ok`: read the parameter layer, state the mode once, start
@@ -2022,13 +2039,12 @@ class BridgeClient:
                 self._session_ended_at = None
             if self._ros is not None:
                 self._param_low_bandwidth = dict(self._ros.low_bandwidth_params())
-            reported = await self._apply_low_bandwidth_settings(
-                self._now(), defer_levers=True
-            )
+            reported = await self._apply_low_bandwidth_settings(self._now(), defer_levers=True)
         except ValueError as exc:
             log.error(
                 "The low-bandwidth settings do not resolve: %s. The bridge keeps "
-                "the settings it had.", exc,
+                "the settings it had.",
+                exc,
             )
         except Exception:  # noqa: BLE001 - a mode that will not engage beats a handshake that dies
             log.exception("Unexpected error starting low-bandwidth mode for this session")
@@ -2093,15 +2109,13 @@ class BridgeClient:
                 # It also waits for the session's first config (see
                 # `_backfill_released`): what is buffered is only known to be
                 # wanted once that config has been applied.
-                return (
-                    is_open()
-                    and self._backfill_released
-                    and not self._link_mode.active
-                )
+                return is_open() and self._backfill_released and not self._link_mode.active
 
             camera_states = _CameraStateSource(self._ros, _TIER_TELEMETRY)
             samples = _SampleSource(
-                self._ros, _TIER_TELEMETRY, on_dwell=self._observe_dwell,
+                self._ros,
+                _TIER_TELEMETRY,
+                on_dwell=self._observe_dwell,
                 drops=self._datapoint_drops,
             )
             sources = [
@@ -2172,9 +2186,7 @@ class BridgeClient:
         # it always was — its sources wait for `hello_ok` because they need
         # a connected ROS runtime; this one does not.
         control_queue: "asyncio.Queue" = asyncio.Queue()
-        control_task = asyncio.ensure_future(
-            self._pump_control(ws, control_queue, writer)
-        )
+        control_task = asyncio.ensure_future(self._pump_control(ws, control_queue, writer))
         writer.enqueue(
             _TIER_SESSION,
             hello_message(self._config.token, self._bridge_version, self._active_jobs()),
@@ -2182,11 +2194,7 @@ class BridgeClient:
 
         try:
             while True:
-                timeout = (
-                    self._idle_timeout
-                    if greeted
-                    else max(0.0, deadline - time.monotonic())
-                )
+                timeout = self._idle_timeout if greeted else max(0.0, deadline - time.monotonic())
                 try:
                     frame = await self._recv(ws, timeout)
                 except ConnectionClosed:
@@ -2214,8 +2222,7 @@ class BridgeClient:
                 if frame is _TIMED_OUT:
                     if greeted:
                         log.warning(
-                            "Nothing received for %.0f s — treating the connection "
-                            "as dead",
+                            "Nothing received for %.0f s — treating the connection as dead",
                             timeout,
                         )
                     else:
@@ -2303,9 +2310,7 @@ class BridgeClient:
                     # the pong is still the first thing enqueued after the
                     # frame was read.
                     self._last_lag_ms = message.lag_ms
-                    self._link_mode.observe_cloud(
-                        message.lag_ms, message.latency_ms, self._now()
-                    )
+                    self._link_mode.observe_cloud(message.lag_ms, message.latency_ms, self._now())
                     # Tier 0, and the reason the tier exists: the cloud
                     # closes the socket after three unanswered pings, so
                     # this must overtake whatever bulk is queued rather
@@ -2408,9 +2413,7 @@ class BridgeClient:
         other silence from this robot."""
         if self._ros is not None:
             asyncio.ensure_future(
-                self._ros.invoke(
-                    message.job_id, message.slug, message.params, message.patience_ms
-                )
+                self._ros.invoke(message.job_id, message.slug, message.params, message.patience_ms)
             )
 
     def _dispatch_cancel(self, writer: PrioritizedWriter, message: CloudCancel) -> None:
@@ -2469,9 +2472,7 @@ class BridgeClient:
 
     def _dispatch_camera_stop(self, message: CloudCameraStop) -> None:
         if self._ros is not None:
-            asyncio.ensure_future(
-                self._ros.stop_live(message.slug, request_id=message.request_id)
-            )
+            asyncio.ensure_future(self._ros.stop_live(message.slug, request_id=message.request_id))
 
     def _dispatch_asset_request(self, message: CloudAssetRequest) -> None:
         """Fire-and-forget, same shape as every other dispatch here: what
@@ -2491,8 +2492,7 @@ class BridgeClient:
         dropped = self._ros.samples.drain_drop_count()
         if dropped:
             log.warning(
-                "%d datapoint sample(s) were dropped while disconnected "
-                "(sample queue overflow)",
+                "%d datapoint sample(s) were dropped while disconnected (sample queue overflow)",
                 dropped,
             )
 
@@ -2529,9 +2529,7 @@ class BridgeClient:
         self._ros.jobs.updates.on_put = None
         self._ros.camera_states.on_put = None
 
-    async def _pump_control(
-        self, ws, queue: "asyncio.Queue", writer: PrioritizedWriter
-    ) -> None:
+    async def _pump_control(self, ws, queue: "asyncio.Queue", writer: PrioritizedWriter) -> None:
         """Applies configs and answers introspection out of the receive
         loop's way.
 
@@ -2595,8 +2593,8 @@ class BridgeClient:
                     # adding it here is a log line, not a frame silently
                     # answered as if it were a job query.
                     log.error(
-                        "The control queue was handed a %s, which it cannot "
-                        "answer", type(message).__name__,
+                        "The control queue was handed a %s, which it cannot answer",
+                        type(message).__name__,
                     )
             except Exception:  # noqa: BLE001
                 # Inline, an unexpected error here ended the session by
@@ -2604,9 +2602,7 @@ class BridgeClient:
                 # error would only end this worker and leave a connected
                 # bridge that silently stops applying configs — strictly
                 # worse. Close the socket and let `_converse` see it.
-                log.exception(
-                    "Unexpected error handling a %s frame", type(message).__name__
-                )
+                log.exception("Unexpected error handling a %s frame", type(message).__name__)
                 await self._close(ws)
                 return
 
@@ -2625,33 +2621,51 @@ class BridgeClient:
         # the size this config names.
         self._apply_live_section(message)
         if self._ros is not None:
-            errors.extend(await self._apply_or_report(
-                APPLY_ERROR_KIND_DATAPOINT, message.version,
-                lambda: self._ros.apply_config(message.datapoints),
-            ))
+            errors.extend(
+                await self._apply_or_report(
+                    APPLY_ERROR_KIND_DATAPOINT,
+                    message.version,
+                    lambda: self._ros.apply_config(message.datapoints),
+                )
+            )
             # The three kinds that build a ROS message from a template also
             # need `doc.messages` — the shared templates a `message: ${name}`
             # refers to. Datapoints and cameras build nothing and take none.
-            errors.extend(await self._apply_or_report(
-                APPLY_ERROR_KIND_ACTION, message.version,
-                lambda: self._ros.apply_actions(message.actions, message.messages),
-            ))
-            errors.extend(await self._apply_or_report(
-                APPLY_ERROR_KIND_SERVICE, message.version,
-                lambda: self._ros.apply_services(message.services, message.messages),
-            ))
-            errors.extend(await self._apply_or_report(
-                APPLY_ERROR_KIND_PUBLISHER, message.version,
-                lambda: self._ros.apply_publishers(message.publishers, message.messages),
-            ))
-            errors.extend(await self._apply_or_report(
-                APPLY_ERROR_KIND_CAMERA, message.version,
-                lambda: self._ros.apply_cameras(message.cameras),
-            ))
+            errors.extend(
+                await self._apply_or_report(
+                    APPLY_ERROR_KIND_ACTION,
+                    message.version,
+                    lambda: self._ros.apply_actions(message.actions, message.messages),
+                )
+            )
+            errors.extend(
+                await self._apply_or_report(
+                    APPLY_ERROR_KIND_SERVICE,
+                    message.version,
+                    lambda: self._ros.apply_services(message.services, message.messages),
+                )
+            )
+            errors.extend(
+                await self._apply_or_report(
+                    APPLY_ERROR_KIND_PUBLISHER,
+                    message.version,
+                    lambda: self._ros.apply_publishers(message.publishers, message.messages),
+                )
+            )
+            errors.extend(
+                await self._apply_or_report(
+                    APPLY_ERROR_KIND_CAMERA,
+                    message.version,
+                    lambda: self._ros.apply_cameras(message.cameras),
+                )
+            )
             for error in errors:
                 log.warning(
                     "Config version %d: kind %s slug %r: %s",
-                    message.version, error.kind, error.slug, error.message,
+                    message.version,
+                    error.kind,
+                    error.slug,
+                    error.message,
                 )
             if self._first_config_since_hello:
                 # exactly once per connection, on the first config this
@@ -2683,9 +2697,7 @@ class BridgeClient:
                     await self._ros.report_current_urdf_availability()
                 except Exception:  # noqa: BLE001 - additive; must not cost the session
                     log.exception("Unexpected error reporting current URDF availability")
-        writer.enqueue(
-            _TIER_OUTCOME, config_applied_message(message.version, not errors, errors)
-        )
+        writer.enqueue(_TIER_OUTCOME, config_applied_message(message.version, not errors, errors))
         if not self._backfill_released:
             # The apply has returned, a switch-off's emptied buffer included:
             # what is left in the backlog is what this config keeps.
@@ -2717,13 +2729,17 @@ class BridgeClient:
             self._yaml_low_bandwidth = previous
             log.warning(
                 "Config version %d: the low_bandwidth section was refused: %s",
-                message.version, exc,
+                message.version,
+                exc,
             )
-            return [ApplyError(
-                slug=APPLY_ERROR_KIND_LOW_BANDWIDTH,
-                kind=APPLY_ERROR_KIND_LOW_BANDWIDTH,
-                code=APPLY_ERROR_CODE_LOW_BANDWIDTH_INVALID, message=str(exc),
-            )]
+            return [
+                ApplyError(
+                    slug=APPLY_ERROR_KIND_LOW_BANDWIDTH,
+                    kind=APPLY_ERROR_KIND_LOW_BANDWIDTH,
+                    code=APPLY_ERROR_CODE_LOW_BANDWIDTH_INVALID,
+                    message=str(exc),
+                )
+            ]
         except Exception:  # noqa: BLE001 - one section's bug must not end the session
             # The same shape `_apply_or_report` gives the five exposure kinds,
             # and for the same reason: unhandled, this reaches
@@ -2732,15 +2748,17 @@ class BridgeClient:
             # entry.
             self._yaml_low_bandwidth = previous
             log.exception(
-                "Unexpected error applying the low_bandwidth section for config "
-                "version %d", message.version,
+                "Unexpected error applying the low_bandwidth section for config version %d",
+                message.version,
             )
-            return [ApplyError(
-                slug=APPLY_ERROR_KIND_LOW_BANDWIDTH,
-                kind=APPLY_ERROR_KIND_LOW_BANDWIDTH,
-                code=APPLY_ERROR_CODE_WHOLE_KIND_FAILED,
-                message="internal error applying {}".format(APPLY_ERROR_KIND_LOW_BANDWIDTH),
-            )]
+            return [
+                ApplyError(
+                    slug=APPLY_ERROR_KIND_LOW_BANDWIDTH,
+                    kind=APPLY_ERROR_KIND_LOW_BANDWIDTH,
+                    code=APPLY_ERROR_CODE_WHOLE_KIND_FAILED,
+                    message="internal error applying {}".format(APPLY_ERROR_KIND_LOW_BANDWIDTH),
+                )
+            ]
         return []
 
     async def _apply_or_report(self, kind: str, version: int, apply) -> List[ApplyError]:
@@ -2757,10 +2775,14 @@ class BridgeClient:
             return await apply()
         except Exception:  # noqa: BLE001 - report as a whole-kind failure, don't crash the session
             log.exception("Unexpected error applying %s for config version %d", kind, version)
-            return [ApplyError(
-                slug="*", kind=kind, code=APPLY_ERROR_CODE_WHOLE_KIND_FAILED,
-                message="internal error applying {}".format(kind),
-            )]
+            return [
+                ApplyError(
+                    slug="*",
+                    kind=kind,
+                    code=APPLY_ERROR_CODE_WHOLE_KIND_FAILED,
+                    message="internal error applying {}".format(kind),
+                )
+            ]
 
     async def _handle_introspect_request(
         self, writer: PrioritizedWriter, message: IntrospectRequest
@@ -2777,21 +2799,19 @@ class BridgeClient:
             graph = {"topics": [], "services": [], "actions": [], "captured_at_ms": 0}
         # A graph over the frame limit is cut to fit, keeping every name the
         # applied config references, and says what it left out.
-        payload, omitted = fit_introspect_message(
-            message.request_id, graph, self._referenced_names
-        )
+        payload, omitted = fit_introspect_message(message.request_id, graph, self._referenced_names)
         if omitted is not None:
             log.warning(
                 "The ROS graph was over the %d-byte frame limit: sent it "
                 "without %d topics, %d services and %d actions",
-                BRIDGE_FRAME_MAX_BYTES, omitted["topics"], omitted["services"],
+                BRIDGE_FRAME_MAX_BYTES,
+                omitted["topics"],
+                omitted["services"],
                 omitted["actions"],
             )
         writer.enqueue(_TIER_TOOLING, payload)
 
-    async def _handle_type_request(
-        self, writer: PrioritizedWriter, message: TypeRequest
-    ) -> None:
+    async def _handle_type_request(self, writer: PrioritizedWriter, message: TypeRequest) -> None:
         if self._ros is not None:
             definitions, unresolved = await self._ros.resolve_types(message.type_names)
         else:
@@ -2806,14 +2826,14 @@ class BridgeClient:
             log.warning(
                 "type_definitions for request %s: %d definitions moved to "
                 "unresolved to stay under %d bytes: %s",
-                message.request_id, len(moved), TYPE_DEFINITIONS_MAX_BYTES,
+                message.request_id,
+                len(moved),
+                TYPE_DEFINITIONS_MAX_BYTES,
                 ", ".join(moved),
             )
         writer.enqueue(_TIER_TOOLING, payload)
 
-    async def _handle_job_query(
-        self, writer: PrioritizedWriter, message: CloudJobQuery
-    ) -> None:
+    async def _handle_job_query(self, writer: PrioritizedWriter, message: CloudJobQuery) -> None:
         """Answers the cloud's `job_query`: what this process currently knows
         about each named job — own or external — right now, without
         waiting for the next heartbeat tick. Tier 1 (`_TIER_OUTCOME`), the
@@ -2851,8 +2871,7 @@ class BridgeClient:
             # exists and there is something the operator can do, which is
             # the whole reason the cloud spends a second close code on it.
             log.error(
-                "The robot's token was rotated in the console; start the "
-                "bridge with the new token."
+                "The robot's token was rotated in the console; start the bridge with the new token."
             )
             return StopReason.REJECTED
         log.info("The cloud closed the connection (code %s)", code)
@@ -2915,9 +2934,7 @@ class BridgeClient:
         """Wait out the backoff. Returns True if we were told to stop instead."""
         sleeper = asyncio.ensure_future(self._sleep(delay))
         stopper = asyncio.ensure_future(self._stop.wait())
-        done, _ = await asyncio.wait(
-            {sleeper, stopper}, return_when=asyncio.FIRST_COMPLETED
-        )
+        done, _ = await asyncio.wait({sleeper, stopper}, return_when=asyncio.FIRST_COMPLETED)
         stopped = stopper in done
         await _cancel(sleeper)
         await _cancel(stopper)

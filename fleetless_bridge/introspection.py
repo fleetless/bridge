@@ -6,6 +6,7 @@ synchronous, one-shot read. Callers run it on the executor thread (see
 ros_runtime.py's work queue), where graph queries are cheap — so this
 module has no async machinery at all.
 """
+
 from __future__ import annotations
 
 import logging
@@ -59,7 +60,9 @@ def _discover_actions(node) -> Tuple[List[NameAndTypes], str]:
             "to grouping services by the _action/ naming convention",
             exc_info=True,
         )
-        return _actions_by_naming_convention(node.get_service_names_and_types()), "naming-convention fallback"
+        return _actions_by_naming_convention(
+            node.get_service_names_and_types()
+        ), "naming-convention fallback"
 
 
 def _actions_by_naming_convention(services: Sequence[NameAndTypes]) -> List[NameAndTypes]:

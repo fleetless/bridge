@@ -19,6 +19,7 @@ the process and all its threads. Child processes are not in it.
 
 Standard library only, so it runs wherever the bridge does.
 """
+
 import argparse
 import os
 import sys
@@ -70,7 +71,8 @@ def find_pid(text, proc="/proc", own_pid=None):
     if len(found) != 1:
         raise LookupError(
             "{} processes match {!r}{}".format(
-                len(found), text,
+                len(found),
+                text,
                 "".join("\n  {} {}".format(pid, command[:120]) for pid, command in sorted(found)),
             )
         )
@@ -91,10 +93,18 @@ def main(argv=None, out=None, sleep=time.sleep, clock=time.monotonic):
     which.add_argument("--pid", type=int, help="the process to measure")
     which.add_argument("--match", help="measure the one process whose command line contains this")
     parser.add_argument("--seconds", type=float, default=300.0, help="the window (default: 300)")
-    parser.add_argument("--interval", type=float, default=30.0,
-                        help="print the share of each such stretch on the way (0: only the result)")
-    parser.add_argument("--log", help="a log file of the process; stalled-queue lines it gains are counted")
-    parser.add_argument("--label", default="", help="a word for this run, repeated in the result line")
+    parser.add_argument(
+        "--interval",
+        type=float,
+        default=30.0,
+        help="print the share of each such stretch on the way (0: only the result)",
+    )
+    parser.add_argument(
+        "--log", help="a log file of the process; stalled-queue lines it gains are counted"
+    )
+    parser.add_argument(
+        "--label", default="", help="a word for this run, repeated in the result line"
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -110,9 +120,15 @@ def main(argv=None, out=None, sleep=time.sleep, clock=time.monotonic):
         print("cpu_sample: {}".format(error), file=out)
         return 2
 
-    print("cpu_sample: pid {}, {:g} s{}".format(
-        pid, args.seconds, ", counting {!r} in {}".format(STALL_LINE, args.log) if args.log else ""),
-        file=out, flush=True)
+    print(
+        "cpu_sample: pid {}, {:g} s{}".format(
+            pid,
+            args.seconds,
+            ", counting {!r} in {}".format(STALL_LINE, args.log) if args.log else "",
+        ),
+        file=out,
+        flush=True,
+    )
     started = previous_at = clock()
     ends = started + args.seconds
     try:
@@ -125,20 +141,29 @@ def main(argv=None, out=None, sleep=time.sleep, clock=time.monotonic):
             now = clock()
             ticks = read_ticks(pid)
             if args.interval > 0 and now < ends:
-                print("  {:6.0f} s  {:6.1f} %".format(
-                    now - started,
-                    share_of_one_core(previous, ticks, now - previous_at, ticks_per_second)),
-                    file=out, flush=True)
+                print(
+                    "  {:6.0f} s  {:6.1f} %".format(
+                        now - started,
+                        share_of_one_core(previous, ticks, now - previous_at, ticks_per_second),
+                    ),
+                    file=out,
+                    flush=True,
+                )
             previous, previous_at = ticks, now
     except OSError:
-        print("cpu_sample: pid {} ended {:.0f} s into the window; no result".format(
-            pid, clock() - started), file=out)
+        print(
+            "cpu_sample: pid {} ended {:.0f} s into the window; no result".format(
+                pid, clock() - started
+            ),
+            file=out,
+        )
         return 1
 
     elapsed = previous_at - started
     share = share_of_one_core(first, previous, elapsed, ticks_per_second)
     result = "RESULT{}: {:.1f} % of one core over {:.0f} s".format(
-        " " + args.label if args.label else "", share, elapsed)
+        " " + args.label if args.label else "", share, elapsed
+    )
     if args.log:
         result += ", {} stalled-queue line(s)".format(count_lines(args.log, log_offset))
     print(result, file=out, flush=True)

@@ -27,6 +27,7 @@ unchanged escapes all four branches and kills the session with a traceback. A
 cloud that is killed rather than closed leaves no close code at all. Neither
 state had a test, and neither can come from a fake that hangs up politely.
 """
+
 import asyncio
 import socket
 
@@ -42,6 +43,7 @@ from fleetless_bridge.client import (
 )
 from fleetless_bridge.config import BridgeConfig
 from helpers import RecordingSleep, make_client, run_until
+
 # Borrowed, not copied: `client.py` logs through one module-level `log`,
 # and this suite already has a double recording every level of it. `caplog`
 # cannot be used here — it passes unconditionally in this environment,
@@ -93,9 +95,7 @@ def test_an_http_url_is_refused_rather_than_retried():
 
     async def scenario():
         client = client_module.BridgeClient(
-            BridgeConfig(
-                token="frt_test_token", cloud_url="https://api.example.test/bridge"
-            ),
+            BridgeConfig(token="frt_test_token", cloud_url="https://api.example.test/bridge"),
             sleep=RecordingSleep(),
         )
         return await asyncio.wait_for(client.run(), timeout=5)
@@ -208,8 +208,9 @@ def test_a_cloud_that_vanishes_without_a_close_frame_is_retried(monkeypatch):
         "the session did not end through the closed branch: {}".format(recording_log.messages)
     )
     assert not [m for m in recording_log.messages if "treating the connection as dead" in m], (
-        "the socket's end went unnoticed and the idle timeout ended the session "
-        "instead: {}".format(recording_log.messages)
+        "the socket's end went unnoticed and the idle timeout ended the session instead: {}".format(
+            recording_log.messages
+        )
     )
 
 

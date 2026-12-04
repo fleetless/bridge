@@ -21,6 +21,7 @@ Annex B only. The length-prefixed form an MP4 file carries (AVCC) has no
 start codes and is refused as not parseable; RTSP through ffmpeg, Foxglove's
 `CompressedVideo` and Isaac ROS all deliver Annex B.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -102,12 +103,10 @@ def split_nal_units(data: bytes, max_units: Optional[int] = None) -> List[bytes]
     while position != -1:
         found += 1
         if max_units is not None and found > max_units:
-            raise TooManyNalUnits(
-                "more than {} NAL units in one access unit".format(max_units)
-            )
+            raise TooManyNalUnits("more than {} NAL units in one access unit".format(max_units))
         start = position + 3
         position = data.find(_START_CODE, start)
-        nal = data[start:len(data) if position == -1 else position].rstrip(b"\x00")
+        nal = data[start : len(data) if position == -1 else position].rstrip(b"\x00")
         if nal:
             nals.append(nal)
     if not nals:
@@ -276,7 +275,9 @@ def parse_sps(nal: bytes) -> Sps:
     height = field_factor * height_in_map_units * 16 - crop_unit_y * (crop_top + crop_bottom)
     if width <= 0 or height <= 0:
         raise H264ParseError("the SPS crops away the whole picture")
-    return Sps(profile_idc=profile_idc, level_idc=level_idc, sps_id=sps_id, width=width, height=height)
+    return Sps(
+        profile_idc=profile_idc, level_idc=level_idc, sps_id=sps_id, width=width, height=height
+    )
 
 
 def pps_id(nal: bytes) -> int:
@@ -351,6 +352,10 @@ def inspect_access_unit(data: bytes, max_nal_units: Optional[int] = None) -> Acc
         elif kind in (2, 3, 4):
             raise H264ParseError("data-partitioned slices are not supported")
     return AccessUnit(
-        nals=nals, sps=sps, pps=tuple(pps),
-        is_idr=is_idr, has_slice=has_slice, has_b_slice=has_b_slice,
+        nals=nals,
+        sps=sps,
+        pps=tuple(pps),
+        is_idr=is_idr,
+        has_slice=has_slice,
+        has_b_slice=has_b_slice,
     )

@@ -13,6 +13,7 @@ test feeds part by part. Reuses `test_ros_runtime.py`'s harness.
 objects, still doing their work, and the passthrough tests assert a count of
 zero while the tests of the other path assert that the same counters move.
 """
+
 import asyncio
 import queue
 import threading
@@ -101,7 +102,9 @@ class _CompressedPublisher:
         self._pub = self._node.create_publisher(CompressedImage, topic, 10)
 
     def wait_for_subscriber(self):
-        wait_until(lambda: self._pub.get_subscription_count() > 0, message="no subscriber on the topic")
+        wait_until(
+            lambda: self._pub.get_subscription_count() > 0, message="no subscriber on the topic"
+        )
 
     def send(self, data, format_="jpeg"):
         msg = CompressedImage()
@@ -441,7 +444,10 @@ def _mjpeg_cfg(slug="front", *, width=WIDTH, height=HEIGHT, snapshot_interval_se
     return CameraConfig(
         slug=slug,
         source=MjpegSource(url="http://192.0.2.1/stream", credentials=None),
-        width=width, height=height, fps=fps, bitrate_kbps=500,
+        width=width,
+        height=height,
+        fps=fps,
+        bitrate_kbps=500,
         snapshot_interval_seconds=snapshot_interval_seconds,
     )
 
@@ -668,7 +674,6 @@ def test_the_restatement_is_dated_to_the_newer_of_the_two_frames(monkeypatch):
     assert [s.observed_at_ms for s in states] == [held.timestamp_ms]
 
 
-
 def test_a_live_start_is_not_refused_for_a_passed_through_camera_whose_stream_dropped(monkeypatch):
     """`start_live` answers a camera that has never delivered a frame with
     its source error and opens nothing. "Never delivered" is not "has no
@@ -687,9 +692,11 @@ def test_a_live_start_is_not_refused_for_a_passed_through_camera_whose_stream_dr
         entry = rt._cameras["front"]
         assert entry.latest.get() is None  # passed through: nothing was converted
         # The stream ends; the adapter reports it and goes into its backoff.
-        await rt._submit_async(lambda: rt._on_source_error(
-            "front", entry, "source_unreachable", "could not reach the camera"
-        ))
+        await rt._submit_async(
+            lambda: rt._on_source_error(
+                "front", entry, "source_unreachable", "could not reach the camera"
+            )
+        )
         await _drain_camera_states(rt)
         await rt.start_live("front", "ws://livekit.invalid", "room", "token", "req-1")
         states = await _drain_camera_states(rt)
@@ -713,9 +720,11 @@ def test_a_camera_that_never_delivered_a_frame_is_still_answered_with_its_source
 
         await rt.apply_cameras(by_slug([_mjpeg_cfg()]))
         entry = rt._cameras["front"]
-        await rt._submit_async(lambda: rt._on_source_error(
-            "front", entry, "source_unreachable", "could not reach the camera"
-        ))
+        await rt._submit_async(
+            lambda: rt._on_source_error(
+                "front", entry, "source_unreachable", "could not reach the camera"
+            )
+        )
         await _drain_camera_states(rt)
         await rt.start_live("front", "ws://livekit.invalid", "room", "token", "req-1")
         return "front" in rt._live_publishers, await _drain_camera_states(rt)

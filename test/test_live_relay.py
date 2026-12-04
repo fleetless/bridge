@@ -28,6 +28,7 @@ which keeps `./run-tests.sh` fast without marker-based deselection. `slow` is
 still registered as a marker (`conftest.py`) and applied here, so
 `pytest -m slow` picks these out on a host that *can* run them.
 """
+
 import os
 import re
 import shutil
@@ -51,10 +52,14 @@ def _docker_available():
 def _image_built():
     if not _docker_available():
         return False
-    return subprocess.run(
-        ["docker", "image", "inspect", IMAGE],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    ).returncode == 0
+    return (
+        subprocess.run(
+            ["docker", "image", "inspect", IMAGE],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode
+        == 0
+    )
 
 
 def _livekit_reachable(host="localhost", port=7880, timeout=1.0):
@@ -81,7 +86,10 @@ def _skip_reason():
 def _run(script, *args, timeout_s):
     return subprocess.run(
         [os.path.join(LIVE_PROOF, script), *args],
-        cwd=LIVE_PROOF, capture_output=True, text=True, timeout=timeout_s,
+        cwd=LIVE_PROOF,
+        capture_output=True,
+        text=True,
+        timeout=timeout_s,
     )
 
 
@@ -177,7 +185,8 @@ def _run_quality_correlation(tmp_path, log_lines, disconnect_ms, reconnect_ms, t
     log.write_text("\n".join(log_lines) + "\n")
     return subprocess.run(
         ["python3", str(script), str(log), str(t0_host), str(disconnect_ms), str(reconnect_ms)],
-        capture_output=True, text=True,
+        capture_output=True,
+        text=True,
     )
 
 
@@ -194,7 +203,8 @@ def test_quality_correlation_passes_on_the_reviews_own_recorded_numbers(tmp_path
             "00:00:13.568 INFO Live publish paused (subscribed layers: none)",
             "00:00:23.325 INFO Live publish resumed",
         ],
-        disconnect_ms=9000, reconnect_ms=26000,
+        disconnect_ms=9000,
+        reconnect_ms=26000,
     )
     assert "PASS: pause and resume both observed" in result.stdout, result.stdout + result.stderr
     assert result.returncode == 0
@@ -211,14 +221,17 @@ def test_quality_correlation_fails_a_pause_that_exceeds_its_bound(tmp_path):
             "00:00:00 HARNESS start",
             "00:01:00.000 INFO Live publish paused (subscribed layers: none)",
         ],
-        disconnect_ms=9000, reconnect_ms=70000,
+        disconnect_ms=9000,
+        reconnect_ms=70000,
     )
     assert "FAIL: pause took" in result.stdout, result.stdout + result.stderr
     assert "PASS" not in result.stdout
     assert result.returncode == 1
 
 
-def test_quality_correlation_fails_a_resume_logged_after_the_bound_instead_of_printing_a_negative(tmp_path):
+def test_quality_correlation_fails_a_resume_logged_after_the_bound_instead_of_printing_a_negative(
+    tmp_path,
+):
     # The old resume condition had no upper bound either, and its PASS
     # message printed "reconnect_s - resumed_at" unconditionally -- a resume
     # logged well after the second viewer's video produced a negative number
@@ -231,7 +244,8 @@ def test_quality_correlation_fails_a_resume_logged_after_the_bound_instead_of_pr
             "00:00:09.500 INFO Live publish paused (subscribed layers: none)",
             "00:00:46.000 INFO Live publish resumed",
         ],
-        disconnect_ms=9000, reconnect_ms=26000,
+        disconnect_ms=9000,
+        reconnect_ms=26000,
     )
     assert "FAIL: resume logged" in result.stdout, result.stdout + result.stderr
     assert "before the second viewer's video" not in result.stdout
@@ -245,8 +259,8 @@ def test_the_scripts_themselves_poll_for_harness_failed_not_bare_failed():
     # only in a 1-in-6 flaky live run.
     for script in ("run-proof.sh", "run-quality-proof.sh"):
         text = open(os.path.join(LIVE_PROOF, script)).read()
-        assert 'grep -q "HARNESS FAILED"' in text, (
-            "{} does not poll for HARNESS FAILED".format(script)
+        assert 'grep -q "HARNESS FAILED"' in text, "{} does not poll for HARNESS FAILED".format(
+            script
         )
         assert 'grep -q "FAILED"' not in text, (
             "{} still has a bare 'FAILED' poll, which aioice's own pruning "
@@ -265,12 +279,13 @@ def _relay_attempt_verdict(result):
     if "the selected pair is not a relay pair" in result.stdout:
         return "hard_fail"
     if "probe exit=" not in result.stdout:
-        return ("run-relay-proof.sh never reached the probe (see stderr below), "
-                "not a timing flake")
+        return "run-relay-proof.sh never reached the probe (see stderr below), not a timing flake"
     if "FAILED: connected, but no nominated pair was ever found" in result.stdout:
-        return ("connected, but the nominated-pair read itself failed -- the "
-                "private aioice attribute read relay_probe.py's own docstring "
-                "flags as fragile, not a DTLS timing issue")
+        return (
+            "connected, but the nominated-pair read itself failed -- the "
+            "private aioice attribute read relay_probe.py's own docstring "
+            "flags as fragile, not a DTLS timing issue"
+        )
     return "did not reach ICE/DTLS connected before the timeout"
 
 
@@ -288,31 +303,40 @@ def test_relay_attempt_verdict_tells_a_structural_failure_from_a_timing_one():
         r.stdout, r.stderr = stdout, stderr
         return r
 
-    assert _relay_attempt_verdict(result(
-        "  probe exit=0\nSELECTED PAIR LOCAL CANDIDATE TYPE: relay\n"
-    )) == "pass"
-    assert _relay_attempt_verdict(result(
-        "  probe exit=5\nFAILED: the selected pair is not a relay pair\n"
-    )) == "hard_fail"
+    assert (
+        _relay_attempt_verdict(
+            result("  probe exit=0\nSELECTED PAIR LOCAL CANDIDATE TYPE: relay\n")
+        )
+        == "pass"
+    )
+    assert (
+        _relay_attempt_verdict(
+            result("  probe exit=5\nFAILED: the selected pair is not a relay pair\n")
+        )
+        == "hard_fail"
+    )
     # No image: run-relay-proof.sh's own early exit, before it ever prints
     # "probe exit=" -- the message is on stderr, which stdout-only string
     # matching cannot see at all.
-    never_reached = _relay_attempt_verdict(result(
-        "=== relay / humble / room=fl-relay-proof-humble-1 ===\n",
-        stderr="run-relay-proof.sh: no image fleetless-bridge-dev-humble.\n",
-    ))
+    never_reached = _relay_attempt_verdict(
+        result(
+            "=== relay / humble / room=fl-relay-proof-humble-1 ===\n",
+            stderr="run-relay-proof.sh: no image fleetless-bridge-dev-humble.\n",
+        )
+    )
     assert "never reached the probe" in never_reached
     assert "timing out" not in never_reached
     # relay_probe.py exit 4: connected, but the private aioice read failed.
-    fragile_read = _relay_attempt_verdict(result(
-        "  probe exit=4\nFAILED: connected, but no nominated pair was ever found\n"
-    ))
+    fragile_read = _relay_attempt_verdict(
+        result("  probe exit=4\nFAILED: connected, but no nominated pair was ever found\n")
+    )
     assert "nominated-pair read itself failed" in fragile_read
     assert "timing out" not in fragile_read
     # relay_probe.py exit 3: the genuine, documented timing flake.
-    assert _relay_attempt_verdict(result(
-        "  probe exit=3\nFAILED: never reached connected\n"
-    )) == "did not reach ICE/DTLS connected before the timeout"
+    assert (
+        _relay_attempt_verdict(result("  probe exit=3\nFAILED: never reached connected\n"))
+        == "did not reach ICE/DTLS connected before the timeout"
+    )
 
 
 @pytest.mark.slow
@@ -370,13 +394,16 @@ def test_relay_path_is_selected_when_host_and_srflx_are_blocked():
                 warnings.warn(
                     "relay path selected only on attempt {} of 3 -- see this "
                     "test's own docstring for what a retry here can and "
-                    "cannot rule out".format(attempt))
+                    "cannot rule out".format(attempt)
+                )
             return  # PASS
         if verdict == "hard_fail":
             pytest.fail(
                 "attempt {}: a pair WAS selected but it was not relay -- "
                 "the forcing mechanism itself failed, not a timing flake:\n{}".format(
-                    attempt, result.stdout[-4000:]))
+                    attempt, result.stdout[-4000:]
+                )
+            )
         # Anything else retries, bounded -- see _relay_attempt_verdict for
         # what each remaining cause means and why they are told apart rather
         # than lumped into one "timing out" catch-all.
@@ -384,7 +411,9 @@ def test_relay_path_is_selected_when_host_and_srflx_are_blocked():
     pytest.fail(
         "the relay path was not selected in {} attempts. Last attempt's cause: "
         "{}\nstdout:\n{}\nstderr:\n{}".format(
-            len(attempts), causes[-1], attempts[-1].stdout[-4000:], attempts[-1].stderr[-2000:]))
+            len(attempts), causes[-1], attempts[-1].stdout[-4000:], attempts[-1].stderr[-2000:]
+        )
+    )
 
 
 @pytest.mark.slow
@@ -412,7 +441,10 @@ def test_quality_pauses_when_the_viewer_disconnects_and_resumes_when_it_returns(
 
     result = _run("run-quality-proof.sh", DISTRO, timeout_s=150)
     assert "PASS: pause and resume both observed" in result.stdout, (
-        "quality proof did not pass; output:\n" + result.stdout[-6000:] + "\n" + result.stderr[-2000:]
+        "quality proof did not pass; output:\n"
+        + result.stdout[-6000:]
+        + "\n"
+        + result.stderr[-2000:]
     )
 
 

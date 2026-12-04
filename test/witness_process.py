@@ -24,6 +24,7 @@ own `time.monotonic()` is comparable with it. It runs until it is
 terminated. The name does not start with `test_`, so pytest does not collect
 it.
 """
+
 import json
 import os
 import sys
@@ -57,7 +58,9 @@ def main(argv):
     topic = argv[1]
     rclpy.init(args=[])
     node = rclpy.create_node("test_witness_process_{}".format(os.getpid()))
-    subscription = node.create_subscription(Twist, topic, lambda msg: emit("rx", x=msg.linear.x), 10)
+    subscription = node.create_subscription(
+        Twist, topic, lambda msg: emit("rx", x=msg.linear.x), 10
+    )
 
     def publishers():
         # The same rule as `_wait_until_matched`: the subscription's own count

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The `failsafe_watchdog` frame on the wire: the runtime's state once after
 every `hello_ok`, and again on every change while a session is open."""
+
 import asyncio
 
 from fake_cloud import FakeCloud, sequence
@@ -62,7 +63,10 @@ def test_a_change_of_the_watchdog_is_sent_while_a_session_is_open():
 
     box = asyncio.run(scenario())
     assert (box["failed"]["state"], box["failed"]["reason"], box["failed"]["lateness_ms"]) == (
-        "failed", "late_fire", 23.5)
+        "failed",
+        "late_fire",
+        23.5,
+    )
     assert box["ok"]["state"] == "ok" and box["ok"]["reason"] is None
 
 

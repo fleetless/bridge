@@ -3,6 +3,7 @@
 encode, and the single-slot latest-frame handoff snapshot and live both
 read from. No rclpy node or executor needed — as free of ROS runtime as
 sampling.py, just with image messages."""
+
 import time
 import numpy as np
 import pytest
@@ -273,16 +274,22 @@ def _headers_only(*, sof=0xC0, precision=8, components=3, width=64, height=48):
     import struct
 
     frame_header = (
-        bytes([precision]) + struct.pack(">HH", height, width) + bytes([components])
+        bytes([precision])
+        + struct.pack(">HH", height, width)
+        + bytes([components])
         + b"".join(bytes([index + 1, 0x11, 0]) for index in range(components))
     )
     scan_header = (
-        bytes([components]) + b"".join(bytes([index + 1, 0]) for index in range(components))
+        bytes([components])
+        + b"".join(bytes([index + 1, 0]) for index in range(components))
         + bytes([0, 63, 0])
     )
     return (
-        b"\xff\xd8" + _segment(sof, frame_header) + _segment(0xDA, scan_header)
-        + b"\x12\x34" + b"\xff\xd9"
+        b"\xff\xd8"
+        + _segment(sof, frame_header)
+        + _segment(0xDA, scan_header)
+        + b"\x12\x34"
+        + b"\xff\xd9"
     )
 
 
@@ -303,7 +310,10 @@ def test_jpeg_size_reads_whatever_holds_the_bytes():
 
     data = _jpeg(40, 30)
     for held in (
-        data, bytearray(data), memoryview(data), array.array("B", data),
+        data,
+        bytearray(data),
+        memoryview(data),
+        array.array("B", data),
         np.frombuffer(data, np.uint8),
     ):
         assert jpeg_size(held) == (40, 30)
@@ -422,7 +432,12 @@ def test_jpeg_size_refuses_what_is_not_a_jpeg():
     ):
         assert jpeg_size(data) is None
     for not_bytes in (
-        None, 12, "\xff\xd8", [0xFF, 0xD8], np.zeros((4, 4), np.uint8), np.zeros(8, np.uint16),
+        None,
+        12,
+        "\xff\xd8",
+        [0xFF, 0xD8],
+        np.zeros((4, 4), np.uint8),
+        np.zeros(8, np.uint16),
     ):
         assert jpeg_size(not_bytes) is None
 
@@ -441,7 +456,7 @@ def test_jpeg_size_refuses_a_scan_without_a_frame_header_and_a_second_frame_head
     scan = _segment(0xDA, bytes([1, 1, 0, 0, 63, 0]))
     assert jpeg_size(b"\xff\xd8" + scan + b"\x12\xff\xd9") is None
     one = _headers_only()
-    frame_header = one[2:one.index(b"\xff\xda")]
+    frame_header = one[2 : one.index(b"\xff\xda")]
     assert jpeg_size(one[:2] + frame_header + one[2:]) is None
     # A frame header shorter than its component count says.
     short = bytes([8]) + struct.pack(">HH", 48, 64) + bytes([3]) + bytes([1, 0x11, 0])

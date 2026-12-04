@@ -8,6 +8,7 @@ interval and whether there are B-frames.
 Every access unit comes back as Annex-B bytes, in decode order -- the order a
 camera sends them in and the order the bridge forwards them in.
 """
+
 import fractions
 from typing import List, Optional, Tuple
 
@@ -15,7 +16,9 @@ import av
 import numpy as np
 
 
-def source_pictures(width: int, height: int, frames: int, noisy: bool = False) -> List["np.ndarray"]:
+def source_pictures(
+    width: int, height: int, frames: int, noisy: bool = False
+) -> List["np.ndarray"]:
     """`frames` BGR pictures that differ from one another: a bar that moves
     and a background that changes, so an encoder has something to predict and
     a comparison of two decoded pictures can tell them apart.
@@ -32,7 +35,7 @@ def source_pictures(width: int, height: int, frames: int, noisy: bool = False) -
         else:
             picture = np.full((height, width, 3), (index * 9) % 200 + 20, dtype=np.uint8)
         left = (index * 5) % max(1, width - 8)
-        picture[:, left:left + 8] = (255, 64, 0)
+        picture[:, left : left + 8] = (255, 64, 0)
         pictures.append(picture)
     return pictures
 
@@ -76,8 +79,10 @@ def encode_stream(
     context.pix_fmt = pix_fmt
     context.time_base = fractions.Fraction(1, 30)
     if codec == "libx264":
-        params = "keyint={g}:min-keyint={g}:scenecut=0:bframes={b}:b-adapt=0:repeat-headers=1".format(
-            g=gop, b=bframes
+        params = (
+            "keyint={g}:min-keyint={g}:scenecut=0:bframes={b}:b-adapt=0:repeat-headers=1".format(
+                g=gop, b=bframes
+            )
         )
         if x264_params:
             params += ":" + x264_params
@@ -85,7 +90,10 @@ def encode_stream(
         if bframes == 0:
             options["tune"] = "zerolatency"
     else:
-        options = {"preset": "ultrafast", "x265-params": "keyint={g}:min-keyint={g}:log-level=none".format(g=gop)}
+        options = {
+            "preset": "ultrafast",
+            "x265-params": "keyint={g}:min-keyint={g}:log-level=none".format(g=gop),
+        }
     context.options = options
 
     units: List[bytes] = []
@@ -170,7 +178,7 @@ def with_sps_id(sps: bytes, sps_id: int) -> bytes:
     code = "{:b}".format(sps_id + 1)
     bits = "0" * (len(code) - 1) + code + bits[1:]
     bits += "0" * (-len(bits) % 8)
-    moved = bytes(payload[:3]) + bytes(int(bits[i:i + 8], 2) for i in range(0, len(bits), 8))
+    moved = bytes(payload[:3]) + bytes(int(bits[i : i + 8], 2) for i in range(0, len(bits), 8))
 
     escaped = bytearray()
     zeros = 0

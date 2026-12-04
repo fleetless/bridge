@@ -7,6 +7,7 @@ unflattened into the message tree. Now a parameter is a free-standing name;
 where its value lands is decided by where `${name}` sits in the `message`
 template.
 """
+
 import pytest
 from geometry_msgs.msg import Twist
 from rosidl_runtime_py.utilities import get_message
@@ -65,8 +66,11 @@ def test_a_shared_message_reference_is_followed():
 def test_a_value_is_coerced_to_its_declared_type():
     # JSON cannot tell 1 from 1.0; the declared type can.
     msg = build_from_template(
-        Twist, {"linear": {"x": "${speed}"}}, {"speed": ParameterSpec(type="float64")},
-        {"speed": 1}, shared={},
+        Twist,
+        {"linear": {"x": "${speed}"}},
+        {"speed": ParameterSpec(type="float64")},
+        {"speed": 1},
+        shared={},
     )
     assert isinstance(msg.linear.x, float)
 
@@ -74,8 +78,11 @@ def test_a_value_is_coerced_to_its_declared_type():
 def test_a_value_of_the_wrong_type_is_refused():
     with pytest.raises(TemplateError):
         build_from_template(
-            Twist, {"linear": {"x": "${speed}"}}, {"speed": ParameterSpec(type="float64")},
-            {"speed": "fast"}, shared={},
+            Twist,
+            {"linear": {"x": "${speed}"}},
+            {"speed": ParameterSpec(type="float64")},
+            {"speed": "fast"},
+            shared={},
         )
 
 
@@ -84,7 +91,11 @@ def test_an_undeclared_name_is_refused_not_ignored():
     dropping it would let a stale cloud send a value that never arrives."""
     with pytest.raises(TemplateError, match="warp_factor"):
         build_from_template(
-            Twist, _DRIVE, _DRIVE_PARAMS, {"speed": 1.0, "turn": 0.0, "warp_factor": 9}, shared={},
+            Twist,
+            _DRIVE,
+            _DRIVE_PARAMS,
+            {"speed": 1.0, "turn": 0.0, "warp_factor": 9},
+            shared={},
         )
 
 
@@ -149,8 +160,10 @@ def test_a_reference_to_a_message_that_does_not_exist_is_refused_at_apply_time()
 def test_an_undeclarable_parameter_type_is_refused_at_apply_time():
     with pytest.raises(TemplateError, match="not_a_ros_type"):
         validate_template(
-            Twist, {"linear": {"x": "${speed}"}},
-            {"speed": ParameterSpec(type="not_a_ros_type")}, shared={},
+            Twist,
+            {"linear": {"x": "${speed}"}},
+            {"speed": ParameterSpec(type="not_a_ros_type")},
+            shared={},
         )
 
 
@@ -159,8 +172,10 @@ def test_the_probe_value_type_is_what_decides_not_its_value():
     where that is found out — not the first invoke."""
     with pytest.raises(Exception):
         validate_template(
-            Twist, {"linear": {"x": "${speed}"}},
-            {"speed": ParameterSpec(type="string")}, shared={},
+            Twist,
+            {"linear": {"x": "${speed}"}},
+            {"speed": ParameterSpec(type="string")},
+            shared={},
         )
 
 
@@ -170,8 +185,10 @@ def test_no_parameters_and_an_empty_template_is_trivially_valid():
 
 def test_the_same_checks_work_against_any_message_type():
     validate_template(
-        BatteryState, {"percentage": "${level}"},
-        {"level": ParameterSpec(type="float32")}, shared={},
+        BatteryState,
+        {"percentage": "${level}"},
+        {"level": ParameterSpec(type="float32")},
+        shared={},
     )
 
 

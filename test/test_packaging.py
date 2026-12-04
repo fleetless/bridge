@@ -5,6 +5,7 @@ Not exercised by the other tests: a mismatch here breaks nothing at import
 time -- it breaks `ros2 launch` on a robot, or makes the bridge report a
 version to the cloud that no apt package ever had.
 """
+
 import pathlib
 import re
 
@@ -57,9 +58,7 @@ def test_the_debian_changelog_agrees_with_the_package_version():
     # placeholder rather than a distribution name keeps this test from
     # passing on a template frozen back to one distribution.
     changelog = (ROOT / "debian" / "changelog.in").read_text()
-    entry_version = re.search(
-        r"^ros-@ROS_DISTRO@-fleetless-bridge \(([^)]+)\)", changelog
-    ).group(1)
+    entry_version = re.search(r"^ros-@ROS_DISTRO@-fleetless-bridge \(([^)]+)\)", changelog).group(1)
     upstream_version = entry_version.split("-", 1)[0]
     assert upstream_version == __version__
 
@@ -116,8 +115,13 @@ def test_no_manifest_names_gstreamer_or_gi():
         hits = re.findall(r"gstreamer|python3-gi\b|gir1\.2|\bgst\b", text, re.IGNORECASE)
         assert hits == [], "{} names {}".format(name, sorted(set(hits)))
     dockerfile = (ROOT / "Dockerfile.dev").read_text()
-    for package in ("python3-gi", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0",
-                    "gstreamer1.0-plugins-bad", "gstreamer1.0-plugins-ugly"):
+    for package in (
+        "python3-gi",
+        "gir1.2-gstreamer-1.0",
+        "gir1.2-gst-plugins-base-1.0",
+        "gstreamer1.0-plugins-bad",
+        "gstreamer1.0-plugins-ugly",
+    ):
         assert package in dockerfile, package
 
 
@@ -128,6 +132,10 @@ def test_the_proof_and_sampling_tools_are_not_part_of_what_is_installed():
     assert "packages=[package_name]" in setup_text
     for name in ("encoder-proof", "encoder_proof", "cpu-sample", "cpu_sample", "live-proof"):
         assert name not in setup_text, name
-    for tool in ("tools/encoder-proof/encoder_proof.py", "tools/encoder-proof/README.md",
-                 "tools/cpu-sample/cpu_sample.py", "tools/cpu-sample/README.md"):
+    for tool in (
+        "tools/encoder-proof/encoder_proof.py",
+        "tools/encoder-proof/README.md",
+        "tools/cpu-sample/cpu_sample.py",
+        "tools/cpu-sample/README.md",
+    ):
         assert (ROOT / tool).is_file(), tool

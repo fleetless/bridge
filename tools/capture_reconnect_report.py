@@ -17,6 +17,7 @@ fresh hello, with no new error having occurred to trigger it.
     FLEETLESS_TOKEN=frt_capture FLEETLESS_CLOUD_URL=ws://127.0.0.1:8101/bridge \
         ROS_DOMAIN_ID=5 ./run-bridge.sh
 """
+
 import argparse
 import asyncio
 import json
@@ -92,12 +93,16 @@ async def main():
             print("\n=== closing to simulate the cloud restarting ===\n")
             await ws.close(1001, "simulated cloud restart")
         else:
-            print("\n=== SESSION 2 (fresh hello, SAME still-wrong config, nothing new happened) ===")
+            print(
+                "\n=== SESSION 2 (fresh hello, SAME still-wrong config, nothing new happened) ==="
+            )
             msg = await _one_session(ws, "session-2")
             result["second_msg"] = msg
-            print("\n*** session 2's UNSOLICITED report, no new error occurred: {} ***".format(
-                json.dumps(msg)
-            ))
+            print(
+                "\n*** session 2's UNSOLICITED report, no new error occurred: {} ***".format(
+                    json.dumps(msg)
+                )
+            )
             await ws.close()
 
     server = await serve(handler, "127.0.0.1", args.port)

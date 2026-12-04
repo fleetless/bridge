@@ -6,6 +6,7 @@ testable against a `float` clock instead of a sleep. `client.py` feeds it the
 cloud's ping numbers and the local queue dwell and asks `evaluate` on a tick;
 `ros_runtime.py` pulls the levers when a `Transition` comes back.
 """
+
 from collections import deque
 from dataclasses import dataclass
 from typing import Any, Deque, Dict, Mapping, Optional, Tuple
@@ -50,17 +51,37 @@ class LowBandwidthSettings:
         merged.update({k: v for k, v in params.items() if v is not None})
         merged.update({k: v for k, v in yaml.items() if v is not None})
         _check(merged["mode"] in _MODES, "mode", "one of auto, on, off")
-        _check(_is_int(merged["enter_lag_ms"]) and merged["enter_lag_ms"] >= 100, "enter_lag_ms", "an integer >= 100")
-        _check(_is_int(merged["enter_after_s"]) and merged["enter_after_s"] >= 1, "enter_after_s", "an integer >= 1")
-        _check(_is_int(merged["exit_lag_ms"]) and merged["exit_lag_ms"] >= 0, "exit_lag_ms", "an integer >= 0")
-        _check(_is_int(merged["exit_after_s"]) and merged["exit_after_s"] >= 1, "exit_after_s", "an integer >= 1")
+        _check(
+            _is_int(merged["enter_lag_ms"]) and merged["enter_lag_ms"] >= 100,
+            "enter_lag_ms",
+            "an integer >= 100",
+        )
+        _check(
+            _is_int(merged["enter_after_s"]) and merged["enter_after_s"] >= 1,
+            "enter_after_s",
+            "an integer >= 1",
+        )
+        _check(
+            _is_int(merged["exit_lag_ms"]) and merged["exit_lag_ms"] >= 0,
+            "exit_lag_ms",
+            "an integer >= 0",
+        )
+        _check(
+            _is_int(merged["exit_after_s"]) and merged["exit_after_s"] >= 1,
+            "exit_after_s",
+            "an integer >= 1",
+        )
         # Crossed thresholds leave no hysteresis: one reading satisfies the
         # enter rule and the exit rule, and the mode flips on every tick.
         # Contracts compares the pair only when the YAML carries both keys, so
         # a lone `exit_lag_ms` above the default is published and valid and
         # arrives here crossed. This check is the only one that sees that, from
         # the YAML apply as much as from `ros2 param set`.
-        _check(merged["exit_lag_ms"] <= merged["enter_lag_ms"], "exit_lag_ms", "at or below enter_lag_ms")
+        _check(
+            merged["exit_lag_ms"] <= merged["enter_lag_ms"],
+            "exit_lag_ms",
+            "at or below enter_lag_ms",
+        )
         _check(
             _is_num(merged["datapoint_max_hz"]) and 0 < merged["datapoint_max_hz"] <= 20,
             "datapoint_max_hz",

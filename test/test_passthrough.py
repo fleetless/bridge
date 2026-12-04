@@ -12,6 +12,7 @@ Streams are encoded with libx264 in `h264_streams.py`. The clock is injected:
 "ten seconds without a keyframe" is asserted to the second without waiting
 for one.
 """
+
 import asyncio
 import contextlib
 import logging
@@ -191,7 +192,9 @@ def test_parameter_sets_given_out_of_band_reach_every_keyframe():
 
 
 @pytest.mark.parametrize("repeated, once", [(7, 8), (8, 7)])
-def test_a_keyframe_that_carries_one_set_gets_the_other_in_the_order_a_decoder_needs(repeated, once):
+def test_a_keyframe_that_carries_one_set_gets_the_other_in_the_order_a_decoder_needs(
+    repeated, once
+):
     """A source that repeats its SPS with every keyframe and sent its PPS
     once -- or the other way round. A PPS refers to its SPS, and a decoder
     drops one whose SPS it has not seen: the stored set has to go where the
@@ -213,7 +216,9 @@ def test_a_keyframe_that_carries_one_set_gets_the_other_in_the_order_a_decoder_n
     first = out[0]
     kinds = _types(first)
     assert first.keyframe
-    assert max(i for i, kind in enumerate(kinds) if kind == 7) < min(i for i, kind in enumerate(kinds) if kind == 8)
+    assert max(i for i, kind in enumerate(kinds) if kind == 7) < min(
+        i for i, kind in enumerate(kinds) if kind == 8
+    )
     assert max(i for i, kind in enumerate(kinds) if kind == 8) < kinds.index(5)
     assert kinds.count(7) == 1 and kinds.count(8) == 1
 
@@ -255,7 +260,9 @@ def test_an_access_unit_delimiter_stays_in_front():
     units = streams.encode_stream(frames=8, gop=4)
     sps, pps = streams.parameter_sets(units[0])
     aud = b"\x09\xf0"
-    with_aud = [streams.join([aud] + streams.split(streams.strip_parameter_sets(unit))) for unit in units]
+    with_aud = [
+        streams.join([aud] + streams.split(streams.strip_parameter_sets(unit))) for unit in units
+    ]
 
     async def scenario():
         stream = _stream()
@@ -450,7 +457,9 @@ def test_an_access_unit_larger_than_the_cameras_size_allows_is_dropped():
     assert at_the_limit is True and kept.timestamp_ms == 10_000
     assert over is False
     # Units 0 and 1 went out; 2 was dropped, 3 with it; 4 is the next keyframe.
-    assert [unit.timestamp_ms for unit in out] == [10_000, 10_033] + [10_133 + i * 33 for i in range(4)]
+    assert [unit.timestamp_ms for unit in out] == [10_000, 10_033] + [
+        10_133 + i * 33 for i in range(4)
+    ]
     assert out[2].keyframe
     assert len([line for line in lines if "not parseable" in line]) == 1
     assert "bytes" in lines[0]
@@ -487,7 +496,9 @@ def test_an_access_unit_of_more_pieces_than_the_picture_has_macroblocks_is_dropp
     assert elapsed < 0.5  # read whole, that one unit took one to three seconds
     # The keyframe and the unit at the limit went out; the one over it was
     # dropped, and what followed it waited for the next keyframe.
-    assert [unit.timestamp_ms for unit in out] == [10_000, 10_033] + [10_133 + i * 33 for i in range(4)]
+    assert [unit.timestamp_ms for unit in out] == [10_000, 10_033] + [
+        10_133 + i * 33 for i in range(4)
+    ]
     assert len(out[1].nals) == limit
     assert len([line for line in lines if "NAL units" in line]) == 1
 
@@ -497,7 +508,9 @@ def test_a_stream_of_many_slices_on_a_camera_configured_far_smaller_is_refused_f
     like it must not hide what is actually wrong: 1920x1080 in some eighty slices
     on a camera configured as 64x48 is the wrong size, not an unreadable
     stream."""
-    big = streams.encode_stream(width=1920, height=1080, frames=1, x264_params="slice-max-mbs=100")[0]
+    big = streams.encode_stream(width=1920, height=1080, frames=1, x264_params="slice-max-mbs=100")[
+        0
+    ]
     stream = _stream()
     assert len(streams.split(big)) > stream.max_unit_nals
     with pytest.raises(PassthroughRefused) as refused:
@@ -512,7 +525,11 @@ def test_parameter_sets_from_outside_the_stream_are_counted_too():
 
 
 def test_the_unit_bound_follows_the_configured_size():
-    small, full_hd, uhd = _stream(), _stream(width=1920, height=1080), _stream(width=3840, height=2160)
+    small, full_hd, uhd = (
+        _stream(),
+        _stream(width=1920, height=1080),
+        _stream(width=3840, height=2160),
+    )
     assert small.max_unit_bytes == passthrough.UNIT_MAX_BYTES_FLOOR
     assert full_hd.max_unit_bytes == 3 * 1920 * 1080
     assert uhd.max_unit_bytes == 3 * 3840 * 2160
@@ -652,12 +669,15 @@ def test_an_oversized_unit_of_the_right_size_is_dropped_and_refuses_nothing():
     assert stream.newest_keyframe().timestamp_ms == 10_000
 
 
-@pytest.mark.parametrize("head", [
-    b"",                                             # not Annex B at all
-    b"\x00\x00\x00\x01\x67\x42",                     # an SPS cut short, and the only unit
-    b"\x00\x00\x00\x01\x67\x42\x00\x00\x00\x01\x68",  # an SPS that does not parse
-    b"\x00\x00\x00\x01\xe7\x42\x00\x00\x00\x01\x68",  # the forbidden bit set
-])
+@pytest.mark.parametrize(
+    "head",
+    [
+        b"",  # not Annex B at all
+        b"\x00\x00\x00\x01\x67\x42",  # an SPS cut short, and the only unit
+        b"\x00\x00\x00\x01\x67\x42\x00\x00\x00\x01\x68",  # an SPS that does not parse
+        b"\x00\x00\x00\x01\xe7\x42\x00\x00\x00\x01\x68",  # the forbidden bit set
+    ],
+)
 def test_an_oversized_unit_whose_head_is_not_an_sps_is_dropped_like_any_other(head):
     stream = _stream()
     data = head + b"\xff" * (stream.max_unit_bytes + 1)

@@ -12,6 +12,7 @@ The rule these tests pin: the receive loop stays free to answer pings while
 a config is applying, and configs are still applied in the order they
 arrived.
 """
+
 import asyncio
 
 from fake_cloud import ROBOT_ID, FakeCloud

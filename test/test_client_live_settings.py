@@ -8,6 +8,7 @@ are `test_live_packet_size.py`'s. What this file covers is the wiring: which
 value reaches the runtime, when, and what a section that does not resolve
 costs (a log line, and nothing in the ack).
 """
+
 import asyncio
 import contextlib
 import json
@@ -181,11 +182,15 @@ def test_an_unknown_key_in_the_section_is_ignored():
     ros = FakeRos()
 
     async def script(session, client, box):
-        await session.send_raw(json.dumps({
-            "type": "config",
-            "version": 1,
-            "doc": {"fleetless": 1, "live": {"max_packet_bytes": 900, "codec": "h264"}},
-        }))
+        await session.send_raw(
+            json.dumps(
+                {
+                    "type": "config",
+                    "version": 1,
+                    "doc": {"fleetless": 1, "live": {"max_packet_bytes": 900, "codec": "h264"}},
+                }
+            )
+        )
         box["applied"] = await session.recv_config_applied()
 
     box = _session(ros, script)
@@ -255,11 +260,15 @@ def test_a_yaml_value_out_of_bounds_keeps_the_value_in_force_and_logs_an_error()
     async def script(session, client, box):
         await _config(session, 1, live={"max_packet_bytes": 900})
         for version, value in ((2, 1400), (3, 575), (4, "900"), (5, 900.5)):
-            await session.send_raw(json.dumps({
-                "type": "config",
-                "version": version,
-                "doc": {"fleetless": 1, "live": {"max_packet_bytes": value}},
-            }))
+            await session.send_raw(
+                json.dumps(
+                    {
+                        "type": "config",
+                        "version": version,
+                        "doc": {"fleetless": 1, "live": {"max_packet_bytes": value}},
+                    }
+                )
+            )
             box[version] = await session.recv_config_applied()
         # And the section it had is still the one a later change builds on.
         ros.live_callback({"max_packet_bytes": 800})
@@ -352,7 +361,9 @@ def test_the_encoder_of_the_section_overrides_the_parameter_and_returns_to_it():
         box = _session(ros, script)
     assert _encoders(ros) == ["nvenc", "auto", "nvenc"]
     assert box["client"]._live_settings == LiveSettings(max_packet_bytes=1200, encoder="nvenc")
-    said = [r.getMessage() for r in records if r.levelno == logging.INFO and "live." in r.getMessage()]
+    said = [
+        r.getMessage() for r in records if r.levelno == logging.INFO and "live." in r.getMessage()
+    ]
     # One line per change, about the key that changed and when it holds.
     assert said == [
         "live.encoder is {}: it encodes live video from the next live start on; "
@@ -372,9 +383,13 @@ def test_each_setting_that_moved_gets_its_own_line_and_the_other_gets_none():
     with _client_log() as records:
         _session(ros, script)
     assert [(s.max_packet_bytes, s.encoder) for s in ros.live_settings_calls] == [
-        (900, "software"), (900, "vaapi"), (1000, "v4l2"),
+        (900, "software"),
+        (900, "vaapi"),
+        (1000, "v4l2"),
     ]
-    said = [r.getMessage() for r in records if r.levelno == logging.INFO and "live." in r.getMessage()]
+    said = [
+        r.getMessage() for r in records if r.levelno == logging.INFO and "live." in r.getMessage()
+    ]
     assert [line.split(":")[0] for line in said] == [
         "live.max_packet_bytes is 900",
         "live.encoder is vaapi",
@@ -407,11 +422,18 @@ def test_an_encoder_this_bridge_does_not_know_keeps_the_one_in_force_and_says_so
     async def script(session, client, box):
         await _config(session, 1, live={"encoder": "nvenc", "max_packet_bytes": 900})
         for version, value in ((2, "rkmpp"), (3, "NVENC"), (4, 7)):
-            await session.send_raw(json.dumps({
-                "type": "config",
-                "version": version,
-                "doc": {"fleetless": 1, "live": {"encoder": value, "max_packet_bytes": 1000}},
-            }))
+            await session.send_raw(
+                json.dumps(
+                    {
+                        "type": "config",
+                        "version": version,
+                        "doc": {
+                            "fleetless": 1,
+                            "live": {"encoder": value, "max_packet_bytes": 1000},
+                        },
+                    }
+                )
+            )
             box[version] = await session.recv_config_applied()
 
     with _client_log() as records:

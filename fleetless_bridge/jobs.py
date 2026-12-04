@@ -19,6 +19,7 @@ is running for which slug and queues what to say about it, so it is testable
 without a ROS runtime and stays the single place that decides what "still
 running" means.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -219,7 +220,9 @@ class JobUpdateQueue:
             return
         if update.job_id in self._pending_feedback:
             return  # superseded while the failed send was in flight — drop the stale copy
-        if any(isinstance(item, JobUpdate) and item.job_id == update.job_id for item in self._items):
+        if any(
+            isinstance(item, JobUpdate) and item.job_id == update.job_id for item in self._items
+        ):
             return  # this job's terminal update is already queued — see docstring above
         self._items.appendleft(update.job_id)
         self._pending_feedback[update.job_id] = update
@@ -302,7 +305,9 @@ class JobManager:
         with self._lock:
             if job_id in self._jobs:
                 return
-            self._jobs[job_id] = _JobRecord(job_id=job_id, slug=slug, kind="action", origin="external")
+            self._jobs[job_id] = _JobRecord(
+                job_id=job_id, slug=slug, kind="action", origin="external"
+            )
             self._by_slug.setdefault(slug, {})[job_id] = None
 
     def origin_of(self, job_id: str) -> Optional[str]:
@@ -421,9 +426,7 @@ class JobManager:
         the cloud, or the cloud may mark it `lost` moments before the
         truthful outcome arrives for a job it had already given up on."""
         with self._lock:
-            return [
-                (job_id, record.slug, record.state) for job_id, record in self._jobs.items()
-            ]
+            return [(job_id, record.slug, record.state) for job_id, record in self._jobs.items()]
 
     def hello_jobs(self) -> List[Tuple[str, str, str]]:
         """What `hello.active_jobs` sends: `active_jobs()` without the

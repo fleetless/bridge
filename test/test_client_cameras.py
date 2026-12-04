@@ -3,6 +3,7 @@
 against the fake cloud with the same duck-typed `FakeRos` double as
 test_client_datapoints.py. Real ROS camera behaviour is ros_runtime.py's own
 suite; this file is wire protocol and session plumbing."""
+
 import asyncio
 import json
 
@@ -120,7 +121,11 @@ def test_a_camera_state_is_pumped_out_once_connected():
 
         fake_ros.camera_states.put(
             CameraStateUpdate(
-                "front_cam", True, None, cause="command", observed_at_ms=1786400000000,
+                "front_cam",
+                True,
+                None,
+                cause="command",
+                observed_at_ms=1786400000000,
                 request_id="req-42",
             )
         )
@@ -146,8 +151,12 @@ def test_a_camera_state_error_is_pumped_out_with_its_code_and_message():
 
         fake_ros.camera_states.put(
             CameraStateUpdate(
-                "front_cam", False, ("live_unavailable", "no route to host"),
-                cause="live_lost", observed_at_ms=1786400000000, request_id=None,
+                "front_cam",
+                False,
+                ("live_unavailable", "no route to host"),
+                cause="live_lost",
+                observed_at_ms=1786400000000,
+                request_id=None,
             )
         )
         return await session.recv_camera_state()
@@ -169,7 +178,11 @@ def test_a_camera_state_answering_a_command_echoes_its_request_id():
 
         fake_ros.camera_states.put(
             CameraStateUpdate(
-                "front_cam", True, None, cause="command", observed_at_ms=1786400000000,
+                "front_cam",
+                True,
+                None,
+                cause="command",
+                observed_at_ms=1786400000000,
                 request_id="the-attempt-that-answered",
             )
         )
@@ -186,9 +199,7 @@ def test_disconnecting_stops_every_live_camera():
     fake_ros = FakeRos()
 
     async def send_and_recv(session):
-        await session.send_camera_start(
-            "front_cam", "wss://media.fleetless.dev", "room-1", "tok-1"
-        )
+        await session.send_camera_start("front_cam", "wss://media.fleetless.dev", "room-1", "tok-1")
         await asyncio.sleep(0.05)
         return True
 
@@ -271,16 +282,23 @@ def test_a_snapshot_that_would_exceed_the_socket_ceiling_never_closes_it():
             async with FakeCloud(behavior, max_size=max_bytes) as cloud:
                 client = make_client(cloud, ros=rt)
                 client_task = asyncio.ensure_future(client.run())
-                await rt.apply_cameras(by_slug(
-                    [
-                        CameraConfig(
-                            slug="front",
-                            source=RosSource(topic="/socket_survival_image_raw", type="sensor_msgs/msg/Image"),
-                            width=200, height=200, fps=30, bitrate_kbps=500,
-                            snapshot_interval_seconds=1,
-                        )
-                    ]
-                ))
+                await rt.apply_cameras(
+                    by_slug(
+                        [
+                            CameraConfig(
+                                slug="front",
+                                source=RosSource(
+                                    topic="/socket_survival_image_raw", type="sensor_msgs/msg/Image"
+                                ),
+                                width=200,
+                                height=200,
+                                fps=30,
+                                bitrate_kbps=500,
+                                snapshot_interval_seconds=1,
+                            )
+                        ]
+                    )
+                )
                 deadline = loop.time() + 10.0
                 while "done" not in result_box and loop.time() < deadline:
                     await asyncio.sleep(0.05)

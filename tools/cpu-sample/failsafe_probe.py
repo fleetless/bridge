@@ -29,6 +29,7 @@ ever appear.
 
 The last line is the summary: count, median, p99 and max of each clock.
 """
+
 import argparse
 import json
 import math
@@ -93,8 +94,9 @@ class Probe(Node):
         self.late = {"source": [], "received": [], "callback": []}
         self.counts = {"client": 0, "failsafe": 0, "unmatched": 0, "missed": 0}
         self.done = False
-        qos = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=100,
-                         reliability=ReliabilityPolicy.RELIABLE)
+        qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST, depth=100, reliability=ReliabilityPolicy.RELIABLE
+        )
         self.create_subscription(message_type, topic, self._on_message, qos)
 
     def _write(self, record):
@@ -151,7 +153,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--config", required=True, help="the published fleetless.yaml")
     parser.add_argument("--publisher", required=True, help="the publisher's slug")
-    parser.add_argument("--silences", type=int, default=200, help="stop after this many (default: 200)")
+    parser.add_argument(
+        "--silences", type=int, default=200, help="stop after this many (default: 200)"
+    )
     parser.add_argument("--out", help="the JSON lines file (default: stdout)")
     args = parser.parse_args(argv)
 

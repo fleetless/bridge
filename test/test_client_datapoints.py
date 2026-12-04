@@ -3,6 +3,7 @@
 driven against the fake cloud with a lightweight duck-typed `FakeRos`
 standing in for RosRuntime. Real ROS behaviour is ros_runtime.py's own
 suite; this file is wire protocol and session plumbing."""
+
 import asyncio
 from collections import deque
 
@@ -318,12 +319,16 @@ def test_config_is_applied_and_config_applied_is_sent_back():
 
 
 def test_a_slug_error_from_apply_is_reported_as_ok_false():
-    fake_ros = FakeRos(apply_errors=[
-        ApplyError(
-            slug="bad_slug", kind=APPLY_ERROR_KIND_DATAPOINT,
-            code=APPLY_ERROR_CODE_UNKNOWN, message="unknown type",
-        )
-    ])
+    fake_ros = FakeRos(
+        apply_errors=[
+            ApplyError(
+                slug="bad_slug",
+                kind=APPLY_ERROR_KIND_DATAPOINT,
+                code=APPLY_ERROR_CODE_UNKNOWN,
+                message="unknown type",
+            )
+        ]
+    )
 
     async def send_and_recv(session):
         await session.send_config(2, {})
@@ -408,9 +413,7 @@ def test_type_request_answers_with_definitions_and_unresolved():
         {
             "name": "sensor_msgs/msg/BatteryState",
             "kind": "msg",
-            "fields": [
-                {"name": "percentage", "type": "float", "array": False, "fields": None}
-            ],
+            "fields": [{"name": "percentage", "type": "float", "array": False, "fields": None}],
         }
     ]
     fake_ros = FakeRos(resolve=(definitions, ["unknown_pkg/msg/Ghost"]))
@@ -459,9 +462,7 @@ def test_the_pump_and_the_receive_loop_can_send_concurrently_without_corrupting_
 
     async def send_and_recv(session):
         loop = asyncio.get_event_loop()
-        fake_ros.samples.put_threadsafe(
-            loop, Sample(slug="x", value=1, timestamp_ms=1)
-        )
+        fake_ros.samples.put_threadsafe(loop, Sample(slug="x", value=1, timestamp_ms=1))
         await session.send_config(1, {})
         first = await session.recv()
         second = await session.recv()

@@ -19,6 +19,7 @@ cloud's own parser. Frames the bridge only ever *receives* (`cloud-*`) stay
 on the input-mode copy — this module need not be stricter than the real
 cloud about what it tolerates from itself.
 """
+
 import json
 import pathlib
 from typing import Optional

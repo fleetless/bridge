@@ -30,6 +30,7 @@ cloud's to hold (contracts' `undeclared_parameter`/`unused_parameter`).
 `resolve_failsafe_body` is the one check here that is not a narrower version
 of a cloud check — see its own docstring.
 """
+
 from __future__ import annotations
 
 from typing import Any, Dict, Mapping
@@ -109,7 +110,9 @@ def build_from_template(
         if value is None:
             continue  # required and unsupplied: resolve_template names it, if it is used
         coerced[name] = templates.coerce(value, spec.type)
-    return build_message(message_class, templates.resolve_template(template, coerced, shared=shared))
+    return build_message(
+        message_class, templates.resolve_template(template, coerced, shared=shared)
+    )
 
 
 def validate_template(
@@ -154,8 +157,9 @@ def resolve_failsafe_body(message_class, message: Any, *, shared: Mapping[str, A
     unfilled = templates.placeholder_names(body)
     if unfilled:
         raise templates.TemplateError(
-            "a failsafe message must contain no placeholder — nothing will ever fill "
-            "{}".format(", ".join("'{}'".format(name) for name in sorted(unfilled)))
+            "a failsafe message must contain no placeholder — nothing will ever fill {}".format(
+                ", ".join("'{}'".format(name) for name in sorted(unfilled))
+            )
         )
     # Built once here for the same reason the placeholder check runs here: a
     # failsafe that cannot be built is caught now, not the first time the

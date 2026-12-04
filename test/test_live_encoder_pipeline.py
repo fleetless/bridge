@@ -13,6 +13,7 @@ keyframe on request, a bitrate that follows.
 image installs it (`Dockerfile.dev`); a suite that skipped without it would
 be green on exactly the image that proves nothing.
 """
+
 import pathlib
 import subprocess
 import sys
@@ -44,7 +45,7 @@ def moving_picture(index, width=WIDTH, height=HEIGHT):
     picture[:, :, 0] = (np.arange(width) * 3 + index * 9) % 256
     picture[:, :, 1] = ((np.arange(height) * 2 + index * 5) % 256)[:, None]
     top = (index * 7) % (height - 32)
-    picture[top:top + 32, :, 2] = 255
+    picture[top : top + 32, :, 2] = 255
     return picture
 
 
@@ -85,7 +86,8 @@ def test_the_test_image_has_gstreamer_and_the_stand_in():
     Gst, GstVideo = live_encoder._load_gst()
     assert Gst.version()[0] == 1
     missing = [
-        name for name in ("appsrc", "appsink", "videoconvert", "h264parse", "x264enc")
+        name
+        for name in ("appsrc", "appsink", "videoconvert", "h264parse", "x264enc")
         if Gst.ElementFactory.find(name) is None
     ]
     assert missing == []
@@ -104,7 +106,9 @@ def test_the_test_image_has_gstreamer_and_the_stand_in():
 def _fresh_interpreter(script):
     return subprocess.run(
         [sys.executable, "-X", "faulthandler", "-c", script],
-        capture_output=True, text=True, timeout=120,
+        capture_output=True,
+        text=True,
+        timeout=120,
         cwd=str(pathlib.Path(__file__).resolve().parents[1]),
     )
 
@@ -234,7 +238,9 @@ def test_what_comes_out_decodes_back_to_the_moving_pattern():
     "width, height",
     [(642, 480), (854, 480), (900, 600), (1022, 768), (1026, 770), (1366, 768), (426, 240)],
 )
-def test_a_picture_whose_width_is_not_a_multiple_of_eight_decodes_back_to_the_pattern(width, height):
+def test_a_picture_whose_width_is_not_a_multiple_of_eight_decodes_back_to_the_pattern(
+    width, height
+):
     pipeline = _pipeline(width=width, height=height, bitrate_bps=3_000_000)
     decoder = av.CodecContext.create("h264", "r")
     worst = 0.0
@@ -260,11 +266,15 @@ def test_the_layout_is_the_one_gstreamer_reads_from_the_caps():
         for height in (1, 2, 3, 48, 240, 479, 480, 600, 730, 768, 4320):
             info = GstVideo.VideoInfo.new_from_caps(
                 Gst.Caps.from_string(
-                    "video/x-raw,format=I420,width={},height={},framerate=15/1".format(width, height)
+                    "video/x-raw,format=I420,width={},height={},framerate=15/1".format(
+                        width, height
+                    )
                 )
             )
             assert live_encoder.gst_i420_layout(width, height) == (
-                tuple(info.stride[:3]), tuple(info.offset[:3]), info.size,
+                tuple(info.stride[:3]),
+                tuple(info.offset[:3]),
+                info.size,
             ), (width, height)
 
 
@@ -278,7 +288,7 @@ def test_the_planes_are_copied_row_by_row_to_where_the_layout_puts_them():
     red = np.arange(201, 207, dtype=np.uint8).reshape(2, 3)
     for plane, samples in zip(frame.planes, (luma, blue, red)):
         rows = np.frombuffer(plane, np.uint8).reshape(-1, plane.line_size)
-        rows[:samples.shape[0], :samples.shape[1]] = samples
+        rows[: samples.shape[0], : samples.shape[1]] = samples
 
     packed = np.frombuffer(live_encoder.i420_for_gst(frame), np.uint8)
     strides, offsets, size = live_encoder.gst_i420_layout(6, 4)
@@ -342,7 +352,7 @@ def test_the_stream_names_the_colours_that_are_in_it(width, height):
     luma, blue, red_difference = (
         float(
             np.frombuffer(plane, np.uint8)
-            .reshape(-1, abs(plane.line_size))[:plane.height, :plane.width]
+            .reshape(-1, abs(plane.line_size))[: plane.height, : plane.width]
             .mean()
         )
         for plane in picture.planes
@@ -583,11 +593,20 @@ def test_a_setting_the_installed_element_does_not_have_is_left_out():
 
 def test_the_chains_are_what_the_spec_lists_in_the_order_it_lists_them():
     assert [chain.encoder for chain in CHAINS["nvenc"]] == ["nvv4l2h264enc", "nvh264enc"]
-    assert [chain.encoder for chain in CHAINS["vaapi"]] == ["vah264enc", "vah264lpenc", "vaapih264enc"]
+    assert [chain.encoder for chain in CHAINS["vaapi"]] == [
+        "vah264enc",
+        "vah264lpenc",
+        "vaapih264enc",
+    ]
     assert [chain.encoder for chain in CHAINS["v4l2"]] == ["v4l2h264enc"]
     assert live_encoder.AUTO_ORDER == ("nvenc", "vaapi", "v4l2")
     assert [chain.name for chain in live_encoder.chains_for("auto")] == [
-        "nvenc/jetson", "nvenc/desktop", "vaapi/va", "vaapi/va-lp", "vaapi/vaapi", "v4l2",
+        "nvenc/jetson",
+        "nvenc/desktop",
+        "vaapi/va",
+        "vaapi/va-lp",
+        "vaapi/vaapi",
+        "v4l2",
     ]
     assert live_encoder.chains_for("nvenc") == CHAINS["nvenc"]
     assert live_encoder.chains_for("software") == ()
@@ -600,6 +619,8 @@ def test_the_chains_are_what_the_spec_lists_in_the_order_it_lists_them():
     assert CHAINS["nvenc"][0].keyframe == "force-IDR"
     assert all(
         chain.keyframe == "event"
-        for chains in CHAINS.values() for chain in chains if chain.name != "nvenc/jetson"
+        for chains in CHAINS.values()
+        for chain in chains
+        if chain.name != "nvenc/jetson"
     )
     assert STAND_IN.backend not in CHAINS

@@ -10,6 +10,7 @@ three-part `'pkg/msg/Type'` used everywhere else in the contracts). This
 module is the one place that reads those strings, so introspection.py and
 sampling.py agree on what they mean.
 """
+
 from __future__ import annotations
 
 import re

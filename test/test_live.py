@@ -12,6 +12,7 @@ with no network of its own, and the two things it decides — when a frame is
 produced and what timestamp it carries — are exactly what a fake would have
 to invent.
 """
+
 import asyncio
 import concurrent.futures
 import logging
@@ -176,9 +177,16 @@ class _FakeSignal:
     """The `SignalClient` half `LivePublisher` drives, plus `fire_*` so a test
     can play the server's side of a callback."""
 
-    def __init__(self, *, join=None, fail_connect=None, fail_add_track=None,
-                 fail_offer=None, track_sid="TR_camera",
-                 trickle_with_answer=()):
+    def __init__(
+        self,
+        *,
+        join=None,
+        fail_connect=None,
+        fail_add_track=None,
+        fail_offer=None,
+        track_sid="TR_camera",
+        trickle_with_answer=(),
+    ):
         self.calls = []
         self._trickle_with_answer = list(trickle_with_answer)
         self.close_calls = 0
@@ -187,7 +195,9 @@ class _FakeSignal:
         #: this signal -- (url, token) as start() actually forwarded them.
         self.connect_args = None
         self._join = join or JoinInfo(
-            room_sid="RM_1", room_name="room-1", server_version="1.13.5",
+            room_sid="RM_1",
+            room_name="room-1",
+            server_version="1.13.5",
             ice_servers=(IceServer(urls=("stun:stun.example:3478",)),),
         )
         self._fail_connect = fail_connect
@@ -328,7 +338,8 @@ def _started(**kwargs):
 
 def _turn_failure(code=508, reason="Insufficient Capacity"):
     response = stun.Message(
-        stun.Method.ALLOCATE, stun.Class.ERROR,
+        stun.Method.ALLOCATE,
+        stun.Class.ERROR,
         attributes={"ERROR-CODE": (code, reason)},
     )
     return stun.TransactionFailed(response)
@@ -336,12 +347,14 @@ def _turn_failure(code=508, reason="Insufficient Capacity"):
 
 def _turn_join():
     return JoinInfo(
-        room_sid="RM_1", room_name="room-1",
+        room_sid="RM_1",
+        room_name="room-1",
         ice_servers=(
             IceServer(urls=("stun:stun.example:3478",)),
             IceServer(
                 urls=("turns:turn.example:443?transport=tcp", "stun:second.example:3478"),
-                username="test-user", credential="test-credential",
+                username="test-user",
+                credential="test-credential",
             ),
         ),
     )
@@ -373,21 +386,29 @@ def test_turn_fallback_reuses_session_and_track_without_reporting_loss():
     # Host candidates only: the retry asks neither the relay that just failed
     # nor a STUN server.
     assert second.ice_servers == ()
-    assert [call for call in signal.calls if isinstance(call, tuple) and call[0] == "add_track"] == [
+    assert [
+        call for call in signal.calls if isinstance(call, tuple) and call[0] == "add_track"
+    ] == [
         ("add_track", "fake-track-id", "camera", 64, 48, 500_000),
     ]
-    assert len([call for call in signal.calls if isinstance(call, tuple) and call[0] == "send_offer"]) == 1
+    assert (
+        len([call for call in signal.calls if isinstance(call, tuple) and call[0] == "send_offer"])
+        == 1
+    )
     assert signal.calls.count("connect") == 1
     assert signal_closes == 0
     assert lost == []
     assert not any("disconnected unexpectedly" in message for message in messages)
 
 
-@pytest.mark.parametrize("second_failure, error_type", [
-    (RuntimeError("test-token must stay private"), "RuntimeError"),
-    (_turn_failure(), "TransactionFailed"),
-    (stun.TransactionTimeout(), "TransactionTimeout"),
-])
+@pytest.mark.parametrize(
+    "second_failure, error_type",
+    [
+        (RuntimeError("test-token must stay private"), "RuntimeError"),
+        (_turn_failure(), "TransactionFailed"),
+        (stun.TransactionTimeout(), "TransactionTimeout"),
+    ],
+)
 def test_turn_fallback_reports_second_failure_and_tears_down(second_failure, error_type):
     async def scenario():
         signal = _FakeSignal(join=_turn_join())
@@ -412,11 +433,14 @@ def test_turn_fallback_reports_second_failure_and_tears_down(second_failure, err
     )
 
 
-@pytest.mark.parametrize("join, failure", [
-    (_turn_join(), RuntimeError("not a TURN transaction")),
-    (JoinInfo(ice_servers=(IceServer(urls=("stun:stun.example:3478",)),)), _turn_failure()),
-    (JoinInfo(ice_servers=()), stun.TransactionTimeout()),
-])
+@pytest.mark.parametrize(
+    "join, failure",
+    [
+        (_turn_join(), RuntimeError("not a TURN transaction")),
+        (JoinInfo(ice_servers=(IceServer(urls=("stun:stun.example:3478",)),)), _turn_failure()),
+        (JoinInfo(ice_servers=()), stun.TransactionTimeout()),
+    ],
+)
 def test_turn_fallback_does_not_retry_unrelated_gathering_failures(join, failure):
     """The trigger is a TURN transaction failing for a `join` that named a TURN
     server. Anything else failing, or the same failure with no relay in the
@@ -437,13 +461,16 @@ def test_turn_fallback_does_not_retry_unrelated_gathering_failures(join, failure
     assert signal.close_calls == 1
 
 
-@pytest.mark.parametrize("urls", [
-    ("turn:turn.example:3478",),
-    ("TURNS:turn.example:443?transport=tcp",),
-    ("turn:turn.example:3478", "https://other.example/ice"),
-    ("turn:turn.example:3478", "stuns:secure.example:5349"),
-    ("turn:turn.example:3478", "STUN:stun.example:3478"),
-])
+@pytest.mark.parametrize(
+    "urls",
+    [
+        ("turn:turn.example:3478",),
+        ("TURNS:turn.example:443?transport=tcp",),
+        ("turn:turn.example:3478", "https://other.example/ice"),
+        ("turn:turn.example:3478", "stuns:secure.example:5349"),
+        ("turn:turn.example:3478", "STUN:stun.example:3478"),
+    ],
+)
 def test_turn_fallback_retries_when_the_join_named_no_stun_server(urls):
     """The retry used to need a `stun:` URL to fall back on and gave up
     without one. It asks no server now, so a `join` that names a relay and
@@ -467,16 +494,25 @@ def test_turn_fallback_retries_when_the_join_named_no_stun_server(urls):
 
 def test_turn_fallback_hands_the_second_connection_no_ice_server():
     async def scenario():
-        join = JoinInfo(ice_servers=(
-            IceServer(urls=(
-                "turn:turn.example:3478", "https://other.example/ice",
-                "stun:stun.example:3478",
-            )),
-            IceServer(urls=(
-                "stuns:secure.example:5349", "STUN:upper.example:3478",
-                "STUNS:upper.example:5349", "ftp://other.example/ice",
-            )),
-        ))
+        join = JoinInfo(
+            ice_servers=(
+                IceServer(
+                    urls=(
+                        "turn:turn.example:3478",
+                        "https://other.example/ice",
+                        "stun:stun.example:3478",
+                    )
+                ),
+                IceServer(
+                    urls=(
+                        "stuns:secure.example:5349",
+                        "STUN:upper.example:3478",
+                        "STUNS:upper.example:5349",
+                        "ftp://other.example/ice",
+                    )
+                ),
+            )
+        )
         signal = _FakeSignal(join=join)
         first = _FakeConnection(fail_local=_turn_failure())
         second = _FakeConnection()
@@ -521,18 +557,26 @@ def test_turn_fallback_logs_timeout_without_credentials():
     assert "timed out" in warnings[0]
     assert warnings[0].endswith("retrying without TURN")
     assert "turns:turn.example:443" in warnings[0]
-    assert not any(secret in "".join(messages) for secret in (
-        "test-user", "test-credential", "test-token", "transport=tcp",
-    ))
+    assert not any(
+        secret in "".join(messages)
+        for secret in (
+            "test-user",
+            "test-credential",
+            "test-token",
+            "transport=tcp",
+        )
+    )
 
 
 def test_turn_fallback_logs_code_and_redacts_reason_and_url_query():
     async def scenario():
         signal = _FakeSignal(join=_turn_join())
-        first = _FakeConnection(fail_local=_turn_failure(
-            reason="test-user test-credential test-token "
-            "test%2Duser test%2Dcredential test%2Dtoken\nFORGED LOG LINE"
-        ))
+        first = _FakeConnection(
+            fail_local=_turn_failure(
+                reason="test-user test-credential test-token "
+                "test%2Duser test%2Dcredential test%2Dtoken\nFORGED LOG LINE"
+            )
+        )
         second = _FakeConnection()
         handler, watched = _capturing()
         try:
@@ -550,19 +594,28 @@ def test_turn_fallback_logs_code_and_redacts_reason_and_url_query():
     assert warnings[0].endswith("retrying without TURN")
     assert "turns:turn.example:443" in warnings[0]
     assert "Insufficient Capacity" in warnings[0]
-    assert not any(secret in "".join(messages) for secret in (
-        "test-user", "test-credential", "test-token", "transport=tcp",
-        "test%2Duser", "test%2Dcredential", "test%2Dtoken", "FORGED LOG LINE",
-    ))
+    assert not any(
+        secret in "".join(messages)
+        for secret in (
+            "test-user",
+            "test-credential",
+            "test-token",
+            "transport=tcp",
+            "test%2Duser",
+            "test%2Dcredential",
+            "test%2Dtoken",
+            "FORGED LOG LINE",
+        )
+    )
     assert "\n" not in warnings[0]
 
 
 def test_turn_fallback_rejects_untrusted_error_code():
     async def scenario():
         signal = _FakeSignal(join=_turn_join())
-        first = _FakeConnection(fail_local=_turn_failure(
-            code="508\nFORGED LOG LINE", reason="untrusted reason"
-        ))
+        first = _FakeConnection(
+            fail_local=_turn_failure(code="508\nFORGED LOG LINE", reason="untrusted reason")
+        )
         second = _FakeConnection()
         handler, watched = _capturing()
         try:
@@ -584,12 +637,12 @@ def test_turn_fallback_rejects_untrusted_error_code():
 
 def test_turn_fallback_redacts_unsafe_turn_address():
     async def scenario():
-        join = JoinInfo(ice_servers=(
-            IceServer(urls=("stun:stun.example:3478",)),
-            IceServer(urls=(
-                "turns:test%2Dtoken.example:443?transport=tcp",
-            )),
-        ))
+        join = JoinInfo(
+            ice_servers=(
+                IceServer(urls=("stun:stun.example:3478",)),
+                IceServer(urls=("turns:test%2Dtoken.example:443?transport=tcp",)),
+            )
+        )
         signal = _FakeSignal(join=join)
         first = _FakeConnection(fail_local=_turn_failure())
         second = _FakeConnection()
@@ -660,13 +713,16 @@ def test_the_ice_servers_from_join_reach_the_connection_factory():
     servers exist for."""
 
     async def scenario():
-        signal = _FakeSignal(join=JoinInfo(
-            room_sid="RM_1", room_name="room-1",
-            ice_servers=(
-                IceServer(urls=("stun:stun.example:3478",)),
-                IceServer(urls=("turn:turn.example:3478",), username="u", credential="c"),
-            ),
-        ))
+        signal = _FakeSignal(
+            join=JoinInfo(
+                room_sid="RM_1",
+                room_name="room-1",
+                ice_servers=(
+                    IceServer(urls=("stun:stun.example:3478",)),
+                    IceServer(urls=("turn:turn.example:3478",), username="u", credential="c"),
+                ),
+            )
+        )
         pub, signal, connection, _ = _started(signal=signal)
         await pub.start("wss://media.example", "room-1", "tok-1")
         await pub.stop()
@@ -674,7 +730,8 @@ def test_the_ice_servers_from_join_reach_the_connection_factory():
 
     connection = asyncio.run(scenario())
     assert [s.urls for s in connection.ice_servers] == [
-        ("stun:stun.example:3478",), ("turn:turn.example:3478",)
+        ("stun:stun.example:3478",),
+        ("turn:turn.example:3478",),
     ]
     assert connection.ice_servers[1].username == "u"
     assert connection.ice_servers[1].credential == "c"
@@ -698,29 +755,38 @@ def test_the_default_factory_keeps_turn_and_drops_stun():
     address from the first connectivity check. A reflexive candidate adds
     nothing, and asking for one costs the full gathering timeout on every
     interface that reaches no STUN server."""
-    servers = _ice_servers_without_stun((
-        IceServer(urls=("stun:stun.example:3478", "STUN:upper.example:3478")),
-        IceServer(urls=("stuns:secure.example:5349", "STUNS:upper.example:5349")),
-        IceServer(
-            urls=(
-                "stun:second.example:3478",
-                "turn:turn.example:3478?transport=udp",
-                "turns:turn.example:443?transport=tcp",
+    servers = _ice_servers_without_stun(
+        (
+            IceServer(urls=("stun:stun.example:3478", "STUN:upper.example:3478")),
+            IceServer(urls=("stuns:secure.example:5349", "STUNS:upper.example:5349")),
+            IceServer(
+                urls=(
+                    "stun:second.example:3478",
+                    "turn:turn.example:3478?transport=udp",
+                    "turns:turn.example:443?transport=tcp",
+                ),
+                username="u",
+                credential="c",
             ),
-            username="u", credential="c",
-        ),
-    ))
+        )
+    )
     assert [(server.urls, server.username, server.credential) for server in servers] == [
-        (["turn:turn.example:3478?transport=udp", "turns:turn.example:443?transport=tcp"],
-         "u", "c"),
+        (
+            ["turn:turn.example:3478?transport=udp", "turns:turn.example:443?transport=tcp"],
+            "u",
+            "c",
+        ),
     ]
 
     async def real_peer():
-        pc = _default_connection_factory((
-            IceServer(urls=("stun:stun.example:3478",)),
-            IceServer(urls=("turn:turn.example:3478?transport=udp",),
-                      username="u", credential="c"),
-        ))
+        pc = _default_connection_factory(
+            (
+                IceServer(urls=("stun:stun.example:3478",)),
+                IceServer(
+                    urls=("turn:turn.example:3478?transport=udp",), username="u", credential="c"
+                ),
+            )
+        )
         try:
             return _gathering_servers(pc)
         finally:
@@ -858,8 +924,10 @@ def test_a_start_that_falls_back_from_turn_still_logs_one_start_line():
         handler, watched = _capturing()
         try:
             pub = _publisher(
-                signal, [_FakeConnection(fail_local=_turn_failure()), _FakeConnection()],
-                _FakeTrack(), slug="front",
+                signal,
+                [_FakeConnection(fail_local=_turn_failure()), _FakeConnection()],
+                _FakeTrack(),
+                slug="front",
             )
             await pub.start("wss://media.example", "room-1", "test-token")
             await pub.stop()
@@ -871,14 +939,12 @@ def test_a_start_that_falls_back_from_turn_still_logs_one_start_line():
 
 
 def test_a_failed_start_logs_no_start_line():
-    """"Ready" is a claim. A start that raised must not make it."""
+    """ "Ready" is a claim. A start that raised must not make it."""
 
     async def scenario():
         handler, watched = _capturing()
         try:
-            pub, _, _, _ = _started(
-                slug="front", connection=_FakeConnection(fail_offer=True)
-            )
+            pub, _, _, _ = _started(slug="front", connection=_FakeConnection(fail_offer=True))
             with pytest.raises(LiveStartError):
                 await pub.start("wss://media.example", "room-1", "tok-1")
             return handler.messages
@@ -915,9 +981,11 @@ def test_a_join_failures_raw_message_reaches_neither_the_error_nor_its_traceback
     token = "not-a-real-token"
 
     async def scenario():
-        signal = _FakeSignal(fail_connect=RuntimeError(
-            "401, url=URL('ws://media.example/rtc?access_token=" + token + "')"
-        ))
+        signal = _FakeSignal(
+            fail_connect=RuntimeError(
+                "401, url=URL('ws://media.example/rtc?access_token=" + token + "')"
+            )
+        )
         pub, _, _, _ = _started(signal=signal)
         with pytest.raises(LiveStartError) as excinfo:
             await pub.start("wss://media.example", "room-1", token)
@@ -940,9 +1008,11 @@ def test_a_publish_failures_raw_message_reaches_neither_the_error_nor_its_traceb
     token = "not-a-real-token"
 
     async def scenario():
-        signal = _FakeSignal(fail_offer=RuntimeError(
-            "offer refused for ws://media.example/rtc?access_token=" + token
-        ))
+        signal = _FakeSignal(
+            fail_offer=RuntimeError(
+                "offer refused for ws://media.example/rtc?access_token=" + token
+            )
+        )
         pub, _, _, _ = _started(signal=signal)
         with pytest.raises(LiveStartError) as excinfo:
             await pub.start("wss://media.example", "room-1", token)
@@ -974,9 +1044,7 @@ def test_a_failed_add_track_is_reported_and_tears_both_halves_down():
 
 def test_a_failed_offer_is_reported_and_tears_both_halves_down():
     async def scenario():
-        pub, signal, connection, _ = _started(
-            connection=_FakeConnection(fail_offer=True)
-        )
+        pub, signal, connection, _ = _started(connection=_FakeConnection(fail_offer=True))
         with pytest.raises(LiveStartError):
             await pub.start("wss://media.example", "room-1", "tok-1")
         return signal, connection
@@ -994,9 +1062,7 @@ def test_a_track_factory_failure_is_reported_as_live_start_error_and_tears_down(
     reach."""
 
     async def scenario():
-        pub, signal, connection, _ = _started(
-            track=RuntimeError("no camera hardware")
-        )
+        pub, signal, connection, _ = _started(track=RuntimeError("no camera hardware"))
         with pytest.raises(LiveStartError):
             await pub.start("wss://media.example", "room-1", "tok-1")
         return signal, connection
@@ -1130,9 +1196,7 @@ def test_feed_frames_survives_a_push_failure_and_keeps_running():
         holder.set(_solid_frame(), timestamp_ms=100)
         # Fails on the very first push; a crashed loop would never get to the
         # second, later frame at all.
-        pub, _, _, track = _started(
-            holder=holder, fps=50, track=_FakeTrack(fail_first_n=1)
-        )
+        pub, _, _, track = _started(holder=holder, fps=50, track=_FakeTrack(fail_first_n=1))
         await pub.start("wss://media.example", "room-1", "tok-1")
         await asyncio.sleep(0.05)
         holder.set(_solid_frame(), timestamp_ms=200)
@@ -1269,11 +1333,14 @@ def test_a_remote_candidate_reaches_the_peer_connection():
     async def scenario():
         pub, signal, connection, _ = _started()
         await pub.start("wss://media.example", "room-1", "tok-1")
-        signal.fire("on_trickle", {
-            "candidate": "candidate:1 1 udp 2130706431 10.0.0.1 42000 typ host",
-            "sdpMid": "0",
-            "sdpMLineIndex": 0,
-        })
+        signal.fire(
+            "on_trickle",
+            {
+                "candidate": "candidate:1 1 udp 2130706431 10.0.0.1 42000 typ host",
+                "sdpMid": "0",
+                "sdpMLineIndex": 0,
+            },
+        )
         await asyncio.sleep(0)
         await asyncio.sleep(0)
         await pub.stop()
@@ -1291,8 +1358,11 @@ def test_a_candidate_that_arrives_before_the_answer_is_applied_is_not_dropped():
     the three distributions and costs candidates on the third — and behind NAT
     the relay candidate can be one of them."""
 
-    early = {"candidate": "candidate:9 1 udp 41885439 203.0.113.7 3478 typ relay",
-             "sdpMid": "0", "sdpMLineIndex": 0}
+    early = {
+        "candidate": "candidate:9 1 udp 41885439 203.0.113.7 3478 typ relay",
+        "sdpMid": "0",
+        "sdpMLineIndex": 0,
+    }
 
     async def scenario():
         signal = _FakeSignal(trickle_with_answer=[early])
@@ -1560,7 +1630,8 @@ def _paused_with_a_held_message(*, fps=4, held=None, on_resume=None):
     holder.set(_coloured_frame(1), timestamp_ms=100)
     held = held if held is not None else concurrent.futures.Future()
     pub, signal, connection, track = _started(
-        holder=holder, fps=fps,
+        holder=holder,
+        fps=fps,
         connection=_FakeConnection(sender=_RecordingSender(order)),
         track=_RecordingTrack(order),
         on_resume=on_resume if on_resume is not None else (lambda: held),
@@ -1672,7 +1743,9 @@ def test_a_conversion_that_fails_does_not_hold_the_resume():
         watched.removeHandler(handler)
     assert order == [("track", True), ("keyframe",)]
     messages = [m for m in handler.messages if "newest frame" in m]
-    assert messages == ["Resuming live without waiting longer for the camera's newest frame: RuntimeError"]
+    assert messages == [
+        "Resuming live without waiting longer for the camera's newest frame: RuntimeError"
+    ]
     assert "hunter2" not in " ".join(messages)  # by type name, like every other log line here
 
 
@@ -1685,7 +1758,9 @@ def test_a_pause_during_the_wait_takes_the_resume_back():
         del order[:]
 
         signal.fire("on_quality_update", _quality(False, False, True))
-        signal.fire("on_quality_update", _quality(False, False, False))  # gone again before the frame landed
+        signal.fire(
+            "on_quality_update", _quality(False, False, False)
+        )  # gone again before the frame landed
         holder.set(_coloured_frame(2), timestamp_ms=200)
         held.set_result(None)
         await asyncio.sleep(0.05)
@@ -1752,8 +1827,7 @@ def test_a_quality_update_carrying_no_layers_changes_nothing():
         pub, signal, connection, _ = _started()
         await pub.start("wss://media.example", "room-1", "tok-1")
         signal.fire("on_quality_update", {"trackSid": "TR_camera"})
-        signal.fire("on_quality_update", {"trackSid": "TR_camera",
-                                          "subscribedQualities": []})
+        signal.fire("on_quality_update", {"trackSid": "TR_camera", "subscribedQualities": []})
         await asyncio.sleep(0)
         await pub.stop()
         return connection.sender
@@ -1769,8 +1843,9 @@ def test_a_quality_update_about_another_track_is_ignored():
         # Our own track is subscribed, and an all-off update WOULD pause —
         # which is what makes the sid the only reason nothing happens below.
         signal.fire("on_quality_update", _quality(False, False, True))
-        signal.fire("on_quality_update",
-                    _quality(False, False, False, track_sid="TR_somebody_else"))
+        signal.fire(
+            "on_quality_update", _quality(False, False, False, track_sid="TR_somebody_else")
+        )
         await asyncio.sleep(0)
         await pub.stop()
         return connection.sender
@@ -1802,19 +1877,23 @@ def test_subscribed_codecs_are_read_as_well_as_subscribed_qualities():
     async def scenario():
         pub, signal, connection, _ = _started()
         await pub.start("wss://media.example", "room-1", "tok-1")
-        signal.fire("on_quality_update", {
-            "trackSid": "TR_camera",
-            "subscribedCodecs": [
-                {"codec": "vp8", "qualities": [{"quality": "HIGH", "enabled": True}]}
-            ],
-        })
+        signal.fire(
+            "on_quality_update",
+            {
+                "trackSid": "TR_camera",
+                "subscribedCodecs": [
+                    {"codec": "vp8", "qualities": [{"quality": "HIGH", "enabled": True}]}
+                ],
+            },
+        )
         await asyncio.sleep(0)
-        signal.fire("on_quality_update", {
-            "trackSid": "TR_camera",
-            "subscribedCodecs": [
-                {"codec": "vp8", "qualities": [{"quality": "HIGH"}]}
-            ],
-        })
+        signal.fire(
+            "on_quality_update",
+            {
+                "trackSid": "TR_camera",
+                "subscribedCodecs": [{"codec": "vp8", "qualities": [{"quality": "HIGH"}]}],
+            },
+        )
         await asyncio.sleep(0)
         await pub.stop()
         return connection.sender
@@ -1932,10 +2011,13 @@ class _TrackThatCannotBeWoken:
         pass
 
 
-@pytest.mark.parametrize("sender, track", [
-    (_SenderWithoutKeyframeRequest, _FakeTrack),
-    (_FakeSender, _TrackThatCannotBeWoken),
-])
+@pytest.mark.parametrize(
+    "sender, track",
+    [
+        (_SenderWithoutKeyframeRequest, _FakeTrack),
+        (_FakeSender, _TrackThatCannotBeWoken),
+    ],
+)
 def test_a_sender_or_track_that_cannot_be_hooked_says_so_once_and_the_session_runs(sender, track):
     """The hook reaches into aiortc's sender by a private name. A version
     without it must cost the early keyframe and nothing else: one line, and a
@@ -1945,7 +2027,10 @@ def test_a_sender_or_track_that_cannot_be_hooked_says_so_once_and_the_session_ru
         holder = LatestFrameHolder()
         holder.set(_solid_frame(), timestamp_ms=100)
         pub, signal, connection, used_track = _started(
-            holder=holder, fps=50, connection=_FakeConnection(sender=sender()), track=track(),
+            holder=holder,
+            fps=50,
+            connection=_FakeConnection(sender=sender()),
+            track=track(),
         )
         await pub.start("wss://media.example", "room-1", "tok-1")
         await asyncio.sleep(0.05)
@@ -1991,8 +2076,7 @@ def test_the_budget_is_applied_to_the_encoder():
     async def scenario():
         encoder = _FakeEncoder(target_bitrate=3_000_000)
         connection = _FakeConnection(sender=_FakeSender(encoder=encoder))
-        pub, _, _, _ = _started(connection=connection, bitrate_kbps=800,
-                                bitrate_interval_s=0.01)
+        pub, _, _, _ = _started(connection=connection, bitrate_kbps=800, bitrate_interval_s=0.01)
         await pub.start("wss://media.example", "room-1", "tok-1")
         await asyncio.sleep(0.03)
         await pub.stop()
@@ -2015,8 +2099,7 @@ def test_a_below_budget_starting_value_is_raised_to_the_budget():
     async def scenario():
         encoder = _FakeEncoder(target_bitrate=500_000)  # aiortc's VP8 default
         connection = _FakeConnection(sender=_FakeSender(encoder=encoder))
-        pub, _, _, _ = _started(connection=connection, bitrate_kbps=800,
-                                bitrate_interval_s=0.01)
+        pub, _, _, _ = _started(connection=connection, bitrate_kbps=800, bitrate_interval_s=0.01)
         await pub.start("wss://media.example", "room-1", "tok-1")
         await asyncio.sleep(0.03)
         await pub.stop()
@@ -2038,8 +2121,7 @@ def test_an_estimate_below_the_budget_is_reasserted_back_to_it():
     async def scenario():
         encoder = _FakeEncoder(target_bitrate=300_000)  # what a REMB does
         connection = _FakeConnection(sender=_FakeSender(encoder=encoder))
-        pub, _, _, _ = _started(connection=connection, bitrate_kbps=800,
-                                bitrate_interval_s=0.01)
+        pub, _, _, _ = _started(connection=connection, bitrate_kbps=800, bitrate_interval_s=0.01)
         await pub.start("wss://media.example", "room-1", "tok-1")
         await asyncio.sleep(0.03)
         await pub.stop()
@@ -2057,8 +2139,7 @@ def test_the_budget_is_reasserted_after_the_receivers_estimate_overwrites_it():
     async def scenario():
         encoder = _FakeEncoder(target_bitrate=3_000_000)
         connection = _FakeConnection(sender=_FakeSender(encoder=encoder))
-        pub, _, _, _ = _started(connection=connection, bitrate_kbps=800,
-                                bitrate_interval_s=0.01)
+        pub, _, _, _ = _started(connection=connection, bitrate_kbps=800, bitrate_interval_s=0.01)
         await pub.start("wss://media.example", "room-1", "tok-1")
         await asyncio.sleep(0.03)
         applied_once = encoder.target_bitrate
@@ -2080,8 +2161,7 @@ def test_set_bitrate_kbps_moves_the_budget_the_loop_re_asserts():
     async def scenario():
         encoder = _FakeEncoder(target_bitrate=3_000_000)
         connection = _FakeConnection(sender=_FakeSender(encoder=encoder))
-        pub, _, _, _ = _started(connection=connection, bitrate_kbps=800,
-                                bitrate_interval_s=0.01)
+        pub, _, _, _ = _started(connection=connection, bitrate_kbps=800, bitrate_interval_s=0.01)
         await pub.start("wss://media.example", "room-1", "tok-1")
         await asyncio.sleep(0.03)
         configured = encoder.target_bitrate
@@ -2118,8 +2198,7 @@ def test_an_aiortc_that_hides_its_encoder_elsewhere_says_so():
 
     async def scenario():
         connection = _FakeConnection(sender=_FakeSender(with_encoder_attr=False))
-        pub, _, _, _ = _started(connection=connection, bitrate_kbps=800,
-                                bitrate_interval_s=0.01)
+        pub, _, _, _ = _started(connection=connection, bitrate_kbps=800, bitrate_interval_s=0.01)
         await pub.start("wss://media.example", "room-1", "tok-1")
         await asyncio.sleep(0.03)
         await pub.stop()
@@ -2141,8 +2220,7 @@ def test_an_aiortc_that_keeps_its_encoder_where_expected_says_nothing():
 
     async def scenario():
         connection = _FakeConnection(sender=_FakeSender(encoder=_FakeEncoder()))
-        pub, _, _, _ = _started(connection=connection, bitrate_kbps=800,
-                                bitrate_interval_s=0.01)
+        pub, _, _, _ = _started(connection=connection, bitrate_kbps=800, bitrate_interval_s=0.01)
         await pub.start("wss://media.example", "room-1", "tok-1")
         await asyncio.sleep(0.03)
         await pub.stop()
@@ -2178,8 +2256,7 @@ def test_a_configured_bitrate_above_the_codecs_clamp_is_logged_once():
     async def scenario():
         encoder = Vp8Encoder(target_bitrate=500_000)
         connection = _FakeConnection(sender=_FakeSender(encoder=encoder))
-        pub, _, _, _ = _started(connection=connection, bitrate_kbps=2000,
-                                bitrate_interval_s=0.01)
+        pub, _, _, _ = _started(connection=connection, bitrate_kbps=2000, bitrate_interval_s=0.01)
         await pub.start("wss://media.example", "room-1", "tok-1")
         await asyncio.sleep(0.05)  # several ticks of the 0.01s hold interval
         await pub.stop()
@@ -2203,8 +2280,7 @@ def test_a_configured_bitrate_within_the_codecs_clamp_is_not_logged():
     async def scenario():
         encoder = Vp8Encoder(target_bitrate=500_000)
         connection = _FakeConnection(sender=_FakeSender(encoder=encoder))
-        pub, _, _, _ = _started(connection=connection, bitrate_kbps=800,
-                                bitrate_interval_s=0.01)
+        pub, _, _, _ = _started(connection=connection, bitrate_kbps=800, bitrate_interval_s=0.01)
         await pub.start("wss://media.example", "room-1", "tok-1")
         await asyncio.sleep(0.05)
         await pub.stop()
@@ -2225,8 +2301,7 @@ def test_a_configured_bitrate_above_h264s_clamp_names_h264_not_vp8():
     async def scenario():
         encoder = H264Encoder(target_bitrate=1_000_000)
         connection = _FakeConnection(sender=_FakeSender(encoder=encoder))
-        pub, _, _, _ = _started(connection=connection, bitrate_kbps=4000,
-                                bitrate_interval_s=0.01)
+        pub, _, _, _ = _started(connection=connection, bitrate_kbps=4000, bitrate_interval_s=0.01)
         await pub.start("wss://media.example", "room-1", "tok-1")
         await asyncio.sleep(0.03)
         await pub.stop()

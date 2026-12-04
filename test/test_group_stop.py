@@ -15,6 +15,7 @@ its own, against the suite's fake cloud, and is stopped with
 `os.killpg(<its pid>, SIGTERM)`: the group is the bridge's own, never this
 test's.
 """
+
 import asyncio
 import logging
 import os
@@ -98,13 +99,15 @@ class _GroupStop:
         if self.output.count(_IT_STOPPED) != 1:
             found.append("`{}` logged {} times".format(_IT_STOPPED, self.output.count(_IT_STOPPED)))
         if len(self.failsafe_pids) > 1:
-            found.append("{} failsafe processes, a replacement among them".format(
-                len(self.failsafe_pids)))
+            found.append(
+                "{} failsafe processes, a replacement among them".format(len(self.failsafe_pids))
+            )
         return found
 
     def describe(self) -> str:
-        return "{}: {}\n{}".format(self.what, ", ".join(self.problems()),
-                                   _indented(_tail(self.output, 20)))
+        return "{}: {}\n{}".format(
+            self.what, ", ".join(self.problems()), _indented(_tail(self.output, 20))
+        )
 
 
 def _failsafe_processes(pgid: int) -> Set[int]:
@@ -126,8 +129,9 @@ def _failsafe_processes(pgid: int) -> Set[int]:
     return found
 
 
-async def _group_stop(what: str, wait_for: str, after_s: float, cloud_url: str,
-                      workdir: pathlib.Path) -> _GroupStop:
+async def _group_stop(
+    what: str, wait_for: str, after_s: float, cloud_url: str, workdir: pathlib.Path
+) -> _GroupStop:
     workdir.mkdir()
     log_path = workdir / "bridge.log"
     with open(log_path, "wb") as log_file:
@@ -192,8 +196,9 @@ async def _stops(moments, tmp_path, then=None) -> List[_GroupStop]:
 
         async def one(index, what, wait_for, after_s):
             async with turn:
-                return await _group_stop(what, wait_for, after_s, cloud.url,
-                                         tmp_path / "stop-{:02d}".format(index))
+                return await _group_stop(
+                    what, wait_for, after_s, cloud.url, tmp_path / "stop-{:02d}".format(index)
+                )
 
         return await asyncio.gather(*(one(i, *m) for i, m in enumerate(moments)))
 
@@ -201,15 +206,19 @@ async def _stops(moments, tmp_path, then=None) -> List[_GroupStop]:
 def _assert_clean(stops: List[_GroupStop]) -> None:
     failed = [stop for stop in stops if stop.problems()]
     assert not failed, "{} of {} group stops were not clean:\n\n{}".format(
-        len(failed), len(stops), "\n\n".join(stop.describe() for stop in failed))
+        len(failed), len(stops), "\n\n".join(stop.describe() for stop in failed)
+    )
 
 
-@pytest.mark.parametrize("then", [
-    pytest.param(None, id="a-cloud-that-answers-the-close"),
-    # Without the fix every stop here logged the crash, and a replacement
-    # process started while the bridge was stopping.
-    pytest.param(_never_reads, id="a-cloud-that-never-answers-the-close"),
-])
+@pytest.mark.parametrize(
+    "then",
+    [
+        pytest.param(None, id="a-cloud-that-answers-the-close"),
+        # Without the fix every stop here logged the crash, and a replacement
+        # process started while the bridge was stopping.
+        pytest.param(_never_reads, id="a-cloud-that-never-answers-the-close"),
+    ],
+)
 def test_a_group_stop_of_a_running_bridge_is_no_failsafe_crash(tmp_path, then):
     moments = [
         ("{:.2f} s after the watchdog was up".format(after), _WATCHDOG_UP, after)
@@ -388,7 +397,9 @@ def _driven(dog):
     own, and commanded once: from here on its failsafe is owed until it
     goes out. Returns the witness; the caller stops it."""
     witness = _start_witness_process(_DRIVE_TOPIC)
-    witness.wait_for("ready", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness process never became ready")
+    witness.wait_for(
+        "ready", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness process never became ready"
+    )
     dog.arm("drive", _DRIVE_TOPIC, "geometry_msgs/msg/Twist", {}, 60_000)
     _until(lambda: dog.subscription_count("drive") >= 1, 20.0, "the witness matched")
     command = Twist()
@@ -398,7 +409,9 @@ def _driven(dog):
     return witness
 
 
-def test_a_replacement_stopped_before_it_read_its_arms_still_sends_the_owed_failsafe(watchdog, logged):
+def test_a_replacement_stopped_before_it_read_its_arms_still_sends_the_owed_failsafe(
+    watchdog, logged
+):
     """A process crashes owing `drive`'s failsafe, and the group's SIGTERM
     reaches its replacement after `ready`, before it read its arms: it says
     `terminating` with nothing armed and fires nothing. That is a start that
@@ -425,8 +438,9 @@ def test_a_replacement_stopped_before_it_read_its_arms_still_sends_the_owed_fail
         dog.stop()
         assert [x for _, x in _rx(witness)][:2] == [1.0, 0.0]
         assert dog.pid not in (crashed, signalled[0])
-        assert any("a new failsafe process did not start" in line
-                   for line in logged.lines(logging.ERROR))
+        assert any(
+            "a new failsafe process did not start" in line for line in logged.lines(logging.ERROR)
+        )
         assert _ENDED_WITH_THE_STOP not in logged.lines()
     finally:
         witness.stop()

@@ -11,6 +11,7 @@ The bound is `LATENESS_BOUND_MS`, absolute, and it holds whatever the bridge's
 own process is doing: idle, with its executor busy in a pure-Python callback,
 and with threads that keep its GIL busy.
 """
+
 import asyncio
 import logging
 import os
@@ -68,10 +69,16 @@ def _rx(witness):
 
 async def _matched_witness(rt, slug="drive", topic=TOPIC, transports="UDPv4"):
     witness = _start_witness_process(topic, transports=transports)
-    witness.wait_for("ready", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness process never became ready")
-    wait_until(lambda: _writer_of(rt, slug).get_subscription_count() > 0,
-               timeout=WITNESS_PROCESS_READY_TIMEOUT_S)
-    witness.wait_for("matched", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness never matched the writer")
+    witness.wait_for(
+        "ready", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness process never became ready"
+    )
+    wait_until(
+        lambda: _writer_of(rt, slug).get_subscription_count() > 0,
+        timeout=WITNESS_PROCESS_READY_TIMEOUT_S,
+    )
+    witness.wait_for(
+        "matched", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness never matched the writer"
+    )
     return witness
 
 
@@ -95,8 +102,11 @@ async def _silences(rt, witness, count, during=None, timeout_ms=TIMEOUT_MS):
 
 def _report(name, lateness):
     lateness = sorted(lateness)
-    print("{}: n={} median={:.2f} max={:.2f} ms".format(
-        name, len(lateness), lateness[len(lateness) // 2], lateness[-1]))
+    print(
+        "{}: n={} median={:.2f} max={:.2f} ms".format(
+            name, len(lateness), lateness[len(lateness) // 2], lateness[-1]
+        )
+    )
 
 
 def _cfg(timeout_ms=TIMEOUT_MS):
@@ -146,7 +156,9 @@ def test_a_failsafe_goes_out_within_the_bound_while_the_executor_is_busy():
         assert await rt.apply_publishers(_cfg()) == []
         witness = await _matched_witness(rt)
         try:
-            return await _silences(rt, witness, SILENCES, during=lambda: rt._enqueue(lambda: _busy(0.5)))
+            return await _silences(
+                rt, witness, SILENCES, during=lambda: rt._enqueue(lambda: _busy(0.5))
+            )
         finally:
             witness.stop()
 
@@ -174,7 +186,9 @@ def test_a_failsafe_goes_out_within_the_bound_under_gil_load():
         for t in threads:
             t.start()
         try:
-            return await _silences(rt, witness, SILENCES, during=lambda: rt._enqueue(lambda: _busy(0.3)))
+            return await _silences(
+                rt, witness, SILENCES, during=lambda: rt._enqueue(lambda: _busy(0.3))
+            )
         finally:
             stop.set()
             witness.stop()
@@ -201,11 +215,21 @@ def test_a_failsafe_goes_out_within_the_bound_beside_large_publishes_under_gil_l
 
     async def body(rt):
         cfg = _cfg()
-        cfg.update(by_slug([_publisher_cfg(
-            "say", topic="/failsafe_test/chatter", type_="std_msgs/msg/String",
-            message={"data": "${text}"}, parameters={"text": ParameterSpec(type="string")},
-            failsafe={"data": ""}, timeout_ms=60_000,
-        )]))
+        cfg.update(
+            by_slug(
+                [
+                    _publisher_cfg(
+                        "say",
+                        topic="/failsafe_test/chatter",
+                        type_="std_msgs/msg/String",
+                        message={"data": "${text}"},
+                        parameters={"text": ParameterSpec(type="string")},
+                        failsafe={"data": ""},
+                        timeout_ms=60_000,
+                    )
+                ]
+            )
+        )
         assert await rt.apply_publishers(cfg) == []
         witness = await _matched_witness(rt)
         sent = []
@@ -222,7 +246,9 @@ def test_a_failsafe_goes_out_within_the_bound_beside_large_publishes_under_gil_l
         for t in threads:
             t.start()
         try:
-            lateness = await _silences(rt, witness, SILENCES, during=lambda: rt._enqueue(lambda: _busy(0.3)))
+            lateness = await _silences(
+                rt, witness, SILENCES, during=lambda: rt._enqueue(lambda: _busy(0.3))
+            )
         finally:
             stop.set()
             witness.stop()
@@ -266,18 +292,24 @@ def test_arming_a_publisher_of_a_new_message_type_never_delays_another_s_failsaf
             type_name = next(types)
             slug = "fresh_" + type_name.split("/")[0]
             # The bridge's own arm, 100 ms before the deadline.
-            timer = threading.Timer((timeout_ms - 100) / 1000.0, rt._failsafe.arm, args=(
-                slug, "/failsafe_test/" + slug, type_name, {}, 60_000))
+            timer = threading.Timer(
+                (timeout_ms - 100) / 1000.0,
+                rt._failsafe.arm,
+                args=(slug, "/failsafe_test/" + slug, type_name, {}, 60_000),
+            )
             timer.start()
             timers.append((slug, timer))
 
         try:
-            lateness = await _silences(rt, witness, len(FRESH_TYPES), during=arm_next,
-                                       timeout_ms=timeout_ms)
+            lateness = await _silences(
+                rt, witness, len(FRESH_TYPES), during=arm_next, timeout_ms=timeout_ms
+            )
             for slug, timer in timers:
                 timer.join()
-            wait_until(lambda: all(rt._failsafe.subscription_count(slug) >= 0 for slug, _ in timers),
-                       timeout=10.0)
+            wait_until(
+                lambda: all(rt._failsafe.subscription_count(slug) >= 0 for slug, _ in timers),
+                timeout=10.0,
+            )
         finally:
             witness.stop()
         return lateness, rt.failsafe_state()
@@ -307,8 +339,11 @@ def test_a_new_message_type_is_armed_after_the_cap_while_a_short_timeout_never_p
                 armed_at = time.monotonic()
             await rt.publish("drive", {"speed": 1.0})
             states.add(rt.failsafe_state()[0])
-            if (armed_at is not None and writer_at is None
-                    and rt._failsafe.subscription_count("fresh", timeout_s=0.01) >= 0):
+            if (
+                armed_at is not None
+                and writer_at is None
+                and rt._failsafe.subscription_count("fresh", timeout_s=0.01) >= 0
+            ):
                 writer_at = time.monotonic() - armed_at
             await asyncio.sleep(0.03)
         return writer_at, states
@@ -333,7 +368,9 @@ def test_a_publish_racing_the_deadline_gives_one_failsafe_or_none_never_two():
             for i in range(30):
                 await rt.publish("drive", {"speed": 1.0})
                 await asyncio.sleep(0.045 + (i % 5) * 0.0025)
-            wait_until(lambda: _rx(witness) and _rx(witness)[-1][1] == pytest.approx(0.0), timeout=5.0)
+            wait_until(
+                lambda: _rx(witness) and _rx(witness)[-1][1] == pytest.approx(0.0), timeout=5.0
+            )
             await asyncio.sleep(0.2)
             return [x for _, x in _rx(witness)]
         finally:
@@ -431,8 +468,9 @@ def test_a_publish_while_the_watchdog_is_starting_is_refused():
         return state, rt._publishers["drive"].last_activity_at, sent
 
     # Held in `starting` on purpose: the first self-test waits 2 s.
-    state, taken_at, sent = run(body, failsafe_options={"block_before_self_test_s": 2.0},
-                                wait_for_failsafe=False)
+    state, taken_at, sent = run(
+        body, failsafe_options={"block_before_self_test_s": 2.0}, wait_for_failsafe=False
+    )
     assert state == "starting"
     assert taken_at is None
     assert "publish" not in sent
@@ -450,7 +488,9 @@ def test_a_late_self_test_refuses_publishes_until_the_watchdog_recovers():
         await rt.publish("drive", {"speed": 1.0})
         return first, refused, rt._publishers["drive"].last_activity_at, reported
 
-    first, refused, taken_at, reported = run(body, failsafe_options={"block_before_self_test_s": 0.1})
+    first, refused, taken_at, reported = run(
+        body, failsafe_options={"block_before_self_test_s": 0.1}
+    )
     assert first[0] == STATE_FAILED and first[1] == REASON_SELF_TEST
     assert first[2] >= LATENESS_BOUND_MS
     assert refused
@@ -526,7 +566,9 @@ def test_a_sigterm_amid_publishes_never_leaves_the_topic_on_a_command():
                 await rt.publish("drive", {"speed": 1.0})
                 if i == 150:
                     os.kill(pid, signal.SIGTERM)  # our own child, by its PID
-            wait_until(lambda: _rx(witness) and _rx(witness)[-1][1] == pytest.approx(0.0), timeout=10.0)
+            wait_until(
+                lambda: _rx(witness) and _rx(witness)[-1][1] == pytest.approx(0.0), timeout=10.0
+            )
             await asyncio.sleep(0.3)
             return [x for _, x in _rx(witness)]
         finally:
@@ -568,8 +610,10 @@ KILL_CYCLES = 4
 def _publisher_joined_since(witness, since):
     """Whether the witness matched one more publisher after `since`: the
     replacement's new writer. A killed process's writer only ever leaves."""
-    return any(e["ev"] == "publishers" and e["t"] >= since and e["n"] > e["prev"]
-               for e in list(witness.events))
+    return any(
+        e["ev"] == "publishers" and e["t"] >= since and e["n"] > e["prev"]
+        for e in list(witness.events)
+    )
 
 
 def test_an_owed_failsafe_sent_before_any_reader_matched_goes_out_again_on_the_first_match():
@@ -588,7 +632,9 @@ def test_an_owed_failsafe_sent_before_any_reader_matched_goes_out_again_on_the_f
         await asyncio.sleep(OWED_MATCH_WAIT_S + 1.0)  # the first send went to nobody
         witness = _start_witness_process(TOPIC)
         try:
-            witness.wait_for("ready", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness process never became ready")
+            witness.wait_for(
+                "ready", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness process never became ready"
+            )
             wait_until(lambda: len(_rx(witness)) >= 1, timeout=15.0)
             await asyncio.sleep(0.3)
             return [x for _, x in _rx(witness)]
@@ -729,7 +775,9 @@ def _dropped(handler):
 
 
 def _fired(handler):
-    return [line for line in handler.lines if line.startswith("Publisher slug 'drive': no publish for")]
+    return [
+        line for line in handler.lines if line.startswith("Publisher slug 'drive': no publish for")
+    ]
 
 
 @pytest.mark.parametrize("load_delay_s", [0.0, 0.5], ids=["as-is", "slow-import"])
@@ -759,8 +807,11 @@ def test_a_publish_the_moment_a_restart_is_ok_is_never_dropped(load_delay_s):
         await _until(lambda: published, 30.0, "no `ok` after the restart")
         await published[0]
         assert rt._publishers["drive"].last_activity_at is not None  # the bridge took it
-        await _until(lambda: _fired(handler) or _dropped(handler), 5.0,
-                     "neither a failsafe nor a drop after the publish")
+        await _until(
+            lambda: _fired(handler) or _dropped(handler),
+            5.0,
+            "neither a failsafe nor a drop after the publish",
+        )
 
     try:
         run(body, failsafe_options={"load_delay_s": load_delay_s})
@@ -875,10 +926,14 @@ def test_a_killed_failsafe_process_is_failed_and_replaced():
                 wait_until(lambda: rt.failsafe_state()[0] == STATE_OK, timeout=20.0)
                 # Both sides of the new writer: the process's count, and the
                 # witness's own publishers going up.
-                wait_until(lambda: rt._failsafe.subscription_count("drive") > 0,
-                           timeout=WITNESS_PROCESS_READY_TIMEOUT_S)
-                wait_until(lambda: _publisher_joined_since(witness, killed_at),
-                           timeout=WITNESS_PROCESS_READY_TIMEOUT_S)
+                wait_until(
+                    lambda: rt._failsafe.subscription_count("drive") > 0,
+                    timeout=WITNESS_PROCESS_READY_TIMEOUT_S,
+                )
+                wait_until(
+                    lambda: _publisher_joined_since(witness, killed_at),
+                    timeout=WITNESS_PROCESS_READY_TIMEOUT_S,
+                )
                 # A kill inside the previous replacement's window: its fires
                 # still count as owed, and this one sends that failsafe once
                 # it matched. Let it land before the silences count samples.
@@ -963,8 +1018,11 @@ def test_the_failsafe_state_reaches_the_loop_on_every_change():
         reported = []
         rt.on_failsafe_state(lambda *s: reported.append(s))
         os.kill(rt._failsafe.pid, signal.SIGKILL)
-        await _until(lambda: len(reported) >= 2 and reported[-1][0] == STATE_OK, 20.0,
-                     "no failed and ok report")
+        await _until(
+            lambda: len(reported) >= 2 and reported[-1][0] == STATE_OK,
+            20.0,
+            "no failed and ok report",
+        )
         return reported
 
     reported = run(body)

@@ -31,6 +31,7 @@ encoder goes in through the publisher's own encoder seam, the track through
 its track factory. Which encoder the robot is configured to use (`live.encoder`)
 has no say here: there is nothing to encode.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -223,8 +224,7 @@ class PassthroughEncoder(H264Encoder):
             # The type and nothing else: this object sits behind a camera
             # whose URL can carry a password.
             log.error(
-                "Could not forward an access unit (%s); forwarding waits for "
-                "the next keyframe",
+                "Could not forward an access unit (%s); forwarding waits for the next keyframe",
                 type(exc).__name__,
             )
         if self._on_failure is not None:

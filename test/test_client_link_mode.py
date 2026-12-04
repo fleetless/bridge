@@ -14,6 +14,7 @@ allows is 1, so every test here injects `now` — a clock the test advances
 itself — and a fast `tick`. Real time would buy the same assertions at ten
 seconds apiece.
 """
+
 import asyncio
 import contextlib
 import logging
@@ -194,12 +195,14 @@ def test_a_section_that_does_not_resolve_is_reported_and_the_mode_stays_put():
 
     box = asyncio.run(scenario())
     assert box["applied"]["ok"] is False
-    assert box["applied"]["errors"] == [{
-        "slug": "low_bandwidth",
-        "kind": "low_bandwidth",
-        "code": "low_bandwidth_invalid",
-        "message": "low_bandwidth.exit_lag_ms must be at or below enter_lag_ms",
-    }]
+    assert box["applied"]["errors"] == [
+        {
+            "slug": "low_bandwidth",
+            "kind": "low_bandwidth",
+            "code": "low_bandwidth_invalid",
+            "message": "low_bandwidth.exit_lag_ms must be at or below enter_lag_ms",
+        }
+    ]
     # The previous section — `mode: on` — is still what the bridge runs.
     assert box["active"] is True
 
@@ -345,9 +348,7 @@ def test_the_settings_reach_the_runtime_even_when_the_mode_does_not_flip():
             await session.send_config(1, {}, low_bandwidth={"mode": "on"})
             await session.recv_link_mode()
             await session.recv_config_applied()
-            await session.send_config(
-                2, {}, low_bandwidth={"mode": "on", "datapoint_max_hz": 5}
-            )
+            await session.send_config(2, {}, low_bandwidth={"mode": "on", "datapoint_max_hz": 5})
             box["applied"] = await session.recv_config_applied()
             await session.drain()
 

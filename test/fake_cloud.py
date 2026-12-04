@@ -10,6 +10,7 @@ not exist.
 A test supplies a *behaviour*: an async function that receives a `Session` per
 connection and scripts what the cloud does on it.
 """
+
 import asyncio
 import itertools
 import json
@@ -67,9 +68,7 @@ class _ServerSocket:
         if message.type in (WSMsgType.TEXT, WSMsgType.BINARY):
             return message.data
         if message.type is WSMsgType.ERROR:
-            raise ConnectionClosed(
-                "the socket failed: {}".format(message.data)
-            )
+            raise ConnectionClosed("the socket failed: {}".format(message.data))
         # CLOSE, CLOSING, CLOSED — the bridge went away, or this side is
         # being torn down by `FakeCloud.__aexit__` while a behaviour sits in
         # `drain()`.
@@ -205,9 +204,7 @@ class Session:
                 break
             self._record_failsafe_watchdog(payload)
         if payload.get("type") != "link_mode":
-            raise AssertionError(
-                "expected a link_mode frame, got {!r}".format(payload.get("type"))
-            )
+            raise AssertionError("expected a link_mode frame, got {!r}".format(payload.get("type")))
         return self._record_link_mode(payload)
 
     async def recv_failsafe_watchdog(self) -> dict:
@@ -404,9 +401,7 @@ class Session:
         )
 
     async def send_publish(self, slug: str, message: dict) -> None:
-        await self._send(
-            "cloud-publish", {"type": "publish", "slug": slug, "message": message}
-        )
+        await self._send("cloud-publish", {"type": "publish", "slug": slug, "message": message})
 
     async def send_camera_start(
         self, slug: str, url: str, room: str, token: str, request_id: str = "req-1"

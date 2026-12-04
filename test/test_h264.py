@@ -5,6 +5,7 @@ so every number asserted below is one an encoder produced, not one typed in.
 
 No rclpy, no aiortc: `h264.py` imports neither.
 """
+
 import time
 
 import pytest
@@ -55,16 +56,19 @@ def test_splitting_reproduces_what_an_encoder_wrote():
         assert h264.split_nal_units(h264.join_annexb(nals)) == nals
 
 
-@pytest.mark.parametrize("data", [
-    b"",
-    b"\x00\x00\x00",
-    b"not a byte stream at all",
-    # AVCC, the length-prefixed form an MP4 carries: four length bytes, no
-    # start code anywhere.
-    b"\x00\x00\x00\x04\x67\x42\x00\x1f",
-    # Bytes before the first start code that are not zero padding.
-    b"\xff\xd8\xff\xe0\x00\x00\x01\x67\x42",
-])
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"",
+        b"\x00\x00\x00",
+        b"not a byte stream at all",
+        # AVCC, the length-prefixed form an MP4 carries: four length bytes, no
+        # start code anywhere.
+        b"\x00\x00\x00\x04\x67\x42\x00\x1f",
+        # Bytes before the first start code that are not zero padding.
+        b"\xff\xd8\xff\xe0\x00\x00\x01\x67\x42",
+    ],
+)
 def test_bytes_that_are_not_annex_b_raise(data):
     with pytest.raises(h264.H264ParseError):
         h264.split_nal_units(data)
@@ -113,7 +117,9 @@ def test_nal_types_of_a_keyframe_and_of_a_frame_that_depends_on_one():
     units = streams.encode_stream(frames=4, gop=4)
     keyframe = [h264.nal_type(nal) for nal in h264.split_nal_units(units[0])]
     assert h264.NAL_SPS in keyframe and h264.NAL_PPS in keyframe and h264.NAL_IDR in keyframe
-    assert keyframe.index(h264.NAL_SPS) < keyframe.index(h264.NAL_PPS) < keyframe.index(h264.NAL_IDR)
+    assert (
+        keyframe.index(h264.NAL_SPS) < keyframe.index(h264.NAL_PPS) < keyframe.index(h264.NAL_IDR)
+    )
     assert [h264.nal_type(nal) for nal in h264.split_nal_units(units[1])] == [h264.NAL_SLICE]
 
 
@@ -140,16 +146,19 @@ def test_the_size_is_the_cropped_one_not_the_macroblock_grid(profile, width, hei
     assert (sps.width, sps.height) == (width, height)
 
 
-@pytest.mark.parametrize("profile, pix_fmt, x264_params, profile_idc", [
-    ("high", "yuv420p", "cqm=jvt", 100),            # scaling lists in the SPS
-    ("high422", "yuv422p", "", 122),                # 4:2:2: another cropping unit
-    ("high444", "yuv444p", "", 244),                # 4:4:4: cropping in luma samples
-    ("high444", "yuv444p", "cqm=jvt", 244),         # twelve scaling lists, not eight
-    ("high10", "yuv420p10le", "", 110),             # ten bits a sample
-    ("high", "yuv420p", "interlaced=1", 100),       # fields: the height counts twice
-    ("high422", "yuv422p", "interlaced=1", 122),
-    ("high", "yuv420p", "slices=4", 100),
-])
+@pytest.mark.parametrize(
+    "profile, pix_fmt, x264_params, profile_idc",
+    [
+        ("high", "yuv420p", "cqm=jvt", 100),  # scaling lists in the SPS
+        ("high422", "yuv422p", "", 122),  # 4:2:2: another cropping unit
+        ("high444", "yuv444p", "", 244),  # 4:4:4: cropping in luma samples
+        ("high444", "yuv444p", "cqm=jvt", 244),  # twelve scaling lists, not eight
+        ("high10", "yuv420p10le", "", 110),  # ten bits a sample
+        ("high", "yuv420p", "interlaced=1", 100),  # fields: the height counts twice
+        ("high422", "yuv422p", "interlaced=1", 122),
+        ("high", "yuv420p", "slices=4", 100),
+    ],
+)
 # Heights divisible by four: x264 codes 4:2:0 fields of no other height. None
 # of the three is a whole number of macroblocks, so each one is cropped.
 @pytest.mark.parametrize("width, height", [(100, 52), (322, 244), (1920, 1080)])
@@ -163,12 +172,20 @@ def test_the_size_holds_for_the_sps_shapes_a_camera_can_send(
     answer is held against the decoder's, not against what was asked for."""
     try:
         units = streams.encode_stream(
-            width=width, height=height, frames=2, gop=2, profile=profile,
-            pix_fmt=pix_fmt, x264_params=x264_params,
+            width=width,
+            height=height,
+            frames=2,
+            gop=2,
+            profile=profile,
+            pix_fmt=pix_fmt,
+            x264_params=x264_params,
         )
     except Exception as exc:  # noqa: BLE001 - this libx264 does not write that shape
-        pytest.skip("libx264 here refuses {} {} {}x{}: {}".format(
-            profile, x264_params, width, height, type(exc).__name__))
+        pytest.skip(
+            "libx264 here refuses {} {} {}x{}: {}".format(
+                profile, x264_params, width, height, type(exc).__name__
+            )
+        )
     if not units:
         pytest.skip("libx264 here wrote nothing for {} {}".format(profile, x264_params))
     sps = h264.parse_sps(_first_slice(units[0], h264.NAL_SPS))

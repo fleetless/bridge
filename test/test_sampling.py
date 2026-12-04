@@ -3,6 +3,7 @@
 real ROS message types throughout, not synthetic stand-ins, so the IDL
 quirks (nested messages in short form, `float`/`double` not
 `float32`/`float64`, `sequence<uint8>` for byte arrays) are real."""
+
 import base64
 import json
 

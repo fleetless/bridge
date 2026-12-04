@@ -9,6 +9,7 @@ session that refuses, stalls, ends or carries something else than H.264.
 
 No rclpy: the adapter lives in the rclpy-free half of the camera sources.
 """
+
 import contextlib
 import logging
 import socket
@@ -129,7 +130,9 @@ def test_units_arrive_as_the_camera_sends_them_not_in_a_burst(units):
         wait_until(lambda: sink.count() >= 20, timeout=10.0)
     stamps = [timestamp_ms for _, timestamp_ms, _ in sink.units[:20]]
     assert stamps == sorted(stamps)
-    assert stamps[-1] - stamps[0] >= 400  # nineteen intervals of 33 ms, with slack for a loaded machine
+    assert (
+        stamps[-1] - stamps[0] >= 400
+    )  # nineteen intervals of 33 ms, with slack for a loaded machine
 
 
 def test_parameter_sets_from_the_session_description_reach_the_stream(units):
@@ -163,28 +166,46 @@ def test_health_is_reported_once_per_connection(units):
 # --- construction ------------------------------------------------------------
 
 
-@pytest.mark.parametrize("url", [
-    "file:///etc/hostname",
-    "http://cam.local/stream",
-    "/dev/video0",
-    "cam.local/stream",
-])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "file:///etc/hostname",
+        "http://cam.local/stream",
+        "/dev/video0",
+        "cam.local/stream",
+    ],
+)
 def test_a_url_that_is_not_rtsp_is_refused_at_construction(url):
     """The same check, by the same function, as the decoding adapter: a
     configuration document must not turn the robot into a file reader."""
     with pytest.raises(ValueError):
         RtspPassthroughSourceAdapter(
-            url=url, transport="tcp", credentials=None, stream=_Sink(),
-            on_healthy=lambda timestamp_ms: None, on_error=lambda code, message: None,
+            url=url,
+            transport="tcp",
+            credentials=None,
+            stream=_Sink(),
+            on_healthy=lambda timestamp_ms: None,
+            on_error=lambda code, message: None,
         )
 
 
 def test_both_adapters_refuse_the_same_urls():
     for url in ("rtsp://cam.local/s", "rtsps://cam.local/s", "RTSP://cam.local/s"):
-        RtspSourceAdapter(url=url, transport="tcp", credentials=None,
-                          on_frame=lambda *a: None, on_error=lambda *a: None)
-        RtspPassthroughSourceAdapter(url=url, transport="tcp", credentials=None, stream=_Sink(),
-                                     on_healthy=lambda *a: None, on_error=lambda *a: None)
+        RtspSourceAdapter(
+            url=url,
+            transport="tcp",
+            credentials=None,
+            on_frame=lambda *a: None,
+            on_error=lambda *a: None,
+        )
+        RtspPassthroughSourceAdapter(
+            url=url,
+            transport="tcp",
+            credentials=None,
+            stream=_Sink(),
+            on_healthy=lambda *a: None,
+            on_error=lambda *a: None,
+        )
 
 
 # --- what goes wrong around the stream ---------------------------------------
@@ -196,8 +217,12 @@ def test_a_closed_port_is_source_unreachable():
         port = probe.getsockname()[1]
     reports = _Reports()
     adapter = RtspPassthroughSourceAdapter(
-        url="rtsp://127.0.0.1:{}/stream".format(port), transport="tcp", credentials=None,
-        stream=_Sink(), on_healthy=reports.on_healthy, on_error=reports.on_error,
+        url="rtsp://127.0.0.1:{}/stream".format(port),
+        transport="tcp",
+        credentials=None,
+        stream=_Sink(),
+        on_healthy=reports.on_healthy,
+        on_error=reports.on_error,
         backoff=_fast_backoff(),
     )
     adapter.start()
@@ -220,7 +245,10 @@ def test_a_camera_that_wants_credentials_and_gets_none_is_source_auth_failed(uni
 def test_rejected_credentials_are_source_auth_failed(units):
     sink, reports = _Sink(), _Reports()
     wrong = Credentials(username="camuser", password="wrong-" + PASSWORD)
-    with RtspTestServer(units, auth="basic") as server, _running(server, sink, reports, credentials=wrong):
+    with (
+        RtspTestServer(units, auth="basic") as server,
+        _running(server, sink, reports, credentials=wrong),
+    ):
         wait_until(lambda: reports.errors, timeout=10.0)
     assert reports.errors[0][0] == "source_auth_failed"
     assert sink.count() == 0
@@ -317,8 +345,13 @@ def test_stop_returns_in_time_while_the_camera_is_silent(units):
     sink, reports = _Sink(), _Reports()
     with RtspTestServer(units, fps=60.0, loop=True, stall_after=45) as server:
         adapter = RtspPassthroughSourceAdapter(
-            url=server.url(), transport="tcp", credentials=None, stream=sink,
-            on_healthy=reports.on_healthy, on_error=reports.on_error, backoff=_fast_backoff(),
+            url=server.url(),
+            transport="tcp",
+            credentials=None,
+            stream=sink,
+            on_healthy=reports.on_healthy,
+            on_error=reports.on_error,
+            backoff=_fast_backoff(),
         )
         adapter.start()
         wait_until(lambda: sink.count() >= 5, timeout=10.0)
@@ -350,8 +383,13 @@ def test_one_keyframe_is_not_yet_a_camera_worth_reconnecting_to_every_second(uni
     backoff = _CountingBackoff()
     with RtspTestServer(units, fps=120.0) as server:  # thirty units, then the camera hangs up
         adapter = RtspPassthroughSourceAdapter(
-            url=server.url(), transport="tcp", credentials=None, stream=sink,
-            on_healthy=reports.on_healthy, on_error=reports.on_error, backoff=backoff,
+            url=server.url(),
+            transport="tcp",
+            credentials=None,
+            stream=sink,
+            on_healthy=reports.on_healthy,
+            on_error=reports.on_error,
+            backoff=backoff,
         )
         adapter.start()
         try:
@@ -369,8 +407,13 @@ def test_one_keyframe_is_not_yet_a_camera_worth_reconnecting_to_every_second(uni
     backoff = _CountingBackoff()
     with RtspTestServer(units, fps=60.0, loop=True) as server:
         adapter = RtspPassthroughSourceAdapter(
-            url=server.url(), transport="tcp", credentials=None, stream=sink,
-            on_healthy=reports.on_healthy, on_error=reports.on_error, backoff=backoff,
+            url=server.url(),
+            transport="tcp",
+            credentials=None,
+            stream=sink,
+            on_healthy=reports.on_healthy,
+            on_error=reports.on_error,
+            backoff=backoff,
         )
         adapter.start()
         try:
@@ -416,7 +459,8 @@ def test_a_refusal_is_said_again_after_an_rtsp_status_came_in_between(units, mon
         connections.append(None)
         if len(connections) == 2:
             return camera_sources._PreflightResult(
-                False, None,
+                False,
+                None,
                 camera_sources._SourceError("source_error", "the camera answered RTSP 503"),
             )
         return real_preflight(url, credentials, **kwargs)
@@ -429,7 +473,10 @@ def test_a_refusal_is_said_again_after_an_rtsp_status_came_in_between(units, mon
         wait_until(lambda: len(reports.errors) >= 4, timeout=20.0)
         seen = list(reports.errors[:4])
     assert [code for code, _ in seen] == [
-        "source_error", "source_unavailable", "source_error", "source_error",
+        "source_error",
+        "source_unavailable",
+        "source_error",
+        "source_error",
     ]
     size_refusal = seen[0][1]
     assert "320x240" in size_refusal and "640x480" in size_refusal
@@ -477,11 +524,20 @@ class _Everything(logging.Handler):
             self.text.append(repr(record.msg))
 
 
-@pytest.mark.parametrize("server_kwargs, expected", [
-    ({"auth": "digest"}, "source_auth_unclassified"),  # ffmpeg's own attempt fails with the URL in hand
-    ({"auth": "basic", "loop": True, "stall_after": 45}, "source_unavailable"),  # connected with the credentials, then silence
-    ({"auth": "basic", "codec": "H265"}, "source_error"),
-])
+@pytest.mark.parametrize(
+    "server_kwargs, expected",
+    [
+        (
+            {"auth": "digest"},
+            "source_auth_unclassified",
+        ),  # ffmpeg's own attempt fails with the URL in hand
+        (
+            {"auth": "basic", "loop": True, "stall_after": 45},
+            "source_unavailable",
+        ),  # connected with the credentials, then silence
+        ({"auth": "basic", "codec": "H265"}, "source_error"),
+    ],
+)
 def test_no_log_line_error_message_or_stderr_byte_carries_the_password(
     units, capfd, server_kwargs, expected
 ):
@@ -492,7 +548,11 @@ def test_no_log_line_error_message_or_stderr_byte_carries_the_password(
     real stderr."""
     handler = _Everything()
     root = logging.getLogger()
-    watched = [root, logging.getLogger("libav"), logging.getLogger("fleetless_bridge.camera_sources")]
+    watched = [
+        root,
+        logging.getLogger("libav"),
+        logging.getLogger("fleetless_bridge.camera_sources"),
+    ]
     levels = [logger.level for logger in watched]
     for logger in watched:
         logger.addHandler(handler)
@@ -500,7 +560,9 @@ def test_no_log_line_error_message_or_stderr_byte_carries_the_password(
 
     stream_units = units
     if server_kwargs.get("codec") == "H265":
-        stream_units = streams.encode_stream(width=WIDTH, height=HEIGHT, frames=10, gop=5, codec="libx265")
+        stream_units = streams.encode_stream(
+            width=WIDTH, height=HEIGHT, frames=10, gop=5, codec="libx265"
+        )
     capfd.readouterr()  # what the encoder said is not the subject
     sink, reports = _Sink(), _Reports()
 
@@ -510,7 +572,9 @@ def test_no_log_line_error_message_or_stderr_byte_carries_the_password(
     try:
         with RtspTestServer(stream_units, fps=60.0, **server_kwargs) as server:
             with _running(
-                server, sink, reports,
+                server,
+                sink,
+                reports,
                 # Both places a password can be written: the explicit block
                 # and the URL's own userinfo.
                 credentials=Credentials(username="camuser", password=PASSWORD),

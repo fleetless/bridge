@@ -20,6 +20,7 @@ Every `--every` seconds it prints one line with the frames each session
 received since the last line. A session that ends is said so and not
 joined again: the counts then show the gap.
 """
+
 import argparse
 import asyncio
 import os
@@ -70,11 +71,17 @@ async def main(argv=None):
     while True:
         await asyncio.sleep(args.every)
         now = dict(counts)
-        print("viewer: {:6.0f} s  frames {}{}".format(
-            time.monotonic() - started,
-            " ".join("{}:{}".format(index, now[index] - last[index]) for index in now),
-            "".join("  session {} ended ({})".format(index, why) for index, why in sorted(ended.items())),
-        ), flush=True)
+        print(
+            "viewer: {:6.0f} s  frames {}{}".format(
+                time.monotonic() - started,
+                " ".join("{}:{}".format(index, now[index] - last[index]) for index in now),
+                "".join(
+                    "  session {} ended ({})".format(index, why)
+                    for index, why in sorted(ended.items())
+                ),
+            ),
+            flush=True,
+        )
         last = now
 
 

@@ -11,6 +11,7 @@ that starts writing more bytes around the payload fails here instead of
 exceeding the cap on a robot, where the only symptom is a viewer who never
 gets a frame.
 """
+
 import asyncio
 import logging
 import subprocess
@@ -104,9 +105,7 @@ def _serialized_sizes(payloads, mid: str = "0"):
         packet.extensions.abs_send_time = 0x00ABCDEF
         packet.extensions.mid = mid
         retransmission = wrap_rtx(packet, payload_type=97, sequence_number=index, ssrc=5678)
-        sizes.append(
-            (len(packet.serialize(extensions)), len(retransmission.serialize(extensions)))
-        )
+        sizes.append((len(packet.serialize(extensions)), len(retransmission.serialize(extensions))))
     return sizes
 
 
@@ -430,7 +429,7 @@ def test_no_buffer_handed_to_the_transport_exceeds_the_setting(codec, setting):
         # Nothing is awaited between choosing the packet and asking for it,
         # so the sender cannot have moved on in between.
         media = recorder.packets[0][3]
-        held = [p for p in recorder.packets[-(RTP_HISTORY_SIZE // 2):] if p[3] == media]
+        held = [p for p in recorder.packets[-(RTP_HISTORY_SIZE // 2) :] if p[3] == media]
         largest = max(held)
         count = len(recorder.packets)
         await sender._retransmit(largest[1])
@@ -483,7 +482,8 @@ def test_a_change_holds_from_the_next_frame_of_a_running_stream():
         await _until(lambda: len(recorder.frames(changed_at)) >= 2, 20.0, "the next frame")
         in_flight = recorder.frames(changed_at)[0]
         settled = next(
-            i for i in range(changed_at, len(recorder.packets))
+            i
+            for i in range(changed_at, len(recorder.packets))
             if recorder.packets[i][2] != in_flight
         )
         sender._send_keyframe()

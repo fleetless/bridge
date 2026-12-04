@@ -2,6 +2,7 @@
 """JobManager in isolation — no rclpy; it never touches a ROS object
 (ros_runtime.py owns those). Just the bookkeeping: which job runs which
 slug, and what `hello.active_jobs` says."""
+
 import asyncio
 
 from fleetless_bridge.jobs import JobManager, JobUpdate
@@ -177,7 +178,10 @@ def test_emit_reports_the_terminal_state_immediately_not_running():
         jobs.emit(
             loop,
             JobUpdate(
-                job_id="job-1", slug="drive_to", state="failed", timestamp_ms=1,
+                job_id="job-1",
+                slug="drive_to",
+                state="failed",
+                timestamp_ms=1,
                 error=("action_failed", "boom"),
             ),
         )
@@ -245,8 +249,12 @@ def test_emit_of_a_running_update_leaves_the_job_active():
         jobs.emit(
             loop,
             JobUpdate(
-                job_id="job-1", slug="drive_to", state="running",
-                timestamp_ms=1, feedback={"distance": 1.0}, progress=0.2,
+                job_id="job-1",
+                slug="drive_to",
+                state="running",
+                timestamp_ms=1,
+                feedback={"distance": 1.0},
+                progress=0.2,
             ),
         )
         await asyncio.wait_for(jobs.updates.get(), timeout=1.0)
@@ -269,7 +277,9 @@ def test_terminal_updates_across_many_jobs_never_drop_and_deliver_in_order():
         for i in range(50):
             jobs.updates.put_threadsafe(
                 loop,
-                JobUpdate(job_id="job-{}".format(i), slug="drive_to", state="succeeded", timestamp_ms=i),
+                JobUpdate(
+                    job_id="job-{}".format(i), slug="drive_to", state="succeeded", timestamp_ms=i
+                ),
             )
         received = [await jobs.updates.get() for _ in range(50)]
         return received
@@ -292,8 +302,11 @@ def test_non_terminal_updates_for_the_same_job_coalesce_to_the_latest():
             jobs.updates.put_threadsafe(
                 loop,
                 JobUpdate(
-                    job_id="job-1", slug="drive_to", state="running",
-                    timestamp_ms=i, feedback={"step": i},
+                    job_id="job-1",
+                    slug="drive_to",
+                    state="running",
+                    timestamp_ms=i,
+                    feedback={"step": i},
                 ),
             )
         await asyncio.sleep(0)  # let every threadsafe callback land before get()
@@ -317,11 +330,15 @@ def test_a_terminal_update_collapses_a_pending_non_terminal_marker_for_the_same_
         loop = asyncio.get_event_loop()
         jobs.updates.put_threadsafe(
             loop,
-            JobUpdate(job_id="job-1", slug="drive_to", state="running", timestamp_ms=1, progress=0.3),
+            JobUpdate(
+                job_id="job-1", slug="drive_to", state="running", timestamp_ms=1, progress=0.3
+            ),
         )
         jobs.updates.put_threadsafe(
             loop,
-            JobUpdate(job_id="job-1", slug="drive_to", state="running", timestamp_ms=2, progress=0.6),
+            JobUpdate(
+                job_id="job-1", slug="drive_to", state="running", timestamp_ms=2, progress=0.6
+            ),
         )
         jobs.updates.put_threadsafe(
             loop,
@@ -505,7 +522,9 @@ def test_on_finished_is_called_once_a_job_is_retired():
     jobs.start("job-1", "drive_to", "action")
     jobs.mark_delivered(JobUpdate(job_id="job-1", slug="drive_to", state="running", timestamp_ms=1))
     assert retired == []
-    jobs.mark_delivered(JobUpdate(job_id="job-1", slug="drive_to", state="succeeded", timestamp_ms=2))
+    jobs.mark_delivered(
+        JobUpdate(job_id="job-1", slug="drive_to", state="succeeded", timestamp_ms=2)
+    )
     assert retired == ["job-1"]
 
 

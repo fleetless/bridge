@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """`tools/cpu-sample/`: the share of one core a process used over a window,
 read from `/proc`, and the stalled-queue lines its log gained meanwhile."""
+
 import importlib.util
 import io
 import os
@@ -46,8 +47,13 @@ def test_a_command_with_spaces_and_parentheses_does_not_shift_the_fields():
 
 @pytest.mark.parametrize(
     "before, after, seconds, hz, share",
-    [(0, 30000, 300.0, 100, 100.0), (1000, 14200, 300.0, 100, 44.0), (0, 0, 300.0, 100, 0.0),
-     (500, 2000, 5.0, 100, 300.0), (0, 250, 10.0, 250, 10.0)],
+    [
+        (0, 30000, 300.0, 100, 100.0),
+        (1000, 14200, 300.0, 100, 44.0),
+        (0, 0, 300.0, 100, 0.0),
+        (500, 2000, 5.0, 100, 300.0),
+        (0, 250, 10.0, 250, 10.0),
+    ],
 )
 def test_the_share_is_cpu_seconds_over_seconds(before, after, seconds, hz, share):
     assert cpu_sample.share_of_one_core(before, after, seconds, hz) == pytest.approx(share)
@@ -64,10 +70,22 @@ def test_a_busy_process_is_about_one_core_and_a_sleeping_one_is_about_none():
         shares = {}
         for name, process in (("busy", busy), ("idle", idle)):
             out = io.StringIO()
-            assert cpu_sample.main(
-                ["--pid", str(process.pid), "--seconds", "1.5", "--interval", "0", "--label", name],
-                out=out,
-            ) == 0
+            assert (
+                cpu_sample.main(
+                    [
+                        "--pid",
+                        str(process.pid),
+                        "--seconds",
+                        "1.5",
+                        "--interval",
+                        "0",
+                        "--label",
+                        name,
+                    ],
+                    out=out,
+                )
+                == 0
+            )
             assert "RESULT {}: ".format(name) in out.getvalue()
             shares[name] = _share(out.getvalue())
     finally:
@@ -128,7 +146,8 @@ def test_only_the_stalled_queue_lines_the_log_gained_during_the_window_are_count
     out = io.StringIO()
     code = cpu_sample.main(
         ["--pid", str(os.getpid()), "--seconds", "0.05", "--interval", "0", "--log", str(log)],
-        out=out, sleep=sleep,
+        out=out,
+        sleep=sleep,
     )
     assert code == 0
     assert out.getvalue().splitlines()[-1].endswith(", 3 stalled-queue line(s)")
@@ -154,20 +173,26 @@ def _fake_proc(tmp_path, processes):
 
 
 def test_the_one_process_that_matches_is_found(tmp_path):
-    proc = _fake_proc(tmp_path, {
-        101: ["/usr/bin/python3", "/opt/ros/humble/lib/fleetless_bridge/bridge", "--ros-args"],
-        102: ["/usr/bin/python3", "-m", "something_else"],
-        103: ["python3", "cpu_sample.py", "--match", "fleetless_bridge"],
-    })
+    proc = _fake_proc(
+        tmp_path,
+        {
+            101: ["/usr/bin/python3", "/opt/ros/humble/lib/fleetless_bridge/bridge", "--ros-args"],
+            102: ["/usr/bin/python3", "-m", "something_else"],
+            103: ["python3", "cpu_sample.py", "--match", "fleetless_bridge"],
+        },
+    )
     # 103 is this tool's own command line, which always contains the text.
     assert cpu_sample.find_pid("fleetless_bridge", proc=proc, own_pid=103) == 101
 
 
 def test_none_or_several_matches_are_refused_and_named(tmp_path):
-    proc = _fake_proc(tmp_path, {
-        101: ["python3", "/a/fleetless_bridge/bridge"],
-        102: ["python3", "/b/fleetless_bridge/bridge"],
-    })
+    proc = _fake_proc(
+        tmp_path,
+        {
+            101: ["python3", "/a/fleetless_bridge/bridge"],
+            102: ["python3", "/b/fleetless_bridge/bridge"],
+        },
+    )
     with pytest.raises(LookupError) as several:
         cpu_sample.find_pid("fleetless_bridge", proc=proc, own_pid=1)
     assert "2 processes match" in str(several.value)

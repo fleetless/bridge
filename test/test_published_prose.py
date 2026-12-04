@@ -34,6 +34,7 @@ control now.
 The last section of this file covers `scripts/verify_commit_messages.py`, which
 shipped with no test of any kind.
 """
+
 import os
 import pathlib
 import re
@@ -179,8 +180,12 @@ def test_each_of_the_three_questions_still_answers_for_itself():
     # but not in `tracked` -- a generated maintainer script, a build artifact
     # vendored_files() picked up -- this is what says so, rather than the
     # union quietly absorbing it unremarked.
-    assert installed <= tracked, "installed has a file tracked does not: {}".format(installed - tracked)
-    assert vendored <= tracked, "vendored has a file tracked does not: {}".format(vendored - tracked)
+    assert installed <= tracked, "installed has a file tracked does not: {}".format(
+        installed - tracked
+    )
+    assert vendored <= tracked, "vendored has a file tracked does not: {}".format(
+        vendored - tracked
+    )
     assert set(SET.union) == tracked, "the union is not exactly tracked"
 
     # `installed` -- one file from each of the four sources it is derived from.
@@ -194,7 +199,9 @@ def test_each_of_the_three_questions_still_answers_for_itself():
         ("debian/changelog.in", "debhelper, named nowhere"),
         ("debian/postinst.in", "dpkg's control archive, named nowhere, runs as root"),
     ]:
-        assert f in installed, "{} reaches a robot via {} and installed_files() does not name it".format(f, source)
+        assert f in installed, (
+            "{} reaches a robot via {} and installed_files() does not name it".format(f, source)
+        )
 
     # `vendored` -- both roots, and the one that is a bare file rather than a
     # directory to walk. A walk that lost its second root keeps its floor.
@@ -203,7 +210,9 @@ def test_each_of_the_three_questions_still_answers_for_itself():
         "test/contracts/schema-outgoing/bridge-asset-progress.schema.json",
         "fleetless_bridge/contracts_constants.json",
     ]:
-        assert f in vendored, "{} was copied out of another repository and vendored_files() misses it".format(f)
+        assert f in vendored, (
+            "{} was copied out of another repository and vendored_files() misses it".format(f)
+        )
 
     # `tracked` -- the files that are in NEITHER of the other two and reach a
     # public mirror through git alone. This is the half that carries the scan,
@@ -277,7 +286,9 @@ def test_every_scanned_file_has_a_scope_and_its_bytes_were_read():
     # the extension tables can actually be broken against.
     for f in SET.installed:
         if f.endswith(".py"):
-            assert scope_of(f) == "code", "{} is installed source classified as a document".format(f)
+            assert scope_of(f) == "code", "{} is installed source classified as a document".format(
+                f
+            )
 
 
 def test_every_exemption_is_named_and_still_hides_something():
@@ -345,7 +356,9 @@ def test_the_detector_list_keeps_every_detector_and_its_fixtures():
     for d in DETECTORS:
         assert d.must_match, "{} has no must_match fixture".format(d.name)
         assert d.must_not_match, "{} has no must_not_match fixture".format(d.name)
-        assert isinstance(d.stance, bool), "{} does not say whether it is a stance class".format(d.name)
+        assert isinstance(d.stance, bool), "{} does not say whether it is a stance class".format(
+            d.name
+        )
 
     # The floor above is a count, and a count cannot tell a deletion from a
     # deletion plus an addition. This is the same requirement as a set: rename
@@ -477,8 +490,9 @@ def test_every_detector_says_whether_it_is_case_sensitive():
                 )
             )
             assert not insensitive or scoped, (
-                "{}: declares a reason for case-sensitivity and is not "
-                "case-sensitive".format(d.name)
+                "{}: declares a reason for case-sensitivity and is not case-sensitive".format(
+                    d.name
+                )
             )
 
 
@@ -523,7 +537,7 @@ def test_a_pattern_split_across_a_line_break_is_still_found():
     fixture = next(t for t in detector.must_match if " " in detector.pattern.search(t).group(0))
     match = detector.pattern.search(fixture)
     cut = fixture.index(" ", match.start())
-    head, tail = fixture[:cut], fixture[cut + 1:]
+    head, tail = fixture[:cut], fixture[cut + 1 :]
 
     # A wrapped comment in this tree: indentation and a comment marker in
     # front of the continuation.
@@ -572,7 +586,7 @@ def test_a_pattern_split_across_a_python_string_junction_is_still_found():
     fixture = next(t for t in detector.must_match if " " in detector.pattern.search(t).group(0))
     match = detector.pattern.search(fixture)
     cut = fixture.index(" ", match.start())
-    head, tail = fixture[:cut], fixture[cut + 1:]
+    head, tail = fixture[:cut], fixture[cut + 1 :]
 
     # What a `raise` in this package looks like when black or a human wraps it.
     concatenated = '    raise ValueError(\n        "{} "\n        "{}"\n    )'.format(head, tail)
@@ -618,7 +632,7 @@ def test_a_phrase_split_by_a_run_of_spaces_is_still_found():
             if m is None or " " not in m.group(0):
                 continue
             cut = t.index(" ", m.start())
-            padded = t[:cut] + "   " + t[cut + 1:]
+            padded = t[:cut] + "   " + t[cut + 1 :]
             if not d.pattern.search(padded):
                 probes.append((d, padded))
     assert probes, (
@@ -702,8 +716,11 @@ def _throwaway_repo(tmp_path, messages):
 
     def run(*args):
         subprocess.run(
-            ["git"] + list(args), cwd=str(root), check=True,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            ["git"] + list(args),
+            cwd=str(root),
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
         )
 
     run("init", "-q")

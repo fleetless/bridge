@@ -19,6 +19,7 @@ job -> goal mapping needs to survive a restart. A bridge that restarts
 mid-external-goal simply rediscovers it fresh and reports it under a
 newly, deterministically derived id, identical to the one it would have
 reported before the restart."""
+
 from __future__ import annotations
 
 import json
@@ -62,7 +63,9 @@ def _read_entries(path: pathlib.Path) -> dict:
     except FileNotFoundError:
         return {}
     except (OSError, ValueError):
-        log.warning("Could not read the goal-state mapping at %s — starting empty", path, exc_info=True)
+        log.warning(
+            "Could not read the goal-state mapping at %s — starting empty", path, exc_info=True
+        )
         return {}
     if not isinstance(raw, dict):
         log.warning("The goal-state mapping at %s is not a JSON object — starting empty", path)
@@ -99,15 +102,20 @@ def load_terminal_observations(path: pathlib.Path) -> Dict[str, float]:
     """Wall-clock first terminal observations for mapped own goals only."""
     observations: Dict[str, float] = {}
     for job_id, entry in _read_entries(path).items():
-        if (isinstance(job_id, str) and isinstance(entry, list) and len(entry) == 3
-                and all(isinstance(x, str) and x for x in entry[:2])
-                and _valid_observation(entry[2])):
+        if (
+            isinstance(job_id, str)
+            and isinstance(entry, list)
+            and len(entry) == 3
+            and all(isinstance(x, str) and x for x in entry[:2])
+            and _valid_observation(entry[2])
+        ):
             observations[job_id] = float(entry[2])
     return observations
 
 
 def save_mapping(
-    path: pathlib.Path, mapping: Dict[str, Tuple[str, str]],
+    path: pathlib.Path,
+    mapping: Dict[str, Tuple[str, str]],
     terminal_observations: Optional[Dict[str, float]] = None,
 ) -> None:
     """Atomic and durable: write to a temp file in the same directory,

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """goal_state.py in isolation — plain file I/O, no ROS dependency."""
+
 import json
 
 from fleetless_bridge.goal_state import load_mapping, load_terminal_observations, save_mapping
@@ -40,7 +41,9 @@ def test_a_corrupt_file_loads_as_empty_rather_than_raising(tmp_path):
 
 def test_a_truncated_entry_is_dropped_not_fatal(tmp_path):
     path = tmp_path / "goal_state.json"
-    path.write_text(json.dumps({"job-1": ["drive_to"], "job-2": ["dock", "goal-b"]}), encoding="utf-8")
+    path.write_text(
+        json.dumps({"job-1": ["drive_to"], "job-2": ["dock", "goal-b"]}), encoding="utf-8"
+    )
     assert load_mapping(path) == {"job-2": ("dock", "goal-b")}
 
 

@@ -12,6 +12,7 @@ check its output with. What goes in are access units libx264 wrote; what must
 come out, after aiortc has packetized, depacketized and decoded them, are the
 pictures those units decode to. Bit for bit: nothing was encoded on the way.
 """
+
 import asyncio
 import concurrent.futures
 import logging
@@ -215,6 +216,7 @@ def test_what_comes_out_of_aiortcs_packetizer_decodes_to_the_source_pictures(uni
     """Units in, RTP payloads out, through aiortc's `encode()`; back through
     aiortc's depacketizer and decoder. The pictures are the ones the units
     decode to, exactly, and every unit arrives once and in order."""
+
     async def scenario():
         stream, track, encoder = _pair()
         return await _send(stream, track, encoder, units), encoder
@@ -449,7 +451,10 @@ def _passthrough_publisher(stream, *, holder=None, **kwargs):
     publisher = PassthroughPublisher(
         passthrough=stream,
         holder=holder if holder is not None else LatestFrameHolder(),
-        width=WIDTH, height=HEIGHT, fps=30, bitrate_kbps=1500,
+        width=WIDTH,
+        height=HEIGHT,
+        fps=30,
+        bitrate_kbps=1500,
         connection_factory=lambda ice_servers: connection,
         signal_factory=signal_factory,
         **kwargs,
@@ -475,7 +480,9 @@ def test_the_publisher_brings_its_own_track_and_encoder_and_offers_h264_only():
     assert isinstance(installed, PassthroughEncoder)
     # On the sender before the offer is made, and the offer is H.264 with its
     # retransmission entries: the seam's own promises, kept for this encoder.
-    created = next(event for event in events if isinstance(event, tuple) and event[0] == "createOffer")
+    created = next(
+        event for event in events if isinstance(event, tuple) and event[0] == "createOffer"
+    )
     assert created[1] is installed
     assert preferences == _h264_and_rtx()
     # What the track declares to the media server is the configured size and
@@ -556,7 +563,9 @@ def test_a_handed_encoder_whose_close_raises_is_logged_by_type_name_only():
         def close(self):
             self.close_calls += 1
             try:
-                raise RuntimeError("could not stop rtsp://camuser:not-a-real-secret@cam.local/stream")
+                raise RuntimeError(
+                    "could not stop rtsp://camuser:not-a-real-secret@cam.local/stream"
+                )
             finally:
                 self.closed.set()
 
@@ -566,8 +575,13 @@ def test_a_handed_encoder_whose_close_raises_is_logged_by_type_name_only():
     foreign = Broken()
     try:
         PassthroughPublisher(
-            passthrough=_StreamSpy(), holder=LatestFrameHolder(), encoder=foreign,
-            width=WIDTH, height=HEIGHT, fps=30, bitrate_kbps=1500,
+            passthrough=_StreamSpy(),
+            holder=LatestFrameHolder(),
+            encoder=foreign,
+            width=WIDTH,
+            height=HEIGHT,
+            fps=30,
+            bitrate_kbps=1500,
         )
         assert foreign.closed.wait(timeout=5.0)
         deadline = time.monotonic() + 5.0
@@ -582,6 +596,7 @@ def test_a_handed_encoder_whose_close_raises_is_logged_by_type_name_only():
 def test_the_publisher_feeds_no_picture_from_any_holder():
     """A passthrough camera's holder has pictures in it: its snapshots. None
     of them may reach the stream, and nothing polls for one."""
+
     async def scenario():
         holder = _HolderThatMustNotBeRead()
         publisher, connection, signal, events = _passthrough_publisher(_StreamSpy(), holder=holder)
@@ -600,7 +615,10 @@ def test_a_pause_and_a_resume_reach_the_stream():
         await publisher.start("wss://media.example", "room-1", "tok-1")
         track = connection.added_tracks[0]
         off = {"trackSid": "TR_camera", "subscribedQualities": [{"quality": "HIGH"}]}
-        on = {"trackSid": "TR_camera", "subscribedQualities": [{"quality": "HIGH", "enabled": True}]}
+        on = {
+            "trackSid": "TR_camera",
+            "subscribedQualities": [{"quality": "HIGH", "enabled": True}],
+        }
         signal.fire("on_quality_update", off)
         signal.fire("on_quality_update", off)  # said twice: one pause
         signal.fire("on_quality_update", on)
@@ -636,7 +654,10 @@ def test_a_resume_asks_the_camera_for_no_held_frame_and_waits_for_none():
         await publisher.start("wss://media.example", "room-1", "tok-1")
         track = connection.added_tracks[0]
         off = {"trackSid": "TR_camera", "subscribedQualities": [{"quality": "HIGH"}]}
-        on = {"trackSid": "TR_camera", "subscribedQualities": [{"quality": "HIGH", "enabled": True}]}
+        on = {
+            "trackSid": "TR_camera",
+            "subscribedQualities": [{"quality": "HIGH", "enabled": True}],
+        }
         signal.fire("on_quality_update", off)
         signal.fire("on_quality_update", on)
         # Read before anything is awaited: a resume that waited would not
@@ -674,8 +695,12 @@ def test_a_start_that_fails_never_touched_the_stream():
         events = []
         signal = _SeamSignal(events=events, fail_connect=OSError("refused"))
         publisher = PassthroughPublisher(
-            passthrough=stream, holder=LatestFrameHolder(),
-            width=WIDTH, height=HEIGHT, fps=30, bitrate_kbps=1500,
+            passthrough=stream,
+            holder=LatestFrameHolder(),
+            width=WIDTH,
+            height=HEIGHT,
+            fps=30,
+            bitrate_kbps=1500,
             connection_factory=lambda ice_servers: _SeamConnection(events=events),
             signal_factory=lambda url, token, **callbacks: signal,
         )
@@ -776,8 +801,11 @@ async def _whole_gop(track, expected, deadline, gop):
             run += 1
         else:
             start = next(
-                (index for index in range(0, len(expected), gop)
-                 if np.array_equal(picture, expected[index])),
+                (
+                    index
+                    for index in range(0, len(expected), gop)
+                    if np.array_equal(picture, expected[index])
+                ),
                 None,
             )
             run = 0 if start is None else 1
@@ -887,8 +915,12 @@ def test_a_real_sender_forwards_the_units_and_a_real_receiver_decodes_the_pictur
         stream = PassthroughStream(width=WIDTH, height=HEIGHT, slug="front")
         signal = _LoopbackSignal(receiving)
         publisher = PassthroughPublisher(
-            passthrough=stream, holder=LatestFrameHolder(),
-            width=WIDTH, height=HEIGHT, fps=30, bitrate_kbps=1000,
+            passthrough=stream,
+            holder=LatestFrameHolder(),
+            width=WIDTH,
+            height=HEIGHT,
+            fps=30,
+            bitrate_kbps=1000,
             connection_factory=connection_factory,
             signal_factory=lambda url, token, **callbacks: signal,
         )
@@ -907,10 +939,14 @@ def test_a_real_sender_forwards_the_units_and_a_real_receiver_decodes_the_pictur
             gop_start = await _whole_gop(received[0], expected, deadline, gop=5)
             await _until_deadline(lambda: recorder.units_begun >= 31, deadline)
             result.update(
-                gop_start=gop_start, packets=list(recorder.packets),
-                sizes=list(recorder.sizes), payloads=list(recorder.payloads),
+                gop_start=gop_start,
+                packets=list(recorder.packets),
+                sizes=list(recorder.sizes),
+                payloads=list(recorder.payloads),
                 offer=signal.offer_sdp,
-                encoder=encoder, forwarded=encoder.units_forwarded, codec=encoder.codec,
+                encoder=encoder,
+                forwarded=encoder.units_forwarded,
+                codec=encoder.codec,
             )
         finally:
             if feed is not None:

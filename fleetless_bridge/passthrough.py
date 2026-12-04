@@ -26,6 +26,7 @@ Fed from a source's thread (`push`), drained from the event loop (`get`); the
 lock is what makes that safe. No rclpy and no aiortc. PyAV is imported for one
 thing only, `decode_keyframe`, and nothing in `PassthroughStream` calls it.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -227,8 +228,9 @@ class PassthroughStream:
             # is configured as is then refused for its size, at once, and
             # not ten seconds later for keyframes that were all dropped.
             return self._push_unparseable(
-                "an access unit of {} bytes, more than the {} this camera's "
-                "size allows".format(size, self.max_unit_bytes),
+                "an access unit of {} bytes, more than the {} this camera's size allows".format(
+                    size, self.max_unit_bytes
+                ),
                 leading_sps=_leading_sps(data),
             )
         try:
@@ -262,7 +264,8 @@ class PassthroughStream:
                 self._refuse(
                     "the stream has B-frames; passthrough needs a stream "
                     "without them, which is set at the camera",
-                    now, hold_s=KEYFRAME_TIMEOUT_S,
+                    now,
+                    hold_s=KEYFRAME_TIMEOUT_S,
                 )
 
             usable_keyframe = info.is_idr and bool(self._sps) and bool(self._pps)
@@ -299,7 +302,9 @@ class PassthroughStream:
             # that lacked its parameter sets carries the stored ones now, and
             # every NAL unit is an object of its own.
             unit = Unit(
-                nals=nals, timestamp_ms=timestamp_ms, keyframe=usable_keyframe,
+                nals=nals,
+                timestamp_ms=timestamp_ms,
+                keyframe=usable_keyframe,
                 size=sum(len(nal) + NAL_OVERHEAD_BYTES for nal in nals),
             )
 
@@ -482,7 +487,7 @@ class PassthroughStream:
             return info.nals
         nals = list(info.nals)
         head = nals[:1] if h264.nal_type(nals[0]) == h264.NAL_AUD else []
-        body = nals[len(head):]
+        body = nals[len(head) :]
         sps = [nal for nal in body if h264.nal_type(nal) == h264.NAL_SPS]
         pps = [nal for nal in body if h264.nal_type(nal) == h264.NAL_PPS]
         rest = [nal for nal in body if h264.nal_type(nal) not in (h264.NAL_SPS, h264.NAL_PPS)]
@@ -513,7 +518,8 @@ class PassthroughStream:
                     "Camera slug %r: the sender fell behind and the passthrough "
                     "queue overflowed; dropped %d units, forwarding resumes at "
                     "the next keyframe",
-                    self._slug, dropped,
+                    self._slug,
+                    dropped,
                 )
             if not unit.keyframe:
                 self._forwarding = False
@@ -537,15 +543,13 @@ class PassthroughStream:
                 self._sps[sps.sps_id] = nal
                 self._size = (sps.width, sps.height)
                 self._check_size(now)
-            if (
-                self._parse_logged_at is None
-                or now - self._parse_logged_at >= PARSE_LOG_INTERVAL_S
-            ):
+            if self._parse_logged_at is None or now - self._parse_logged_at >= PARSE_LOG_INTERVAL_S:
                 self._parse_logged_at = now
                 log.warning(
                     "Camera slug %r: dropped a unit that is not parseable H.264 "
                     "(%s); forwarding waits for the next keyframe",
-                    self._slug, reason,
+                    self._slug,
+                    reason,
                 )
             if now - self._parse_clock >= KEYFRAME_TIMEOUT_S:
                 self._refuse(

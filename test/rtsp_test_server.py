@@ -21,6 +21,7 @@ One client plays at a time per connection; every connection gets its own
 thread and the stream from its beginning. Bound to 127.0.0.1 on a port the
 kernel picks.
 """
+
 import base64
 import socket
 import threading
@@ -37,7 +38,7 @@ def _split(unit: bytes) -> List[bytes]:
     while position != -1:
         start = position + 3
         position = unit.find(b"\x00\x00\x01", start)
-        nal = unit[start:len(unit) if position == -1 else position].rstrip(b"\x00")
+        nal = unit[start : len(unit) if position == -1 else position].rstrip(b"\x00")
         if nal:
             nals.append(nal)
     return nals
@@ -149,18 +150,20 @@ class RtspTestServer:
             )
         else:
             fmtp = "sprop-vps={};sprop-sps={};sprop-pps={}".format(b64(vps), b64(sps), b64(pps))
-        return "\r\n".join([
-            "v=0",
-            "o=- 0 0 IN IP4 127.0.0.1",
-            "s=fleetless test stream",
-            "c=IN IP4 0.0.0.0",
-            "t=0 0",
-            "m=video 0 RTP/AVP {}".format(RTP_PAYLOAD_TYPE),
-            "a=rtpmap:{} {}/90000".format(RTP_PAYLOAD_TYPE, self._codec),
-            "a=fmtp:{} {}".format(RTP_PAYLOAD_TYPE, fmtp),
-            "a=control:trackID=0",
-            "",
-        ])
+        return "\r\n".join(
+            [
+                "v=0",
+                "o=- 0 0 IN IP4 127.0.0.1",
+                "s=fleetless test stream",
+                "c=IN IP4 0.0.0.0",
+                "t=0 0",
+                "m=video 0 RTP/AVP {}".format(RTP_PAYLOAD_TYPE),
+                "a=rtpmap:{} {}/90000".format(RTP_PAYLOAD_TYPE, self._codec),
+                "a=fmtp:{} {}".format(RTP_PAYLOAD_TYPE, fmtp),
+                "a=control:trackID=0",
+                "",
+            ]
+        )
 
     # -- connections -------------------------------------------------------
 
@@ -229,12 +232,12 @@ class RtspTestServer:
                         size = int.from_bytes(buffer[2:4], "big")
                         if len(buffer) < 4 + size:
                             break
-                        buffer = buffer[4 + size:]
+                        buffer = buffer[4 + size :]
                         continue
                     end = buffer.find(b"\r\n\r\n")
                     if end == -1:
                         break
-                    head, buffer = buffer[:end].decode("iso-8859-1"), buffer[end + 4:]
+                    head, buffer = buffer[:end].decode("iso-8859-1"), buffer[end + 4 :]
                     request_line, *header_lines = head.split("\r\n")
                     headers = {}
                     for line in header_lines:
@@ -245,24 +248,36 @@ class RtspTestServer:
                     cseq = headers.get("cseq", "0")
 
                     if method == "OPTIONS":
-                        reply(cseq, "200 OK", ["Public: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN, GET_PARAMETER"])
+                        reply(
+                            cseq,
+                            "200 OK",
+                            ["Public: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN, GET_PARAMETER"],
+                        )
                     elif method == "DESCRIBE":
                         if not self._authorized(headers):
                             reply(cseq, "401 Unauthorized", [self._challenge()])
                             continue
                         reply(
-                            cseq, "200 OK",
-                            ["Content-Type: application/sdp", "Content-Base: {}/".format(self.url())],
+                            cseq,
+                            "200 OK",
+                            [
+                                "Content-Type: application/sdp",
+                                "Content-Base: {}/".format(self.url()),
+                            ],
                             self._sdp(),
                         )
                     elif method == "SETUP":
                         if not self._authorized(headers):
                             reply(cseq, "401 Unauthorized", [self._challenge()])
                             continue
-                        reply(cseq, "200 OK", [
-                            "Transport: RTP/AVP/TCP;unicast;interleaved=0-1",
-                            "Session: 12345678;timeout=60",
-                        ])
+                        reply(
+                            cseq,
+                            "200 OK",
+                            [
+                                "Transport: RTP/AVP/TCP;unicast;interleaved=0-1",
+                                "Session: 12345678;timeout=60",
+                            ],
+                        )
                     elif method == "PLAY":
                         reply(cseq, "200 OK", ["Session: 12345678", "Range: npt=0.000-"])
                         self.sessions += 1
@@ -296,10 +311,18 @@ class RtspTestServer:
 
         def send(payload: bytes, timestamp: int, marker: bool) -> None:
             nonlocal sequence
-            header = bytes([
-                0x80, (0x80 if marker else 0) | RTP_PAYLOAD_TYPE,
-                (sequence >> 8) & 0xFF, sequence & 0xFF,
-            ]) + (timestamp & 0xFFFFFFFF).to_bytes(4, "big") + (0x1234ABCD).to_bytes(4, "big")
+            header = (
+                bytes(
+                    [
+                        0x80,
+                        (0x80 if marker else 0) | RTP_PAYLOAD_TYPE,
+                        (sequence >> 8) & 0xFF,
+                        sequence & 0xFF,
+                    ]
+                )
+                + (timestamp & 0xFFFFFFFF).to_bytes(4, "big")
+                + (0x1234ABCD).to_bytes(4, "big")
+            )
             sequence = (sequence + 1) & 0xFFFF
             packet = header + payload
             with write_lock:
@@ -352,7 +375,7 @@ class RtspTestServer:
         del header_size
         chunk = MAX_RTP_PAYLOAD - len(indicator) - 1
         for offset in range(0, len(body), chunk):
-            piece = body[offset:offset + chunk]
+            piece = body[offset : offset + chunk]
             start = 0x80 if offset == 0 else 0
             end = 0x40 if offset + chunk >= len(body) else 0
             yield indicator + bytes([start | end | kind]) + piece, bool(end)

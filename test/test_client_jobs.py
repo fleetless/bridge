@@ -4,6 +4,7 @@ and `hello.active_jobs` — driven against the fake cloud with
 test_client_datapoints.py's duck-typed `FakeRos` double (real ROS goal
 lifecycle is ros_runtime.py's own suite; this file is wire protocol and
 session plumbing only)."""
+
 import asyncio
 
 from fake_cloud import FakeCloud, sequence
@@ -73,9 +74,7 @@ def test_an_own_only_cancel_is_dispatched_with_the_flag():
     fake_ros = FakeRos()
 
     async def send_and_recv(session):
-        await session.send_cancel(
-            "drive_to", "3f1e9a2c-6d4b-4f0a-9c8e-1b2a3c4d5e6f", own_only=True
-        )
+        await session.send_cancel("drive_to", "3f1e9a2c-6d4b-4f0a-9c8e-1b2a3c4d5e6f", own_only=True)
         return await session.recv_cancel_result()
 
     payload = _run_one_exchange(send_and_recv, ros=fake_ros)
@@ -178,7 +177,8 @@ def test_a_job_query_is_answered_from_the_ros_runtime():
 
     async def send_and_recv(session):
         await session.send_job_query(
-            "req-1", ["3f1e9a2c-6d4b-4f0a-9c8e-1b2a3c4d5e6f", "4a2f9b3d-7e5c-4f1b-9d9f-2c3b4d5e6f70"]
+            "req-1",
+            ["3f1e9a2c-6d4b-4f0a-9c8e-1b2a3c4d5e6f", "4a2f9b3d-7e5c-4f1b-9d9f-2c3b4d5e6f70"],
         )
         return await session.recv_job_status()
 
@@ -337,12 +337,16 @@ def test_config_applies_actions_services_and_publishers_too():
 
 
 def test_a_publisher_apply_error_is_reported_ok_false():
-    fake_ros = FakeRos(apply_publisher_errors=[
-        ApplyError(
-            slug="drive", kind=APPLY_ERROR_KIND_PUBLISHER,
-            code=APPLY_ERROR_CODE_UNKNOWN, message="unbuildable failsafe",
-        )
-    ])
+    fake_ros = FakeRos(
+        apply_publisher_errors=[
+            ApplyError(
+                slug="drive",
+                kind=APPLY_ERROR_KIND_PUBLISHER,
+                code=APPLY_ERROR_CODE_UNKNOWN,
+                message="unbuildable failsafe",
+            )
+        ]
+    )
 
     async def send_and_recv(session):
         await session.send_config(1, {})
@@ -368,12 +372,16 @@ def test_config_applies_cameras_too():
 
 
 def test_a_camera_apply_error_is_reported_ok_false():
-    fake_ros = FakeRos(apply_camera_errors=[
-        ApplyError(
-            slug="front_cam", kind=APPLY_ERROR_KIND_CAMERA,
-            code=APPLY_ERROR_CODE_UNKNOWN, message="unknown type",
-        )
-    ])
+    fake_ros = FakeRos(
+        apply_camera_errors=[
+            ApplyError(
+                slug="front_cam",
+                kind=APPLY_ERROR_KIND_CAMERA,
+                code=APPLY_ERROR_CODE_UNKNOWN,
+                message="unknown type",
+            )
+        ]
+    )
 
     async def send_and_recv(session):
         await session.send_config(1, {})

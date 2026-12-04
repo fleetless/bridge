@@ -19,6 +19,7 @@ uses, so a file this cannot see is a file that is neither tracked nor
 installed -- and the count is floored well above what a partial walk would
 return.
 """
+
 import hashlib
 import pathlib
 import re
@@ -88,9 +89,13 @@ NON_PYTHON_FILES = sorted(f for f in HEADER_FILES if not f.endswith(".py"))
 
 
 def test_every_source_file_in_the_public_set_carries_the_spdx_header():
-    assert len(PYTHON_FILES) >= PYTHON_FILE_FLOOR, "only {} python files were found".format(len(PYTHON_FILES))
-    assert len(NON_PYTHON_FILES) >= NON_PYTHON_FILE_FLOOR, "only {} non-python source files were found: {}".format(
-        len(NON_PYTHON_FILES), NON_PYTHON_FILES
+    assert len(PYTHON_FILES) >= PYTHON_FILE_FLOOR, "only {} python files were found".format(
+        len(PYTHON_FILES)
+    )
+    assert len(NON_PYTHON_FILES) >= NON_PYTHON_FILE_FLOOR, (
+        "only {} non-python source files were found: {}".format(
+            len(NON_PYTHON_FILES), NON_PYTHON_FILES
+        )
     )
     missing = []
     for f in HEADER_FILES:
@@ -165,7 +170,11 @@ def test_the_license_file_is_the_unmodified_apache_2_text():
             "LICENSE differs from {}, which is where debian/copyright sends "
             "every user of the .deb for the licence text".format(DEBIAN_COMMON_LICENSE)
         )
-    assert (ROOT / "NOTICE").read_text().startswith("Fleetless Bridge\nCopyright 2026 Dehne Robotik GmbH")
+    assert (
+        (ROOT / "NOTICE")
+        .read_text()
+        .startswith("Fleetless Bridge\nCopyright 2026 Dehne Robotik GmbH")
+    )
 
 
 def test_the_four_declarations_agree():

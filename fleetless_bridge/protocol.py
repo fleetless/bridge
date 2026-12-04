@@ -56,6 +56,7 @@ shaped like the contracts artifacts (`ros graph` and `type field tree`) — they
 are assembled by `introspection.py`, which is where those shapes are defined
 and kept in step with the schema; this module only frames them onto the wire.
 """
+
 from __future__ import annotations
 
 import json
@@ -63,7 +64,19 @@ import pathlib
 import re
 import struct
 from dataclasses import dataclass, field
-from typing import Any, Callable, Collection, Dict, List, NamedTuple, Optional, Sequence, Tuple, TypedDict, Union
+from typing import (
+    Any,
+    Callable,
+    Collection,
+    Dict,
+    List,
+    NamedTuple,
+    Optional,
+    Sequence,
+    Tuple,
+    TypedDict,
+    Union,
+)
 
 
 class FileLimit(TypedDict):
@@ -121,6 +134,7 @@ def frame_bytes(payload: str) -> int:
     a byte limit and a frame built some other way need not be ASCII."""
     return len(payload.encode("utf-8"))
 
+
 # The `fleetless.yaml` format version — `doc.fleetless`. Still a hand-kept
 # literal on both sides of the wire, which `PROTOCOL_VERSION` above stopped
 # being: contracts' `FLEETLESS_FORMAT_VERSION` exports no artifact constant
@@ -166,7 +180,9 @@ CAMERA_STATE_CAUSE_LIVE_LOST = "live_lost"  # publishing ended unexpectedly afte
 # `unresolvable` is the ONLY kind a reconciliation may treat as gone — see
 # ros_runtime.py's own call sites for which producer emits which kind and
 # why.
-ASSET_FAILURE_KIND_UNRESOLVABLE = "unresolvable"  # names nothing this bridge can find, or escapes its package
+ASSET_FAILURE_KIND_UNRESOLVABLE = (
+    "unresolvable"  # names nothing this bridge can find, or escapes its package
+)
 ASSET_FAILURE_KIND_UPLOAD_FAILED = "upload_failed"  # the bytes exist; the transfer did not succeed
 # `refused` covers both "never attempted": the array's own
 # collective-overflow sentinel, which has no numbers behind it, and an
@@ -790,18 +806,18 @@ def hello_message(
 ) -> str:
     """The opening frame: it identifies the robot and the protocol we speak.
 
-    `active_jobs` is every own job this process still has in memory —
-    external jobs stay out, see `JobManager.hello_jobs` — (the format,
-), as `(job_id, slug, state)` triples (renamed from
-    `active_job_ids`, which named only the id) — on a fresh process only
-    the own action jobs its persisted goal mapping still names, which is
-    exactly what tells the cloud any other job it believes running here was
-    actually lost. A reconnect of the *same* process lists its live jobs
-    instead, so nothing is lost that is not really gone, and `state` is
-    this process's own current answer for each — including a terminal one
-    it has not yet managed to deliver, so the cloud writes down `succeeded`
-    instead of guessing `lost`. See `jobs.py` for where the list comes
-    from (`JobManager.hello_jobs`)."""
+        `active_jobs` is every own job this process still has in memory —
+        external jobs stay out, see `JobManager.hello_jobs` — (the format,
+    ), as `(job_id, slug, state)` triples (renamed from
+        `active_job_ids`, which named only the id) — on a fresh process only
+        the own action jobs its persisted goal mapping still names, which is
+        exactly what tells the cloud any other job it believes running here was
+        actually lost. A reconnect of the *same* process lists its live jobs
+        instead, so nothing is lost that is not really gone, and `state` is
+        this process's own current answer for each — including a terminal one
+        it has not yet managed to deliver, so the cloud writes down `succeeded`
+        instead of guessing `lost`. See `jobs.py` for where the list comes
+        from (`JobManager.hello_jobs`)."""
     return json.dumps(
         {
             "type": "hello",
@@ -865,9 +881,7 @@ def failsafe_watchdog_message(
     )
 
 
-def config_applied_message(
-    version: int, ok: bool, errors: Sequence[ApplyError]
-) -> str:
+def config_applied_message(version: int, ok: bool, errors: Sequence[ApplyError]) -> str:
     """Ack a `config` frame. `errors` is a sequence of `ApplyError` — `slug`,
     `kind`, `code`, `message` (contracts `applyError`). A non-empty `errors`
     implies `ok=False`, but the caller states `ok` explicitly rather than
@@ -1008,9 +1022,7 @@ def fit_type_definitions_message(
     return payload, moved
 
 
-def datapoint_message(
-    slug: str, value: Any, timestamp_ms: int, backfill: bool = False
-) -> str:
+def datapoint_message(slug: str, value: Any, timestamp_ms: int, backfill: bool = False) -> str:
     """One sample. `timestamp_ms` is the bridge capture time.
 
     `backfill` says this sample was captured while the bridge was
@@ -1023,17 +1035,13 @@ def datapoint_message(
     absent `backfill` as live, so a `false` on every live sample would put
     a key on the wire at the datapoint rate to say what its absence
     already says."""
-    payload = {
-        "type": "datapoint", "slug": slug, "value": value, "timestamp_ms": timestamp_ms
-    }
+    payload = {"type": "datapoint", "slug": slug, "value": value, "timestamp_ms": timestamp_ms}
     if backfill:
         payload["backfill"] = True
     return json.dumps(payload)
 
 
-def datapoint_dropped_message(
-    slug: str, bytes_: int, limit_bytes: int, timestamp_ms: int
-) -> str:
+def datapoint_dropped_message(slug: str, bytes_: int, limit_bytes: int, timestamp_ms: int) -> str:
     """A datapoint value the bridge did not send, because its `datapoint`
     frame was `bytes_` long against `limit_bytes`. `timestamp_ms` is the
     capture time of the dropped sample."""
@@ -1193,9 +1201,17 @@ def job_update_message(
     what made it long: see `fit_job_update`, which this is the frame half
     of."""
     return fit_job_update(
-        job_id, slug, state, timestamp_ms=timestamp_ms, origin=origin,
-        goal_id=goal_id, feedback=feedback, progress=progress, result=result,
-        error=error, details=details,
+        job_id,
+        slug,
+        state,
+        timestamp_ms=timestamp_ms,
+        origin=origin,
+        goal_id=goal_id,
+        feedback=feedback,
+        progress=progress,
+        result=result,
+        error=error,
+        details=details,
     )[0]
 
 
@@ -1375,37 +1391,37 @@ def bridge_camera_state_message(
     request_id: Optional[str],
 ) -> str:
     """What the bridge made of a `camera_start`/`camera_stop` (the format,
-), or an unsolicited report of a background change. `publishing:
-    false` with an `error` is how a camera that cannot start says so — the
-    cloud must not leave a viewer watching a black rectangle while believing
-    the stream is live. `error` is `(code, message)` or `None`, the same
-    shape `job_update_message`'s uses.
+    ), or an unsolicited report of a background change. `publishing:
+        false` with an `error` is how a camera that cannot start says so — the
+        cloud must not leave a viewer watching a black rectangle while believing
+        the stream is live. `error` is `(code, message)` or `None`, the same
+        shape `job_update_message`'s uses.
 
-    `cause` is required, not defaulted (contracts' own reasoning, see
-    protocol.py's `CAMERA_STATE_CAUSE_*` constants): every caller of this
-    function already knows why it is sending a frame, and a default would
-    just be a guess standing in for that.
+        `cause` is required, not defaulted (contracts' own reasoning, see
+        protocol.py's `CAMERA_STATE_CAUSE_*` constants): every caller of this
+        function already knows why it is sending a frame, and a default would
+        just be a guess standing in for that.
 
-    `observed_at_ms`: when the **robot** observed
-    this state — bridge capture time, never send time, same discipline
-    `timestamp_ms` already holds for datapoint samples. Exists
-    because the cloud used to stamp its own `Date.now()` on receipt, and a
-    *restatement* (`RosRuntime.report_current_camera_health`) is by
-    definition an old state re-sent into a store that just lost it — so a
-    failure from yesterday, restated after a reconnect, dated itself to the
-    moment of the restart. Every caller must pass the time the state was
-    *first* true, not the time this particular frame happens to be sent.
+        `observed_at_ms`: when the **robot** observed
+        this state — bridge capture time, never send time, same discipline
+        `timestamp_ms` already holds for datapoint samples. Exists
+        because the cloud used to stamp its own `Date.now()` on receipt, and a
+        *restatement* (`RosRuntime.report_current_camera_health`) is by
+        definition an old state re-sent into a store that just lost it — so a
+        failure from yesterday, restated after a reconnect, dated itself to the
+        moment of the restart. Every caller must pass the time the state was
+        *first* true, not the time this particular frame happens to be sent.
 
-    `request_id`: which `camera_start`/`camera_stop` this frame
-    answers, or `None` when it answers none. Required-and-nullable, not
-    defaulted, for the same reason `cause` is not: a `cause: 'command'`
-    frame must carry the id of the command it answers, and every other
-    `cause` answers no request by definition and must say so explicitly
-    with `None` rather than an absent field standing in for it. **The
-    pairing rule itself (non-`None` iff `cause == 'command'`) is enforced
-    by the cloud, not by this function or the JSON Schema** — see this
-    module's own note by `CAMERA_STATE_CAUSE_COMMAND` and contracts'
-    `bridgeCameraState.request_id` doc comment."""
+        `request_id`: which `camera_start`/`camera_stop` this frame
+        answers, or `None` when it answers none. Required-and-nullable, not
+        defaulted, for the same reason `cause` is not: a `cause: 'command'`
+        frame must carry the id of the command it answers, and every other
+        `cause` answers no request by definition and must say so explicitly
+        with `None` rather than an absent field standing in for it. **The
+        pairing rule itself (non-`None` iff `cause == 'command'`) is enforced
+        by the cloud, not by this function or the JSON Schema** — see this
+        module's own note by `CAMERA_STATE_CAUSE_COMMAND` and contracts'
+        `bridgeCameraState.request_id` doc comment."""
     return json.dumps(
         {
             "type": "camera_state",
@@ -1477,8 +1493,12 @@ def bridge_asset_progress_message(
             "done": done,
             "total": total,
             "failed": [
-                {"reference": reference, "kind": kind, "details": details,
-                 **({"file_limit": file_limit} if file_limit is not None else {})}
+                {
+                    "reference": reference,
+                    "kind": kind,
+                    "details": details,
+                    **({"file_limit": file_limit} if file_limit is not None else {}),
+                }
                 for reference, kind, details, file_limit in failed
             ],
             "state": state,
@@ -1588,9 +1608,7 @@ def _parse_retention(payload: object) -> Optional[RetentionConfig]:
     if interval_seconds is not None and not (_is_int(interval_seconds) and interval_seconds > 0):
         return None
     max_buffer_values = payload.get("max_buffer_values")
-    if max_buffer_values is not None and not (
-        _is_int(max_buffer_values) and max_buffer_values > 0
-    ):
+    if max_buffer_values is not None and not (_is_int(max_buffer_values) and max_buffer_values > 0):
         return None
     return RetentionConfig(
         enabled=enabled,
@@ -2133,7 +2151,9 @@ def parse_cloud_message(raw: object) -> CloudMessage:
         # Required — structural check only (a positive int), same as
         # every other bounded numeric field this parser reads; the cloud
         # enforces the actual ceiling (MAX_PATIENCE_MS).
-        if not (isinstance(patience_ms, int) and not isinstance(patience_ms, bool) and patience_ms > 0):
+        if not (
+            isinstance(patience_ms, int) and not isinstance(patience_ms, bool) and patience_ms > 0
+        ):
             return Unknown(raw, "invoke without a usable patience_ms")
         return CloudInvoke(job_id=job_id, slug=slug, params=params, patience_ms=patience_ms)
     if kind == "cancel":
@@ -2231,9 +2251,7 @@ def parse_cloud_message(raw: object) -> CloudMessage:
         if not (isinstance(request_id, str) and request_id):
             return Unknown(raw, "job_query without a usable request_id")
         if not (
-            isinstance(job_ids, list)
-            and job_ids
-            and all(isinstance(j, str) and j for j in job_ids)
+            isinstance(job_ids, list) and job_ids and all(isinstance(j, str) and j for j in job_ids)
         ):
             return Unknown(raw, "job_query without usable job_ids")
         return CloudJobQuery(request_id=request_id, job_ids=tuple(job_ids))

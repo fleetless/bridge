@@ -8,6 +8,7 @@ half: a mistyped version or distribution is refused by name, and no container
 is started for it -- a check that pulled `ros:kilted` before noticing would
 report an image error instead of the typo.
 """
+
 import os
 import pathlib
 import subprocess
@@ -30,17 +31,24 @@ def docker_recorder(tmp_path):
     return env, marker
 
 
-@pytest.mark.parametrize("args, says", [
-    ([], "usage:"),
-    (["https://apt.example.invalid"], "usage:"),
-    (["https://apt.example.invalid", "v3.1.0"], "is not an upstream version"),
-    (["https://apt.example.invalid", "3.1"], "is not an upstream version"),
-    (["https://apt.example.invalid", "3.1.0", "kilted"], "is not a ROS distribution this package supports"),
-])
+@pytest.mark.parametrize(
+    "args, says",
+    [
+        ([], "usage:"),
+        (["https://apt.example.invalid"], "usage:"),
+        (["https://apt.example.invalid", "v3.1.0"], "is not an upstream version"),
+        (["https://apt.example.invalid", "3.1"], "is not an upstream version"),
+        (
+            ["https://apt.example.invalid", "3.1.0", "kilted"],
+            "is not a ROS distribution this package supports",
+        ),
+    ],
+)
 def test_what_it_cannot_check_is_refused_before_any_container(docker_recorder, args, says):
     env, marker = docker_recorder
-    result = subprocess.run(["bash", str(SCRIPT), *args], cwd=str(ROOT),
-                            capture_output=True, text=True, env=env)
+    result = subprocess.run(
+        ["bash", str(SCRIPT), *args], cwd=str(ROOT), capture_output=True, text=True, env=env
+    )
     assert result.returncode == 2, result.stderr
     assert says in result.stderr
     assert not marker.exists(), "docker was called: " + marker.read_text()

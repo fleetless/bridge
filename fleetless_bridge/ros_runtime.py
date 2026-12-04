@@ -66,6 +66,7 @@ What stays here is the shared watchdog tick for goals, service calls and
 terminal results (`_check_watchdogs`), and it exists only while one of them
 is due (`_watchdog_needed`).
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -121,14 +122,23 @@ from std_msgs.msg import String as StringMsg
 from unique_identifier_msgs.msg import UUID as RosUUID
 
 from fleetless_bridge import (
-    camera, camera_sources, introspection, live, live_encoder, params, sampling,
+    camera,
+    camera_sources,
+    introspection,
+    live,
+    live_encoder,
+    params,
+    sampling,
 )
 from fleetless_bridge import live_passthrough, passthrough
 from fleetless_bridge.failsafe import FailsafeWatchdog
 from fleetless_bridge.failsafe_process import PARTING_FAILSAFE_ACK_TIMEOUT_S  # noqa: F401 - re-exported
 from fleetless_bridge.jobs import JobManager, JobUpdate
 from fleetless_bridge.goal_state import (
-    load_mapping, load_terminal_observations, mapping_path, save_mapping,
+    load_mapping,
+    load_terminal_observations,
+    mapping_path,
+    save_mapping,
 )
 from fleetless_bridge.link_mode import LowBandwidthSettings
 from fleetless_bridge.live_settings import (
@@ -316,6 +326,7 @@ def _action_failed_message(status: Optional[int]) -> str:
     if status == GoalStatus.STATUS_ABORTED:
         return "the action was aborted"
     return "the action ended with status {}".format(status)
+
 
 # How long an invoked action may go unaccepted before the bridge gives up on
 # its server ever answering — without this, a `send_goal_async()` whose server
@@ -663,9 +674,7 @@ class CameraStateQueue:
         self._pending: Dict[Tuple[str, bool], "CameraStateUpdate"] = {}
         self.on_put = on_put
 
-    def put_threadsafe(
-        self, loop: asyncio.AbstractEventLoop, update: "CameraStateUpdate"
-    ) -> None:
+    def put_threadsafe(self, loop: asyncio.AbstractEventLoop, update: "CameraStateUpdate") -> None:
         """The only method callable off the event loop thread — see the
         class docstring for the two races this closes."""
         loop.call_soon_threadsafe(self.put, update)
@@ -885,9 +894,7 @@ def _settle_cancel_answer(answer: "concurrent.futures.Future", code: Optional[in
         pass
 
 
-def _answer_from_ros_future(
-    answer: "concurrent.futures.Future", ros_future, goal_id: str
-) -> None:
+def _answer_from_ros_future(answer: "concurrent.futures.Future", ros_future, goal_id: str) -> None:
     """Done callback of a `CancelGoal` call: its return code for
     `goal_id`, or `None` when the call itself failed."""
     try:
@@ -949,7 +956,10 @@ class GoalTracker:
     the discovery loop (B2) does not mistake them for someone else's."""
 
     def __init__(
-        self, node, action_class: type, ros_name: str,
+        self,
+        node,
+        action_class: type,
+        ros_name: str,
         on_terminal_status: Optional[Callable[[str, float], None]] = None,
         on_status: Optional[Callable[[], None]] = None,
     ) -> None:
@@ -996,10 +1006,12 @@ class GoalTracker:
             10,
         )
         self._cancel_client = node.create_client(
-            action_class.Impl.CancelGoalService, ros_name + "/_action/cancel_goal",
+            action_class.Impl.CancelGoalService,
+            ros_name + "/_action/cancel_goal",
         )
         self._result_client = node.create_client(
-            action_class.Impl.GetResultService, ros_name + "/_action/get_result",
+            action_class.Impl.GetResultService,
+            ros_name + "/_action/get_result",
         )
 
     def destroy(self, node) -> None:
@@ -1020,8 +1032,11 @@ class GoalTracker:
         }
         now = time.monotonic()
         for goal_id, status in self._status.items():
-            if (goal_id in self._own_job_ids and status in _TERMINAL_GOAL_STATUSES
-                    and goal_id not in self._terminal_seen_at):
+            if (
+                goal_id in self._own_job_ids
+                and status in _TERMINAL_GOAL_STATUSES
+                and goal_id not in self._terminal_seen_at
+            ):
                 self._terminal_seen_at[goal_id] = now
                 if self._on_terminal_status is not None:
                     self._on_terminal_status(self._own_job_ids[goal_id], time.time())
@@ -1105,7 +1120,8 @@ class GoalTracker:
         goal just settled and forgotten is not one of them while a late
         snapshot may still name it active (`forget_own_goal`)."""
         return {
-            g for g in self.active_goal_ids()
+            g
+            for g in self.active_goal_ids()
             if g not in self._own_job_ids and g not in self._recently_own
         }
 
@@ -1293,7 +1309,9 @@ class UploadResult(NamedTuple):
     file_limit: Optional[FileLimit] = None
 
 
-def _upload_failure(result: UploadResult) -> Tuple[str, Optional[Dict[str, int]], Optional[FileLimit]]:
+def _upload_failure(
+    result: UploadResult,
+) -> Tuple[str, Optional[Dict[str, int]], Optional[FileLimit]]:
     """The `(kind, details, file_limit)` an unsuccessful upload reports.
 
     One place, because both upload sites — a top-level mesh and a
@@ -1546,7 +1564,11 @@ def _codec_display_name(codec: str) -> str:
     that is not a short plain word is not repeated."""
     if codec in _VIDEO_CODEC_NAMES:
         return _VIDEO_CODEC_NAMES[codec]
-    if 0 < len(codec) <= 16 and codec.replace("-", "").replace("_", "").replace(".", "").isalnum() and codec.isascii():
+    if (
+        0 < len(codec) <= 16
+        and codec.replace("-", "").replace("_", "").replace(".", "").isalnum()
+        and codec.isascii()
+    ):
         return codec
     return "another codec"
 
@@ -1584,9 +1606,16 @@ class _RosSourceAdapter(camera_sources.CameraSourceAdapter):
     are is found out when a snapshot is due."""
 
     def __init__(
-        self, *, node, topic: str, type_name: str, on_frame: camera_sources.OnFrame,
-        on_error: camera_sources.OnError, raw: "camera.RawFrameHolder",
-        conversion_wanted: Callable[[], bool], on_raw_frame: Callable[[int], None],
+        self,
+        *,
+        node,
+        topic: str,
+        type_name: str,
+        on_frame: camera_sources.OnFrame,
+        on_error: camera_sources.OnError,
+        raw: "camera.RawFrameHolder",
+        conversion_wanted: Callable[[], bool],
+        on_raw_frame: Callable[[int], None],
         encoded: Optional["camera.EncodedFrameHolder"] = None,
         on_video: Optional[Callable[[str, bytes, int], None]] = None,
         on_picture: Optional[Callable[[], None]] = None,
@@ -1607,8 +1636,9 @@ class _RosSourceAdapter(camera_sources.CameraSourceAdapter):
             missing = _missing_fields(message_class, COMPRESSED_VIDEO_FIELDS)
             if missing:
                 raise RuntimeError(
-                    "{} lacks {} on this robot; the bridge reads the type by those "
-                    "fields".format(type_name, ", ".join(missing))
+                    "{} lacks {} on this robot; the bridge reads the type by those fields".format(
+                        type_name, ", ".join(missing)
+                    )
                 )
         elif message_class not in (Image, CompressedImage):
             raise RuntimeError(
@@ -1700,7 +1730,9 @@ class _RosSourceAdapter(camera_sources.CameraSourceAdapter):
                 self._raw.set(msg, timestamp_ms)
                 self._on_raw_frame(timestamp_ms)
 
-        self._handle = self._node.create_subscription(self._message_class, self._topic, callback, 10)
+        self._handle = self._node.create_subscription(
+            self._message_class, self._topic, callback, 10
+        )
 
     def stop(self) -> None:
         if self._handle is not None:
@@ -1827,7 +1859,9 @@ class RosRuntime:
         self._watchdog_timer = None
         self._failsafe: Optional[FailsafeWatchdog] = None
         self._failsafe_options = failsafe_options
-        self._failsafe_state_callback: Optional[Callable[[str, Optional[str], Optional[float]], None]] = None
+        self._failsafe_state_callback: Optional[
+            Callable[[str, Optional[str], Optional[float]], None]
+        ] = None
         self._publish_refusal_logged_at: Dict[str, float] = {}
         self._thread: Optional[threading.Thread] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -2219,7 +2253,9 @@ class RosRuntime:
         # service tick is no longer created here: it exists only while
         # something is due (`_arm_watchdog`).
         self._failsafe = FailsafeWatchdog(
-            self._node_name, on_state=self._on_failsafe_state, options=self._failsafe_options,
+            self._node_name,
+            on_state=self._on_failsafe_state,
+            options=self._failsafe_options,
         )
         self._failsafe.start()
         # The 1 Hz job heartbeat (protocol 4) — its own timer, not folded
@@ -2351,7 +2387,10 @@ class RosRuntime:
         for thread in stop_threads:
             thread.join(timeout=WORK_TIMEOUT_S)
             if thread.is_alive():
-                log.error("A camera stop thread did not finish during shutdown within %.0fs", WORK_TIMEOUT_S)
+                log.error(
+                    "A camera stop thread did not finish during shutdown within %.0fs",
+                    WORK_TIMEOUT_S,
+                )
 
     # --- the work queue: everything below runs ON the executor thread -----
 
@@ -2524,21 +2563,31 @@ class RosRuntime:
             last_subscription_at = self._last_subscription_at
         enqueued_at = job.enqueued_at
         if done_at is not None and done_at - enqueued_at <= timeout:
-            cause, reason = "H4", "done after {:.3f} s; the waiter did not see it".format(
-                done_at - enqueued_at
+            cause, reason = (
+                "H4",
+                "done after {:.3f} s; the waiter did not see it".format(done_at - enqueued_at),
             )
         elif taken_at is not None and done_at is None:
-            cause, reason = "H3", "taken after {:.3f} s, running for {:.1f} s".format(
-                taken_at - enqueued_at, now - taken_at
+            cause, reason = (
+                "H3",
+                "taken after {:.3f} s, running for {:.1f} s".format(
+                    taken_at - enqueued_at, now - taken_at
+                ),
             )
         elif taken_at is not None:
-            cause, reason = "H3", "taken after {:.3f} s, done after {:.1f} s".format(
-                taken_at - enqueued_at, done_at - enqueued_at
+            cause, reason = (
+                "H3",
+                "taken after {:.3f} s, done after {:.1f} s".format(
+                    taken_at - enqueued_at, done_at - enqueued_at
+                ),
             )
         elif running is not None and running is not job:
-            cause, reason = "H2", "behind {} running for {:.1f} s".format(
-                _work_kind(running.fn),
-                now - running_taken_at if running_taken_at is not None else 0.0,
+            cause, reason = (
+                "H2",
+                "behind {} running for {:.1f} s".format(
+                    _work_kind(running.fn),
+                    now - running_taken_at if running_taken_at is not None else 0.0,
+                ),
             )
         elif looks_since > 0:
             cause, reason = "H2", "a drain looked at the queue since its enqueue"
@@ -2605,10 +2654,17 @@ class RosRuntime:
                     "{} jobs taken ({} by the safety net), longest wait to be taken {:.3f} s, "
                     "stalls H1 {}, H2 {}, H3 {}, H4 {}"
                 ).format(
-                    minutes, self._work_triggers, self._work_drains, self._work_drains_empty,
-                    self._work_jobs_taken, self._work_net_drains, self._work_longest_wait,
-                    self._work_stalls["H1"], self._work_stalls["H2"],
-                    self._work_stalls["H3"], self._work_stalls["H4"],
+                    minutes,
+                    self._work_triggers,
+                    self._work_drains,
+                    self._work_drains_empty,
+                    self._work_jobs_taken,
+                    self._work_net_drains,
+                    self._work_longest_wait,
+                    self._work_stalls["H1"],
+                    self._work_stalls["H2"],
+                    self._work_stalls["H3"],
+                    self._work_stalls["H4"],
                 )
                 if self._work_record_failures:
                     line += ", {} recording failures".format(self._work_record_failures)
@@ -2657,7 +2713,9 @@ class RosRuntime:
             return ("starting", None, None)
         return self._failsafe.snapshot()
 
-    def _on_failsafe_state(self, state: str, reason: Optional[str], lateness_ms: Optional[float]) -> None:
+    def _on_failsafe_state(
+        self, state: str, reason: Optional[str], lateness_ms: Optional[float]
+    ) -> None:
         # Called from the watchdog's own threads (or `start()`'s).
         callback = self._failsafe_state_callback
         loop = self._loop
@@ -2667,9 +2725,7 @@ class RosRuntime:
             except RuntimeError:
                 pass  # the loop closed between the check and the call; nothing left to tell
 
-    def on_low_bandwidth_params(
-        self, callback: Callable[[Dict[str, Any]], None]
-    ) -> None:
+    def on_low_bandwidth_params(self, callback: Callable[[Dict[str, Any]], None]) -> None:
         """Ask to be told when a `ros2 param set` changes the section.
 
         The callback runs on the asyncio loop (the set arrives on whichever
@@ -2760,10 +2816,10 @@ class RosRuntime:
             return SetParametersResult(successful=True)
         proposed = self.low_bandwidth_params()
         for param in touched:
-            proposed[param.name[len("low_bandwidth."):]] = param.value
+            proposed[param.name[len("low_bandwidth.") :]] = param.value
         live_proposed = self.live_params()
         for param in live_touched:
-            live_proposed[param.name[len("live."):]] = param.value
+            live_proposed[param.name[len("live.") :]] = param.value
         try:
             for param in live_touched:
                 # `None` is an unset parameter, and the resolver would let it
@@ -2780,9 +2836,7 @@ class RosRuntime:
                 self._loop.call_soon_threadsafe(self._live_params_callback, live_proposed)
         return SetParametersResult(successful=True)
 
-    async def set_low_bandwidth(
-        self, active: bool, settings: LowBandwidthSettings
-    ) -> None:
+    async def set_low_bandwidth(self, active: bool, settings: LowBandwidthSettings) -> None:
         """Pull the mode's levers, or release them. Idempotent.
 
         client.py calls this on every transition *and* after every settings
@@ -2912,9 +2966,7 @@ class RosRuntime:
         honest gap) if not."""
         self._connected = connected
 
-    async def apply_config(
-        self, datapoints: Mapping[str, DatapointConfig]
-    ) -> List[ApplyError]:
+    async def apply_config(self, datapoints: Mapping[str, DatapointConfig]) -> List[ApplyError]:
         """Diffs `datapoints` — `doc.datapoints`, a mapping keyed by slug —
         against the live subscriptions. Returns an `ApplyError` for every
         slug that failed to apply; a slug not listed either succeeded or was
@@ -2924,9 +2976,7 @@ class RosRuntime:
     async def graph_snapshot(self) -> dict:
         return await self._submit_async(lambda: introspection.graph_snapshot(self._node))
 
-    async def resolve_types(
-        self, type_names: Sequence[str]
-    ) -> Tuple[List[dict], List[str]]:
+    async def resolve_types(self, type_names: Sequence[str]) -> Tuple[List[dict], List[str]]:
         return await self._submit_async(lambda: introspection.resolve_types(type_names))
 
     async def apply_actions(
@@ -2942,9 +2992,7 @@ class RosRuntime:
         `message: ${name}` on one of these entries refers to. It defaults to
         empty rather than being required, because a document that shares no
         template omits the section entirely."""
-        return await self._submit_async(
-            lambda: self._apply_actions(actions, messages or {})
-        )
+        return await self._submit_async(lambda: self._apply_actions(actions, messages or {}))
 
     async def invoke(self, job_id: str, slug: str, params_dict: dict, patience_ms: int) -> None:
         """Starts the job the cloud already minted `job_id` for.
@@ -2993,14 +3041,14 @@ class RosRuntime:
             goals.append(CancelResultEntry(job_id=target_job_id, goal_id=goal_id, return_code=code))
             log.info(
                 "Cancel for slug %r (job %r): goal %s answered return code %s",
-                slug, target_job_id, goal_id,
+                slug,
+                target_job_id,
+                goal_id,
                 "none within {:.1f}s".format(CANCEL_RESULT_TIMEOUT_S) if code is None else code,
             )
         return CancelOutcome(goals=goals, error=None)
 
-    async def job_query(
-        self, job_ids: Sequence[str]
-    ) -> Tuple[List[JobStatusEntry], List[str]]:
+    async def job_query(self, job_ids: Sequence[str]) -> Tuple[List[JobStatusEntry], List[str]]:
         """Answers the cloud's `job_query`: for each id, this process's current
         answer — own or external, `self.jobs` does not distinguish for
         this purpose — or, for an id it has never heard of at all
@@ -3045,8 +3093,12 @@ class RosRuntime:
                 feedback_json = None
             entries.append(
                 JobStatusEntry(
-                    job_id=job_id, state=state, feedback=feedback_json, progress=progress,
-                    result=result, error=error,
+                    job_id=job_id,
+                    state=state,
+                    feedback=feedback_json,
+                    progress=progress,
+                    result=result,
+                    error=error,
                 )
             )
         return entries, unknown_job_ids
@@ -3058,9 +3110,7 @@ class RosRuntime:
     ) -> List[ApplyError]:
         """Diffs `services` against the live service clients, the same shape
         as `apply_actions`, `messages` included."""
-        return await self._submit_async(
-            lambda: self._apply_services(services, messages or {})
-        )
+        return await self._submit_async(lambda: self._apply_services(services, messages or {}))
 
     async def apply_publishers(
         self,
@@ -3068,13 +3118,11 @@ class RosRuntime:
         messages: Optional[Mapping[str, Any]] = None,
     ) -> List[ApplyError]:
         """Diffs `publishers` against the live rclpy Publishers. Both the
-        publish template and the failsafe are validated structurally here
- — a failsafe that cannot be built, or that still holds a
-        placeholder nothing will ever fill, is caught now, not the first time
-        the timer needs to fire it."""
-        return await self._submit_async(
-            lambda: self._apply_publishers(publishers, messages or {})
-        )
+               publish template and the failsafe are validated structurally here
+        — a failsafe that cannot be built, or that still holds a
+               placeholder nothing will ever fill, is caught now, not the first time
+               the timer needs to fire it."""
+        return await self._submit_async(lambda: self._apply_publishers(publishers, messages or {}))
 
     async def publish(self, slug: str, message_dict: dict) -> None:
         """Publishes a client's message on a configured publisher. No job
@@ -3085,9 +3133,7 @@ class RosRuntime:
         the failsafe timer."""
         await self._submit_async(lambda: self._publish(slug, message_dict))
 
-    async def apply_cameras(
-        self, cameras: Mapping[str, CameraConfig]
-    ) -> List[ApplyError]:
+    async def apply_cameras(self, cameras: Mapping[str, CameraConfig]) -> List[ApplyError]:
         """Diffs `cameras` against the live subscriptions, the same
         topic/type-retarget shape `apply_config` uses for datapoints — a
         camera is slug-addressed like a datapoint, not ros_name-addressed
@@ -3108,9 +3154,7 @@ class RosRuntime:
         for a few more milliseconds by a publisher about to be torn down)
         is an acceptable trade rather than something worth a second
         cross-thread round trip to close."""
-        errors, changed_live_slugs = await self._submit_async(
-            lambda: self._apply_cameras(cameras)
-        )
+        errors, changed_live_slugs = await self._submit_async(lambda: self._apply_cameras(cameras))
         for slug in changed_live_slugs:
             # this is not an answer to a camera_stop command, so it
             # must not read as one — a no-op for a slug that was not live.
@@ -3165,10 +3209,13 @@ class RosRuntime:
                 self.camera_states.put_threadsafe(
                     self._loop,
                     CameraStateUpdate(
-                        slug, False, (code, message),
-                        cause=CAMERA_STATE_CAUSE_SOURCE, observed_at_ms=observed_at_ms,
+                        slug,
+                        False,
+                        (code, message),
+                        cause=CAMERA_STATE_CAUSE_SOURCE,
+                        observed_at_ms=observed_at_ms,
                         request_id=None,
-                    )
+                    ),
                 )
                 continue
             seen_ms = self._newest_frame_ms(entry)
@@ -3179,10 +3226,13 @@ class RosRuntime:
                 self.camera_states.put_threadsafe(
                     self._loop,
                     CameraStateUpdate(
-                        slug, False, None,
-                        cause=CAMERA_STATE_CAUSE_SOURCE, observed_at_ms=seen_ms,
+                        slug,
+                        False,
+                        None,
+                        cause=CAMERA_STATE_CAUSE_SOURCE,
+                        observed_at_ms=seen_ms,
                         request_id=None,
-                    )
+                    ),
                 )
             # else: nothing known yet about this slug — silence is the
             # honest answer, not `unknown`. The adapter's own first
@@ -3313,7 +3363,8 @@ class RosRuntime:
         except Exception:  # noqa: BLE001 - shutting down between the check and the wake-up
             log.debug(
                 "Could not hand the conversion of the newest camera frame for slug %r to the executor",
-                slug, exc_info=True,
+                slug,
+                exc_info=True,
             )
             return _done_future()
 
@@ -3329,9 +3380,7 @@ class RosRuntime:
         except Exception:  # noqa: BLE001 - logged here or lost
             log.exception("Could not convert the newest camera frame for slug %r", slug)
 
-    async def start_live(
-        self, slug: str, url: str, room: str, token: str, request_id: str
-    ) -> None:
+    async def start_live(self, slug: str, url: str, room: str, token: str, request_id: str) -> None:
         """Starts live for `slug` on `cloudCameraStart`. Not
         routed through `_submit_async`/the executor thread — joining
         LiveKit is not a ROS/rclpy concern, only reading `entry.latest`
@@ -3376,8 +3425,14 @@ class RosRuntime:
                 self._live_starting[slug] = left
 
     async def _start_live(
-        self, slug: str, url: str, room: str, token: str, request_id: str,
-        received_s: float, session: int,
+        self,
+        slug: str,
+        url: str,
+        room: str,
+        token: str,
+        request_id: str,
+        received_s: float,
+        session: int,
     ) -> None:
         """`start_live`'s body, counted in flight around it."""
         async with self._live_lock(slug):
@@ -3391,7 +3446,8 @@ class RosRuntime:
             if entry is None:
                 self.camera_states.put(
                     CameraStateUpdate(
-                        slug, False,
+                        slug,
+                        False,
                         ("live_unavailable", "no camera configured for slug {!r}".format(slug)),
                         cause=CAMERA_STATE_CAUSE_COMMAND,
                         observed_at_ms=sampling.capture_timestamp_ms(),
@@ -3412,7 +3468,9 @@ class RosRuntime:
             if refusal is not None:
                 self.camera_states.put(
                     CameraStateUpdate(
-                        slug, False, ("live_unavailable", refusal),
+                        slug,
+                        False,
+                        ("live_unavailable", refusal),
                         cause=CAMERA_STATE_CAUSE_COMMAND,
                         observed_at_ms=sampling.capture_timestamp_ms(),
                         request_id=request_id,
@@ -3429,7 +3487,8 @@ class RosRuntime:
                 # link.
                 self.camera_states.put(
                     CameraStateUpdate(
-                        slug, False,
+                        slug,
+                        False,
                         (
                             "low_bandwidth",
                             "The bridge is in low-bandwidth mode; live video "
@@ -3463,8 +3522,11 @@ class RosRuntime:
                 code, message, observed_at_ms = entry.last_source_error
                 self.camera_states.put(
                     CameraStateUpdate(
-                        slug, False, (code, message),
-                        cause=CAMERA_STATE_CAUSE_COMMAND, observed_at_ms=observed_at_ms,
+                        slug,
+                        False,
+                        (code, message),
+                        cause=CAMERA_STATE_CAUSE_COMMAND,
+                        observed_at_ms=observed_at_ms,
                         request_id=request_id,
                     )
                 )
@@ -3474,8 +3536,11 @@ class RosRuntime:
                 code, message, observed_at_ms = entry.last_source_error
                 self.camera_states.put(
                     CameraStateUpdate(
-                        slug, False, (code, message),
-                        cause=CAMERA_STATE_CAUSE_COMMAND, observed_at_ms=observed_at_ms,
+                        slug,
+                        False,
+                        (code, message),
+                        cause=CAMERA_STATE_CAUSE_COMMAND,
+                        observed_at_ms=observed_at_ms,
                         request_id=request_id,
                     )
                 )
@@ -3502,14 +3567,13 @@ class RosRuntime:
             # closes. Nothing is built or probed here; that happens with the
             # first frame, in aiortc's encoder thread.
             encoder_kwargs = (
-                {} if entry.passes_through
+                {}
+                if entry.passes_through
                 else {"encoder": live_encoder.build_encoder(self._live_encoder, fps=entry.fps)}
             )
             # A passthrough camera hands its publisher the stream to forward;
             # every other camera gets exactly the publisher it always got.
-            passthrough_kwargs = (
-                {"passthrough": entry.h264_stream} if entry.passes_through else {}
-            )
+            passthrough_kwargs = {"passthrough": entry.h264_stream} if entry.passes_through else {}
             # While its publisher is paused a camera keeps its messages raw
             # (`conversion_wanted` in `_create_camera`). The one it holds when
             # a viewer comes back is converted at once, as at a start, rather
@@ -3518,7 +3582,8 @@ class RosRuntime:
             # live, and its stream resumes at the source's next keyframe by
             # itself. Its publisher is handed no `on_resume` to wait for.
             resume_kwargs = (
-                {} if entry.passes_through
+                {}
+                if entry.passes_through
                 else {"on_resume": lambda slug=slug: self.convert_newest_raw_frame(slug)}
             )
             publisher = self._live_publisher_factory(
@@ -3566,12 +3631,16 @@ class RosRuntime:
                 except Exception as cleanup_exc:  # noqa: BLE001 - already failed; nothing to report to
                     log.error(
                         "Error cleaning up a live publisher that failed to start for slug %r: %s",
-                        slug, type(cleanup_exc).__name__,
+                        slug,
+                        type(cleanup_exc).__name__,
                     )
                 self.camera_states.put(
                     CameraStateUpdate(
-                        slug, False, ("live_unavailable", message),
-                        cause=CAMERA_STATE_CAUSE_COMMAND, observed_at_ms=sampling.capture_timestamp_ms(),
+                        slug,
+                        False,
+                        ("live_unavailable", message),
+                        cause=CAMERA_STATE_CAUSE_COMMAND,
+                        observed_at_ms=sampling.capture_timestamp_ms(),
                         request_id=request_id,
                     )
                 )
@@ -3599,7 +3668,8 @@ class RosRuntime:
                     await _finish_stop(publisher)
                     self.camera_states.put(
                         CameraStateUpdate(
-                            slug, False,
+                            slug,
+                            False,
                             (
                                 "low_bandwidth",
                                 "The bridge is in low-bandwidth mode; live video "
@@ -3616,7 +3686,8 @@ class RosRuntime:
                 except Exception:  # noqa: BLE001 - a lever that failed must not end the session
                     log.exception(
                         "Could not re-target a live stream that joined during "
-                        "low-bandwidth mode, slug %r", slug,
+                        "low-bandwidth mode, slug %r",
+                        slug,
                     )
             if bool(passthrough_kwargs) != entry.passes_through:
                 # A `CompressedImage` topic changed what it carries while
@@ -3625,7 +3696,8 @@ class RosRuntime:
                 await _finish_stop(publisher)
                 self.camera_states.put(
                     CameraStateUpdate(
-                        slug, False,
+                        slug,
+                        False,
                         (
                             "live_unavailable",
                             "the topic changed between pictures and H.264 while "
@@ -3645,8 +3717,11 @@ class RosRuntime:
                 await _finish_stop(publisher)
                 self.camera_states.put(
                     CameraStateUpdate(
-                        slug, False, (code, message),
-                        cause=CAMERA_STATE_CAUSE_COMMAND, observed_at_ms=observed_at_ms,
+                        slug,
+                        False,
+                        (code, message),
+                        cause=CAMERA_STATE_CAUSE_COMMAND,
+                        observed_at_ms=observed_at_ms,
                         request_id=request_id,
                     )
                 )
@@ -3654,8 +3729,11 @@ class RosRuntime:
             self._live_publishers[slug] = publisher
             self.camera_states.put(
                 CameraStateUpdate(
-                    slug, True, None,
-                    cause=CAMERA_STATE_CAUSE_COMMAND, observed_at_ms=sampling.capture_timestamp_ms(),
+                    slug,
+                    True,
+                    None,
+                    cause=CAMERA_STATE_CAUSE_COMMAND,
+                    observed_at_ms=sampling.capture_timestamp_ms(),
                     request_id=request_id,
                 )
             )
@@ -3674,8 +3752,11 @@ class RosRuntime:
             return  # already gone — e.g. stop_live's own pop won this race
         self.camera_states.put(
             CameraStateUpdate(
-                slug, False, ("live_unavailable", reason),
-                cause=CAMERA_STATE_CAUSE_LIVE_LOST, observed_at_ms=sampling.capture_timestamp_ms(),
+                slug,
+                False,
+                ("live_unavailable", reason),
+                cause=CAMERA_STATE_CAUSE_LIVE_LOST,
+                observed_at_ms=sampling.capture_timestamp_ms(),
                 request_id=None,  # unsolicited — answers no camera_stop
             )
         )
@@ -3730,7 +3811,11 @@ class RosRuntime:
             self._live_publishers.pop(slug, None)
             self.camera_states.put(
                 CameraStateUpdate(
-                    slug, False, error, cause=cause, observed_at_ms=sampling.capture_timestamp_ms(),
+                    slug,
+                    False,
+                    error,
+                    cause=cause,
+                    observed_at_ms=sampling.capture_timestamp_ms(),
                     request_id=request_id,
                 )
             )
@@ -3783,15 +3868,23 @@ class RosRuntime:
                 else:
                     self._create(slug, dp)
             except sampling.FieldPathError as exc:
-                errors.append(ApplyError(
-                    slug=slug, kind=APPLY_ERROR_KIND_DATAPOINT,
-                    code=APPLY_ERROR_CODE_FIELD_PATH_INVALID, message=str(exc),
-                ))
+                errors.append(
+                    ApplyError(
+                        slug=slug,
+                        kind=APPLY_ERROR_KIND_DATAPOINT,
+                        code=APPLY_ERROR_CODE_FIELD_PATH_INVALID,
+                        message=str(exc),
+                    )
+                )
             except Exception as exc:  # noqa: BLE001 - one bad slug, not the whole apply
-                errors.append(ApplyError(
-                    slug=slug, kind=APPLY_ERROR_KIND_DATAPOINT,
-                    code=APPLY_ERROR_CODE_UNKNOWN, message=str(exc),
-                ))
+                errors.append(
+                    ApplyError(
+                        slug=slug,
+                        kind=APPLY_ERROR_KIND_DATAPOINT,
+                        code=APPLY_ERROR_CODE_UNKNOWN,
+                        message=str(exc),
+                    )
+                )
         return errors
 
     def _update_sampler(self, slug: str, dp: DatapointConfig) -> None:
@@ -4007,7 +4100,8 @@ class RosRuntime:
         for slug in list(self._actions):
             if slug not in wanted:
                 self._settle_orphaned_job(
-                    slug, "the action configured for slug {!r} was removed".format(slug),
+                    slug,
+                    "the action configured for slug {!r} was removed".format(slug),
                 )
                 self._destroy_action(slug)
                 continue
@@ -4030,7 +4124,10 @@ class RosRuntime:
                     # new client.
                     entry = self._actions[slug]
                     params.validate_template(
-                        entry.action_class.Goal, cfg.message, cfg.parameters, shared=messages,
+                        entry.action_class.Goal,
+                        cfg.message,
+                        cfg.parameters,
+                        shared=messages,
                     )
                     entry.message = cfg.message
                     entry.parameters = cfg.parameters
@@ -4038,16 +4135,18 @@ class RosRuntime:
                 else:
                     self._create_action(slug, cfg, messages)
             except Exception as exc:  # noqa: BLE001 - one bad slug, not the whole apply
-                errors.append(ApplyError(
-                    slug=slug, kind=APPLY_ERROR_KIND_ACTION,
-                    code=APPLY_ERROR_CODE_UNKNOWN, message=str(exc),
-                ))
+                errors.append(
+                    ApplyError(
+                        slug=slug,
+                        kind=APPLY_ERROR_KIND_ACTION,
+                        code=APPLY_ERROR_CODE_UNKNOWN,
+                        message=str(exc),
+                    )
+                )
         self._settle_unreconciled_goals()
         return errors
 
-    def _create_action(
-        self, slug: str, cfg: ActionConfig, messages: Mapping[str, Any]
-    ) -> None:
+    def _create_action(self, slug: str, cfg: ActionConfig, messages: Mapping[str, Any]) -> None:
         try:
             action_class = get_action(cfg.type)
         except Exception as exc:
@@ -4057,12 +4156,18 @@ class RosRuntime:
         # slug's error immediately — not a surprise the first time someone
         # invokes it (structural checks are the bridge's).
         params.validate_template(
-            action_class.Goal, cfg.message, cfg.parameters, shared=messages,
+            action_class.Goal,
+            cfg.message,
+            cfg.parameters,
+            shared=messages,
         )
 
         client = ActionClient(self._node, action_class, cfg.ros_name)
         tracker = GoalTracker(
-            self._node, action_class, cfg.ros_name, self._record_terminal_observation,
+            self._node,
+            action_class,
+            cfg.ros_name,
+            self._record_terminal_observation,
             on_status=self._arm_watchdog,
         )
         entry = _ActionEntry(
@@ -4116,7 +4221,9 @@ class RosRuntime:
             entry.tracker.register_own_goal(goal_id, job_id)
             now = time.monotonic()
             self._reconciling[job_id] = _ReconciledGoal(
-                slug=slug, goal_id=goal_id, attached_at=now,
+                slug=slug,
+                goal_id=goal_id,
+                attached_at=now,
                 deadline=now + ACTION_SERVER_DISCOVERY_GRACE_S + ACTION_SERVER_LIVENESS_DEBOUNCE_S,
                 ended_before_restart=job_id in self._terminal_observations,
             )
@@ -4188,7 +4295,9 @@ class RosRuntime:
                     continue
             elif goal.deadline is None:
                 # Active until now, and nothing else bounds it any more.
-                goal.deadline = now + ACTION_SERVER_DISCOVERY_GRACE_S + ACTION_SERVER_LIVENESS_DEBOUNCE_S
+                goal.deadline = (
+                    now + ACTION_SERVER_DISCOVERY_GRACE_S + ACTION_SERVER_LIVENESS_DEBOUNCE_S
+                )
                 goal.deadline_from = "active"
             elif now >= goal.deadline:
                 self._settle_reconciled_goal_at_deadline(job_id, goal, ended)
@@ -4204,7 +4313,9 @@ class RosRuntime:
         self, job_id: str, goal: _ReconciledGoal, ended: bool
     ) -> None:
         bound = ACTION_SERVER_DISCOVERY_GRACE_S + ACTION_SERVER_LIVENESS_DEBOUNCE_S
-        since = "the bridge restarting" if goal.deadline_from == "restart" else "its last active status"
+        since = (
+            "the bridge restarting" if goal.deadline_from == "restart" else "its last active status"
+        )
         if ended:
             error = (
                 "job_lost",
@@ -4240,7 +4351,10 @@ class RosRuntime:
         )
 
     def _end_reconciling(
-        self, job_id: str, answered_at: Optional[float] = None, outcome: Optional[str] = None,
+        self,
+        job_id: str,
+        answered_at: Optional[float] = None,
+        outcome: Optional[str] = None,
     ) -> None:
         """Drops the record of a re-attached goal and writes its one log
         line: the job, the slug, the seconds from the config that
@@ -4268,8 +4382,14 @@ class RosRuntime:
         log.info(
             "Re-attached job %r (slug %r): result service matched %s, first request %s, "
             "answer %s after the config; %d request%s; %s",
-            job_id, goal.slug, since(goal.ready_at), since(goal.first_request_at),
-            since(answered_at), goal.requests, "" if goal.requests == 1 else "s", outcome,
+            job_id,
+            goal.slug,
+            since(goal.ready_at),
+            since(goal.first_request_at),
+            since(answered_at),
+            goal.requests,
+            "" if goal.requests == 1 else "s",
+            outcome,
         )
 
     def _end_reconciling_at_stop(self) -> None:
@@ -4293,7 +4413,9 @@ class RosRuntime:
             if self.jobs.state_of(job_id) != "running":
                 continue
             self._emit_job(
-                job_id, slug, "lost",
+                job_id,
+                slug,
+                "lost",
                 error=(
                     "config_changed",
                     "the action configured for slug {!r} is no longer configured, so "
@@ -4324,7 +4446,9 @@ class RosRuntime:
             return
         if response.status == GoalStatus.STATUS_UNKNOWN:
             self._emit_job(
-                job_id, slug, "lost",
+                job_id,
+                slug,
+                "lost",
                 error=(
                     "job_unknown_to_bridge",
                     "the action server no longer recognises this goal",
@@ -4338,7 +4462,10 @@ class RosRuntime:
             self._emit_job(job_id, slug, "cancelled", result=result_json)
         else:
             self._emit_job(
-                job_id, slug, "failed", result=result_json,
+                job_id,
+                slug,
+                "failed",
+                result=result_json,
                 error=("action_failed", _action_failed_message(response.status)),
             )
 
@@ -4515,7 +4642,8 @@ class RosRuntime:
             if slug in self._services:
                 log.info(
                     "Cancel for slug %r (job %r): no ROS-level cancel exists for a service call",
-                    slug, job_id,
+                    slug,
+                    job_id,
                 )
                 return targets, (
                     "not_cancellable",
@@ -4524,10 +4652,13 @@ class RosRuntime:
             log.warning("Cancel for slug %r: no action is configured under it", slug)
             return targets, ("unknown_slug", "no action is configured under slug {!r}".format(slug))
         tracker = entry.tracker
-        if tracker is None or (entry.liveness_since is not None and not tracker.cancel_service_ready()):
+        if tracker is None or (
+            entry.liveness_since is not None and not tracker.cancel_service_ready()
+        ):
             log.warning(
                 "Cancel for slug %r (job %r): the action server is gone, nothing to send to",
-                slug, job_id,
+                slug,
+                job_id,
             )
             return targets, (
                 "action_server_lost",
@@ -4542,7 +4673,8 @@ class RosRuntime:
                 # under — the cloud cannot have asked about it either.
                 log.warning(
                     "Cancel for slug %r: goal %s cancelled, but not listed — no robot id yet",
-                    slug, goal_id,
+                    slug,
+                    goal_id,
                 )
                 return
             targets.append((target_job_id, goal_id, answer))
@@ -4555,14 +4687,16 @@ class RosRuntime:
             log.info(
                 "Cancel for slug %r named job %r, which is not this bridge's own — "
                 "skipped: an own_only cancel never reaches another goal",
-                slug, job_id,
+                slug,
+                job_id,
             )
             return targets, None
 
         if job_id is None:
             active_goal_ids = tracker.active_goal_ids()
             pending = [
-                held_id for held_id in held
+                held_id
+                for held_id in held
                 if held_id in self._goal_deadlines
                 and self._job_goal_ids.get(held_id) not in active_goal_ids
             ]
@@ -4570,14 +4704,19 @@ class RosRuntime:
                 if held:
                     log.info(
                         "Cancel for slug %r (job %r): no ROS-level cancel exists for this job",
-                        slug, held[0],
+                        slug,
+                        held[0],
                     )
                 else:
                     log.info("Cancel for slug %r: nothing running, silent no-op", slug)
                 return targets, None
             for held_id in pending:
                 targets.append(
-                    (held_id, self._job_goal_ids[held_id], self._remember_pending_cancel(slug, held_id))
+                    (
+                        held_id,
+                        self._job_goal_ids[held_id],
+                        self._remember_pending_cancel(slug, held_id),
+                    )
                 )
             for goal_id in sorted(active_goal_ids):
                 send(self._job_id_for_goal(slug, tracker, goal_id), goal_id)
@@ -4589,7 +4728,8 @@ class RosRuntime:
                 log.warning(
                     "Cancel for slug %r named job %r, which this bridge does not hold — "
                     "cancelling every external goal active on this action instead",
-                    slug, job_id,
+                    slug,
+                    job_id,
                 )
                 for goal_id in sorted(external_goal_ids):
                     send(self._job_id_for_goal(slug, tracker, goal_id), goal_id)
@@ -4601,7 +4741,8 @@ class RosRuntime:
             log.warning(
                 "Cancel for slug %r named job %r, which this bridge does not hold, and "
                 "no external goal is active on the action — nothing to cancel",
-                slug, job_id,
+                slug,
+                job_id,
             )
             return targets, None
 
@@ -4619,7 +4760,8 @@ class RosRuntime:
             return targets, None
         log.info(
             "Cancel for slug %r (job %r): no goal id is known for this job, nothing to cancel",
-            slug, job_id,
+            slug,
+            job_id,
         )
         return targets, None
 
@@ -4651,7 +4793,8 @@ class RosRuntime:
         log.info(
             "Cancel for slug %r (job %r): the goal has not been "
             "accepted yet — remembered, will apply once it is",
-            slug, job_id,
+            slug,
+            job_id,
         )
         return answer
 
@@ -4699,7 +4842,10 @@ class RosRuntime:
             self._settle_pending_cancel_answers(job_id, None)
             if not late:
                 self._emit_job(
-                    job_id, slug, "failed", error=("goal_rejected", "the action server rejected the goal")
+                    job_id,
+                    slug,
+                    "failed",
+                    error=("goal_rejected", "the action server rejected the goal"),
                 )
             return
         goal_id = self._job_goal_ids.get(job_id) or _goal_id_str(goal_handle.goal_id)
@@ -4711,7 +4857,8 @@ class RosRuntime:
             log.error(
                 "Job %r (slug %r) was accepted after its goal_timeout had "
                 "already been reported — asking the server to cancel it",
-                job_id, slug,
+                job_id,
+                slug,
             )
             cancel_future = goal_handle.cancel_goal_async()
             cancel_future.add_done_callback(
@@ -4735,9 +4882,9 @@ class RosRuntime:
             # comes from the ordinary result callback below, exactly as it
             # would have if this cancel had arrived a moment later.
             log.info(
-                "Job %r (slug %r): applying the cancel that arrived before "
-                "this goal was accepted",
-                job_id, slug,
+                "Job %r (slug %r): applying the cancel that arrived before this goal was accepted",
+                job_id,
+                slug,
             )
             cancel_future = goal_handle.cancel_goal_async()
             cancel_future.add_done_callback(
@@ -4768,11 +4915,18 @@ class RosRuntime:
                 "Job %r (slug %r): the corrective cancel for a late-accepted "
                 "goal itself failed — the robot may still be executing a "
                 "goal the platform believes never started",
-                job_id, slug, exc_info=True,
+                job_id,
+                slug,
+                exc_info=True,
             )
             self._emit_job(
-                job_id, slug, "lost",
-                error=("goal_uncontrollable", "a goal accepted after its timeout could not be cancelled"),
+                job_id,
+                slug,
+                "lost",
+                error=(
+                    "goal_uncontrollable",
+                    "a goal accepted after its timeout could not be cancelled",
+                ),
             )
             return
         if not response.goals_canceling:
@@ -4780,17 +4934,24 @@ class RosRuntime:
                 "Job %r (slug %r): the action server refused to cancel a "
                 "goal accepted after its timeout — the robot may still be "
                 "executing a goal the platform believes never started",
-                job_id, slug,
+                job_id,
+                slug,
             )
             self._emit_job(
-                job_id, slug, "lost",
-                error=("goal_uncontrollable", "a goal accepted after its timeout could not be cancelled"),
+                job_id,
+                slug,
+                "lost",
+                error=(
+                    "goal_uncontrollable",
+                    "a goal accepted after its timeout could not be cancelled",
+                ),
             )
             return
         log.warning(
             "Job %r (slug %r): a goal accepted after its goal_timeout was "
             "already reported has been cancelled",
-            job_id, slug,
+            job_id,
+            slug,
         )
 
     @staticmethod
@@ -4823,8 +4984,13 @@ class RosRuntime:
             return
         self._active_goals.pop(job_id, None)
         self._emit_job(
-            job_id, slug, "lost",
-            error=("job_lost", "a terminal status was observed, but its result was unavailable within the bounded wait"),
+            job_id,
+            slug,
+            "lost",
+            error=(
+                "job_lost",
+                "a terminal status was observed, but its result was unavailable within the bounded wait",
+            ),
         )
         self._end_reconciling(job_id)
 
@@ -4965,7 +5131,9 @@ class RosRuntime:
             self._emit_job(job_id, slug, "cancelled")
         else:
             self._emit_job(
-                job_id, slug, "failed",
+                job_id,
+                slug,
+                "failed",
                 error=("action_failed", _action_failed_message(status)),
             )
 
@@ -4980,7 +5148,8 @@ class RosRuntime:
         for slug in list(self._services):
             if slug not in wanted:
                 self._settle_orphaned_job(
-                    slug, "the service configured for slug {!r} was removed".format(slug),
+                    slug,
+                    "the service configured for slug {!r} was removed".format(slug),
                 )
                 self._destroy_service(slug)
                 continue
@@ -4999,7 +5168,10 @@ class RosRuntime:
                 if slug in self._services:
                     entry = self._services[slug]
                     params.validate_template(
-                        entry.service_class.Request, cfg.message, cfg.parameters, shared=messages,
+                        entry.service_class.Request,
+                        cfg.message,
+                        cfg.parameters,
+                        shared=messages,
                     )
                     entry.message = cfg.message
                     entry.parameters = cfg.parameters
@@ -5007,15 +5179,17 @@ class RosRuntime:
                 else:
                     self._create_service(slug, cfg, messages)
             except Exception as exc:  # noqa: BLE001 - one bad slug, not the whole apply
-                errors.append(ApplyError(
-                    slug=slug, kind=APPLY_ERROR_KIND_SERVICE,
-                    code=APPLY_ERROR_CODE_UNKNOWN, message=str(exc),
-                ))
+                errors.append(
+                    ApplyError(
+                        slug=slug,
+                        kind=APPLY_ERROR_KIND_SERVICE,
+                        code=APPLY_ERROR_CODE_UNKNOWN,
+                        message=str(exc),
+                    )
+                )
         return errors
 
-    def _create_service(
-        self, slug: str, cfg: ServiceConfig, messages: Mapping[str, Any]
-    ) -> None:
+    def _create_service(self, slug: str, cfg: ServiceConfig, messages: Mapping[str, Any]) -> None:
         try:
             service_class = get_service(cfg.type)
         except Exception as exc:
@@ -5025,7 +5199,10 @@ class RosRuntime:
         # is this slug's error immediately, same reasoning as an action's
         # Goal.
         params.validate_template(
-            service_class.Request, cfg.message, cfg.parameters, shared=messages,
+            service_class.Request,
+            cfg.message,
+            cfg.parameters,
+            shared=messages,
         )
 
         client = self._node.create_client(service_class, cfg.ros_name)
@@ -5062,7 +5239,10 @@ class RosRuntime:
             # A non-blocking check, deliberately: waiting here would stall
             # the one executor thread every other slug also depends on.
             self._emit_job(
-                job_id, slug, "failed", error=("service_unavailable", "the ROS service is not available")
+                job_id,
+                slug,
+                "failed",
+                error=("service_unavailable", "the ROS service is not available"),
             )
             return
 
@@ -5088,7 +5268,12 @@ class RosRuntime:
         # `_on_service_result` the moment a real answer arrives, whichever
         # side wins the race with `_check_service_timeouts`.
         patience_s = patience_ms / 1000.0
-        self._service_deadlines[job_id] = (slug, time.monotonic() + patience_s, patience_s, call_future)
+        self._service_deadlines[job_id] = (
+            slug,
+            time.monotonic() + patience_s,
+            patience_s,
+            call_future,
+        )
         self._arm_watchdog()
         call_future.add_done_callback(
             lambda fut, job_id=job_id, slug=slug: self._on_service_result(job_id, slug, fut)
@@ -5138,10 +5323,15 @@ class RosRuntime:
                 if slug in self._publishers:
                     entry = self._publishers[slug]
                     params.validate_template(
-                        entry.message_class, cfg.message, cfg.parameters, shared=messages,
+                        entry.message_class,
+                        cfg.message,
+                        cfg.parameters,
+                        shared=messages,
                     )
                     failsafe_body = params.resolve_failsafe_body(
-                        entry.message_class, cfg.failsafe.message, shared=messages,
+                        entry.message_class,
+                        cfg.failsafe.message,
+                        shared=messages,
                     )
                     entry.message = cfg.message
                     entry.parameters = cfg.parameters
@@ -5151,14 +5341,20 @@ class RosRuntime:
                     entry.quiet_timeout_ms = cfg.quiet_timeout_ms
                     # A changed body or `timeout_ms` re-arms in the process:
                     # a pending deadline is recomputed from the last publish.
-                    self._failsafe.arm(slug, entry.topic, entry.type_name, failsafe_body, entry.timeout_ms)
+                    self._failsafe.arm(
+                        slug, entry.topic, entry.type_name, failsafe_body, entry.timeout_ms
+                    )
                 else:
                     self._create_publisher(slug, cfg, messages)
             except Exception as exc:  # noqa: BLE001 - one bad slug, not the whole apply
-                errors.append(ApplyError(
-                    slug=slug, kind=APPLY_ERROR_KIND_PUBLISHER,
-                    code=APPLY_ERROR_CODE_UNKNOWN, message=str(exc),
-                ))
+                errors.append(
+                    ApplyError(
+                        slug=slug,
+                        kind=APPLY_ERROR_KIND_PUBLISHER,
+                        code=APPLY_ERROR_CODE_UNKNOWN,
+                        message=str(exc),
+                    )
+                )
         return errors
 
     def _create_publisher(
@@ -5176,7 +5372,9 @@ class RosRuntime:
         # is the worst possible moment to discover it does not.
         params.validate_template(message_class, cfg.message, cfg.parameters, shared=messages)
         failsafe_body = params.resolve_failsafe_body(
-            message_class, cfg.failsafe.message, shared=messages,
+            message_class,
+            cfg.failsafe.message,
+            shared=messages,
         )
 
         # The writer itself is the failsafe process's: one writer per topic,
@@ -5233,7 +5431,8 @@ class RosRuntime:
                 self._publish_refusal_logged_at[slug] = now
                 log.warning(
                     "Publisher slug %r: publish refused — the failsafe watchdog is %s",
-                    slug, self._failsafe.state,
+                    slug,
+                    self._failsafe.state,
                 )
             return
         entry.last_activity_at = time.monotonic()
@@ -5292,33 +5491,51 @@ class RosRuntime:
         site too."""
         if isinstance(source, RosSource):
             return _RosSourceAdapter(
-                node=self._node, topic=source.topic, type_name=source.type,
-                on_frame=on_frame, on_error=on_error,
-                raw=raw, conversion_wanted=conversion_wanted, on_raw_frame=on_raw_frame,
+                node=self._node,
+                topic=source.topic,
+                type_name=source.type,
+                on_frame=on_frame,
+                on_error=on_error,
+                raw=raw,
+                conversion_wanted=conversion_wanted,
+                on_raw_frame=on_raw_frame,
                 encoded=encoded,
-                on_video=on_video, on_picture=on_picture,
+                on_video=on_video,
+                on_picture=on_picture,
             )
         if isinstance(source, RtspSource) and source.passthrough:
             # Its own adapter, not a mode of the decoding one: it opens the
             # stream with another library and hands on units, not pictures.
             return camera_sources.RtspPassthroughSourceAdapter(
-                url=source.url, transport=source.transport, credentials=resolved_credentials,
-                stream=h264_stream, on_healthy=on_healthy, on_error=on_error,
+                url=source.url,
+                transport=source.transport,
+                credentials=resolved_credentials,
+                stream=h264_stream,
+                on_healthy=on_healthy,
+                on_error=on_error,
             )
         if isinstance(source, RtspSource):
             return camera_sources.RtspSourceAdapter(
-                url=source.url, transport=source.transport, credentials=resolved_credentials,
-                on_frame=on_frame, on_error=on_error,
+                url=source.url,
+                transport=source.transport,
+                credentials=resolved_credentials,
+                on_frame=on_frame,
+                on_error=on_error,
             )
         if isinstance(source, MjpegSource):
             return camera_sources.MjpegSourceAdapter(
-                url=source.url, credentials=resolved_credentials,
-                on_frame=on_frame, on_error=on_error,
-                on_jpeg=on_jpeg, conversion_wanted=conversion_wanted,
+                url=source.url,
+                credentials=resolved_credentials,
+                on_frame=on_frame,
+                on_error=on_error,
+                on_jpeg=on_jpeg,
+                conversion_wanted=conversion_wanted,
             )
         if isinstance(source, V4l2Source):
             return camera_sources.V4l2SourceAdapter(
-                device=source.device, on_frame=on_frame, on_error=on_error,
+                device=source.device,
+                on_frame=on_frame,
+                on_error=on_error,
             )
         raise RuntimeError("unknown camera source kind: {!r}".format(source))  # pragma: no cover
 
@@ -5412,10 +5629,14 @@ class RosRuntime:
                 # other candidate (an unsupported image encoding) before
                 # this ever reaches a live frame — see camera.py:38. Every
                 # exception this loop actually sees today is `unknown`.
-                errors.append(ApplyError(
-                    slug=slug, kind=APPLY_ERROR_KIND_CAMERA,
-                    code=APPLY_ERROR_CODE_UNKNOWN, message=str(exc),
-                ))
+                errors.append(
+                    ApplyError(
+                        slug=slug,
+                        kind=APPLY_ERROR_KIND_CAMERA,
+                        code=APPLY_ERROR_CODE_UNKNOWN,
+                        message=str(exc),
+                    )
+                )
         return errors, changed_live_slugs
 
     def _update_camera(self, slug: str, cfg: CameraConfig) -> None:
@@ -5481,9 +5702,11 @@ class RosRuntime:
         # The MJPEG adapter's third callback, from its own thread like the
         # two above and marshalled the same way.
         def on_jpeg(data, timestamp_ms, decoded_by_the_adapter):
-            self._enqueue(lambda: self._on_source_jpeg(
-                slug, entry, data, timestamp_ms, decoded_by_the_adapter
-            ))
+            self._enqueue(
+                lambda: self._on_source_jpeg(
+                    slug, entry, data, timestamp_ms, decoded_by_the_adapter
+                )
+            )
 
         # See `_build_source_adapter` for why these are built
         # unconditionally regardless of source kind.
@@ -5560,9 +5783,9 @@ class RosRuntime:
         # `CompressedImage` topic gets the stream too and becomes one with
         # its first H.264 message.
         source = cfg.source
-        fixed_passthrough = (
-            isinstance(source, RtspSource) and source.passthrough
-        ) or (isinstance(source, RosSource) and source.type == COMPRESSED_VIDEO_TYPE)
+        fixed_passthrough = (isinstance(source, RtspSource) and source.passthrough) or (
+            isinstance(source, RosSource) and source.type == COMPRESSED_VIDEO_TYPE
+        )
         h264_stream = None
         if fixed_passthrough or (
             isinstance(source, RosSource) and source.type == COMPRESSED_IMAGE_TYPE
@@ -5585,10 +5808,17 @@ class RosRuntime:
             self._on_camera_picture(slug, entry)
 
         adapter = self._build_source_adapter(
-            cfg.source, resolved_credentials, on_frame, on_error,
-            raw=raw, conversion_wanted=conversion_wanted, on_raw_frame=on_raw_frame,
-            encoded=encoded, on_jpeg=on_jpeg,
-            h264_stream=h264_stream, on_healthy=on_healthy,
+            cfg.source,
+            resolved_credentials,
+            on_frame,
+            on_error,
+            raw=raw,
+            conversion_wanted=conversion_wanted,
+            on_raw_frame=on_raw_frame,
+            encoded=encoded,
+            on_jpeg=on_jpeg,
+            h264_stream=h264_stream,
+            on_healthy=on_healthy,
             on_video=on_video if h264_stream is not None else None,
             on_picture=on_picture if h264_stream is not None else None,
         )
@@ -5665,7 +5895,11 @@ class RosRuntime:
     # --- cameras: sampling, fed by every adapter alike ---
 
     def _on_source_frame(
-        self, slug: str, expected_entry: _CameraEntry, bgr: Any, timestamp_ms: int,
+        self,
+        slug: str,
+        expected_entry: _CameraEntry,
+        bgr: Any,
+        timestamp_ms: int,
         arrived_s: Optional[float] = None,
     ) -> None:
         """The one hand-off every camera source feeds — ROS's own
@@ -5712,9 +5946,7 @@ class RosRuntime:
         if entry is not expected_entry:
             return  # torn down, retargeted, or a stale adapter calling back in late
 
-        if not entry.rate.should_send(
-            None, time.monotonic() if arrived_s is None else arrived_s
-        ):
+        if not entry.rate.should_send(None, time.monotonic() if arrived_s is None else arrived_s):
             return
 
         try:
@@ -5727,7 +5959,11 @@ class RosRuntime:
         self._clear_source_error(slug, entry, timestamp_ms)
 
     def _on_source_jpeg(
-        self, slug: str, expected_entry: _CameraEntry, data: bytes, timestamp_ms: int,
+        self,
+        slug: str,
+        expected_entry: _CameraEntry,
+        data: bytes,
+        timestamp_ms: int,
         decoded_by_the_adapter: bool = False,
     ) -> None:
         """A part of an MJPEG stream, as bytes. On the executor thread, like
@@ -5754,7 +5990,9 @@ class RosRuntime:
             entry.raw.set(data, timestamp_ms)
         self._clear_source_error(slug, entry, timestamp_ms)
 
-    def _clear_source_error(self, slug: str, expected_entry: _CameraEntry, timestamp_ms: int) -> None:
+    def _clear_source_error(
+        self, slug: str, expected_entry: _CameraEntry, timestamp_ms: int
+    ) -> None:
         """The recovery half of accepting a frame — factored out of
         `_on_source_frame` so the ROS adapter's raw-storage path shares it
         too: storing an unconverted message must not run
@@ -5803,12 +6041,18 @@ class RosRuntime:
             self.camera_states.put_threadsafe(
                 self._loop,
                 CameraStateUpdate(
-                    slug, False, None, cause=CAMERA_STATE_CAUSE_SOURCE, observed_at_ms=timestamp_ms,
+                    slug,
+                    False,
+                    None,
+                    cause=CAMERA_STATE_CAUSE_SOURCE,
+                    observed_at_ms=timestamp_ms,
                     request_id=None,
-                )
+                ),
             )
 
-    def _on_source_error(self, slug: str, expected_entry: _CameraEntry, code: str, message: str) -> None:
+    def _on_source_error(
+        self, slug: str, expected_entry: _CameraEntry, code: str, message: str
+    ) -> None:
         """A non-ROS source's adapter failed to connect/authenticate/keep
         reading (the error path). Recorded locally (`_CameraEntry.
         last_source_error`, read by `start_live`'s own docstring for why a
@@ -5836,9 +6080,13 @@ class RosRuntime:
         self.camera_states.put_threadsafe(
             self._loop,
             CameraStateUpdate(
-                slug, False, (code, message), cause=CAMERA_STATE_CAUSE_SOURCE, observed_at_ms=now,
+                slug,
+                False,
+                (code, message),
+                cause=CAMERA_STATE_CAUSE_SOURCE,
+                observed_at_ms=now,
                 request_id=None,
-            )
+            ),
         )
         if entry.passes_through and code == PASSTHROUGH_REFUSAL_CODE:
             # The stream turned into one that cannot be passed through while
@@ -5906,7 +6154,8 @@ class RosRuntime:
             "Camera slug %r: the reason it cannot be passed through keeps "
             "changing; no more than %d lines a minute name it, the camera's "
             "state carries the newest",
-            slug, PASSTHROUGH_REFUSAL_LOG_LINES,
+            slug,
+            PASSTHROUGH_REFUSAL_LOG_LINES,
         )
 
     # --- cameras: H.264 that is passed through ------------------------------
@@ -5927,9 +6176,11 @@ class RosRuntime:
             # before: of a camera that is refused, nothing is published.
             entry.h264_stream.reset()
             self._on_passthrough_refused(
-                slug, entry,
-                "the topic carries {} and not H.264; passthrough forwards H.264 "
-                "only".format(_codec_display_name(codec)),
+                slug,
+                entry,
+                "the topic carries {} and not H.264; passthrough forwards H.264 only".format(
+                    _codec_display_name(codec)
+                ),
             )
             return
         if not entry.passes_through:
@@ -5961,8 +6212,7 @@ class RosRuntime:
             slug,
             (
                 "live_unavailable",
-                "the topic changed from {} to {}; the stream ended and can be "
-                "started again".format(
+                "the topic changed from {} to {}; the stream ended and can be started again".format(
                     "pictures" if passes_through else "H.264",
                     "H.264" if passes_through else "pictures",
                 ),
@@ -5997,7 +6247,8 @@ class RosRuntime:
             if not future.cancelled() and future.exception() is not None:
                 log.error(
                     "Could not end the live stream for slug %r: %s",
-                    slug, type(future.exception()).__name__,
+                    slug,
+                    type(future.exception()).__name__,
                 )
 
         try:
@@ -6086,7 +6337,9 @@ class RosRuntime:
         if self._watchdog_timer is not None or self._node is None or self._stopped:
             return
         if self._watchdog_needed():
-            self._watchdog_timer = self._node.create_timer(WATCHDOG_INTERVAL_S, self._check_watchdogs)
+            self._watchdog_timer = self._node.create_timer(
+                WATCHDOG_INTERVAL_S, self._check_watchdogs
+            )
 
     def _disarm_watchdog(self) -> None:
         timer, self._watchdog_timer = self._watchdog_timer, None
@@ -6119,9 +6372,7 @@ class RosRuntime:
                     # shared constant — two concurrent invokes can carry
                     # different patience_ms, and this message must report
                     # the one that actually governed this job.
-                    "the action server did not accept the goal within {:.0f}s".format(
-                        patience_s
-                    ),
+                    "the action server did not accept the goal within {:.0f}s".format(patience_s),
                 ),
             )
 
@@ -6144,7 +6395,9 @@ class RosRuntime:
         rather than trusted, since a future that is never abandoned would
         otherwise pin this job's slot in `_service_deadlines` forever."""
         now = time.monotonic()
-        for job_id, (slug, deadline, patience_s, call_future) in list(self._service_deadlines.items()):
+        for job_id, (slug, deadline, patience_s, call_future) in list(
+            self._service_deadlines.items()
+        ):
             if now < deadline:
                 continue
             del self._service_deadlines[job_id]
@@ -6156,7 +6409,8 @@ class RosRuntime:
                     "Service timeout for job %r (slug %r): no service entry to abandon "
                     "the call on — the slug was retargeted or removed without settling "
                     "this deadline first",
-                    job_id, slug,
+                    job_id,
+                    slug,
                 )
             self._emit_job(
                 job_id,
@@ -6212,7 +6466,10 @@ class RosRuntime:
         learns of one, so a gap in that view already means none is
         known."""
         for job_id in self.jobs.job_ids_on(slug):
-            if self.jobs.origin_of(job_id) != "external" and self.jobs.state_of(job_id) == "running":
+            if (
+                self.jobs.origin_of(job_id) != "external"
+                and self.jobs.state_of(job_id) == "running"
+            ):
                 return True
         return False
 
@@ -6319,7 +6576,8 @@ class RosRuntime:
                     log.exception(
                         "server_is_ready() raised for slug %r — treated as not-ready "
                         "for the %.0fs liveness debounce",
-                        slug, ACTION_SERVER_LIVENESS_DEBOUNCE_S,
+                        slug,
+                        ACTION_SERVER_LIVENESS_DEBOUNCE_S,
                     )
                     entry.liveness_logged = True
             if ready:
@@ -6327,7 +6585,10 @@ class RosRuntime:
                 entry.liveness_since = None
                 entry.liveness_logged = False
                 continue
-            if not entry.liveness_confirmed_ready and now - first_tick < ACTION_SERVER_DISCOVERY_GRACE_S:
+            if (
+                not entry.liveness_confirmed_ready
+                and now - first_tick < ACTION_SERVER_DISCOVERY_GRACE_S
+            ):
                 continue  # never yet seen ready — still discovering, not evidence of anything gone
             since = entry.liveness_since if entry.liveness_since is not None else now
             entry.liveness_since = since
@@ -6492,7 +6753,8 @@ class RosRuntime:
         except Exception as exc:  # noqa: BLE001 - whatever a source holds its data in
             log.error(
                 "Could not read the encoded frame of camera slug %r: %s",
-                slug, type(exc).__name__,
+                slug,
+                type(exc).__name__,
             )
             return None
         return snapshot_frame(
@@ -6560,8 +6822,7 @@ class RosRuntime:
             # holds is from before its topic changed, and its snapshot is
             # its newest keyframe (`_decode_due_keyframe`, below).
             passed_through = (
-                None if entry.passes_through
-                else self._passthrough_snapshot(slug, entry, max_bytes)
+                None if entry.passes_through else self._passthrough_snapshot(slug, entry, max_bytes)
             )
             if passed_through is not None:
                 entry.last_snapshot_at = now
@@ -6597,7 +6858,8 @@ class RosRuntime:
                     "quality/resolution backoff — dropping this snapshot "
                     "rather than closing the bridge socket. Check the "
                     "camera's configured resolution.",
-                    slug, max_bytes,
+                    slug,
+                    max_bytes,
                 )
                 continue
             image_bytes, width, height = encoded
@@ -6785,8 +7047,7 @@ class RosRuntime:
             root = ElementTree.fromstring(urdf_text)
         except (ElementTree.ParseError, DefusedXmlException):
             log.warning(
-                "Could not parse %r as XML; reporting it available with no "
-                "resolvable meshes",
+                "Could not parse %r as XML; reporting it available with no resolvable meshes",
                 DEFAULT_URDF_TOPIC,
                 exc_info=True,
             )
@@ -6943,11 +7204,15 @@ class RosRuntime:
             # followed by a redundant, identical "finished" one.
             state = "finished" if done >= total else "running"
             self.asset_progress.put_nowait(
-                AssetProgress(sync_id=sync_id, done=done, total=total, failed=tuple(failed), state=state)
+                AssetProgress(
+                    sync_id=sync_id, done=done, total=total, failed=tuple(failed), state=state
+                )
             )
 
         def record_failure(
-            reference: str, kind: str, details: Optional[Dict[str, int]] = None,
+            reference: str,
+            kind: str,
+            details: Optional[Dict[str, int]] = None,
             file_limit: Optional[FileLimit] = None,
         ) -> None:
             # appends to `failed`, respecting `MESH_MAX_FAILED_PER_
@@ -6972,14 +7237,16 @@ class RosRuntime:
                 failed.append((reference, kind, details, file_limit))
                 mesh_failed_count += 1
             elif not mesh_failure_overflow_reported:
-                failed.append((
-                    "more than {} mesh-level references failed to resolve "
-                    "or upload in this sync — additional failures are not "
-                    "listed individually".format(MESH_MAX_FAILED_PER_SYNC),
-                    ASSET_FAILURE_KIND_REFUSED,
-                    None,
-                    None,
-                ))
+                failed.append(
+                    (
+                        "more than {} mesh-level references failed to resolve "
+                        "or upload in this sync — additional failures are not "
+                        "listed individually".format(MESH_MAX_FAILED_PER_SYNC),
+                        ASSET_FAILURE_KIND_REFUSED,
+                        None,
+                        None,
+                    )
+                )
                 mesh_failure_overflow_reported = True
 
         try:
@@ -7063,7 +7330,9 @@ class RosRuntime:
                         "Not scanning %r for internal textures: %d bytes is over "
                         "the %d-byte scan cap. Textures inside it are not "
                         "discovered; the mesh still uploads",
-                        uri, dae_size, DAE_SCAN_MAX_BYTES,
+                        uri,
+                        dae_size,
+                        DAE_SCAN_MAX_BYTES,
                     )
                     continue
                 if sync_budget_exhausted:
@@ -7082,8 +7351,7 @@ class RosRuntime:
                 )
                 if len(pairs) > DAE_MAX_INTERNAL_REFERENCES_PER_FILE:
                     sentinel = (
-                        "{} references too many internal images (>{}) — "
-                        "refused, not enumerated"
+                        "{} references too many internal images (>{}) — refused, not enumerated"
                     ).format(uri, DAE_MAX_INTERNAL_REFERENCES_PER_FILE)
                     if sentinel not in seen_texture_names:
                         seen_texture_names.add(sentinel)
@@ -7120,7 +7388,12 @@ class RosRuntime:
                 urdf_result = await loop.run_in_executor(
                     None,
                     self._upload_asset_bytes,
-                    upload_url, token, sync_id, "urdf", URDF_ASSET_NAME, "application/xml",
+                    upload_url,
+                    token,
+                    sync_id,
+                    "urdf",
+                    URDF_ASSET_NAME,
+                    "application/xml",
                     urdf_text.encode("utf-8"),
                 )
                 if not urdf_result.ok:
@@ -7183,8 +7456,16 @@ class RosRuntime:
                     # a number only the cloud can evaluate.
                     size = sizes.get(uri)
                     result = await loop.run_in_executor(
-                        None, self._upload_mesh_file, upload_url, token, sync_id, uri, asset_kind,
-                        media_type, path, size,
+                        None,
+                        self._upload_mesh_file,
+                        upload_url,
+                        token,
+                        sync_id,
+                        uri,
+                        asset_kind,
+                        media_type,
+                        path,
+                        size,
                     )
                     if not result.ok:
                         record_failure(uri, *_upload_failure(result))
@@ -7239,10 +7520,20 @@ class RosRuntime:
                         texture_size = await loop.run_in_executor(
                             None, self._file_size_or_none, texture_path
                         )
-                        texture_media_type = mimetypes.guess_type(texture_name)[0] or "application/octet-stream"
+                        texture_media_type = (
+                            mimetypes.guess_type(texture_name)[0] or "application/octet-stream"
+                        )
                         texture_result = await loop.run_in_executor(
-                            None, self._upload_mesh_file, upload_url, token, sync_id,
-                            texture_name, "texture", texture_media_type, texture_path, texture_size,
+                            None,
+                            self._upload_mesh_file,
+                            upload_url,
+                            token,
+                            sync_id,
+                            texture_name,
+                            "texture",
+                            texture_media_type,
+                            texture_path,
+                            texture_size,
                         )
                         if not texture_result.ok:
                             kind, details, file_limit = _upload_failure(texture_result)
@@ -7256,7 +7547,9 @@ class RosRuntime:
                 "terminal frame for everything still unaccounted for (%d of "
                 "%d) rather than leaving the cloud's sync waiting on a frame "
                 "that will never arrive",
-                sync_id, len(remaining), total,
+                sync_id,
+                len(remaining),
+                total,
             )
             # `refused`, chosen deliberately, not the least-considered
             # option. `remaining` at this point is bare names with no record
@@ -7333,7 +7626,7 @@ class RosRuntime:
         without re-deriving the rules for what counts as malformed."""
         if not uri.startswith("package://"):
             return None, None
-        rest = uri[len("package://"):]
+        rest = uri[len("package://") :]
         if "/" not in rest:
             return None, None
         package_name, relative_path = rest.split("/", 1)
@@ -7420,7 +7713,9 @@ class RosRuntime:
         return tag.rsplit("}", 1)[-1] if "}" in tag else tag
 
     @staticmethod
-    def _extract_dae_texture_references(dae_uri: str, dae_path: str) -> List[Tuple[str, Optional[str]]]:
+    def _extract_dae_texture_references(
+        dae_uri: str, dae_path: str
+    ) -> List[Tuple[str, Optional[str]]]:
         """Every image a `.dae` references internally via `<init_from>` — at any nesting
         depth (`root.iter()`, matching `local_tag == 'init_from'`, the
         same any-depth reasoning the `<mesh>`/`<texture>` walk already
@@ -7487,11 +7782,14 @@ class RosRuntime:
         except (ElementTree.ParseError, DefusedXmlException):
             log.warning(
                 "Could not parse %r as XML; reporting it with no internal textures",
-                dae_uri, exc_info=True,
+                dae_uri,
+                exc_info=True,
             )
             return []
         dae_dir = posixpath.dirname(dae_relative_path)
-        seen: Dict[str, Optional[str]] = {}  # name -> resolved_path (None if unresolved), first-seen order
+        seen: Dict[
+            str, Optional[str]
+        ] = {}  # name -> resolved_path (None if unresolved), first-seen order
         for element in root.iter():
             if RosRuntime._local_tag(element.tag) != "init_from":
                 continue
@@ -7569,7 +7867,9 @@ class RosRuntime:
             if size is None:
                 log.exception("Could not stat resolved mesh file %r for %r", path, uri)
                 return UploadResult(False)
-        return RosRuntime._upload_asset_stream(upload_url, token, sync_id, kind, uri, media_type, path, size)
+        return RosRuntime._upload_asset_stream(
+            upload_url, token, sync_id, kind, uri, media_type, path, size
+        )
 
     @staticmethod
     def _refused(name: str, exc: "urllib.error.HTTPError") -> UploadResult:
@@ -7594,17 +7894,25 @@ class RosRuntime:
                     log.warning(
                         "Asset upload for %r refused: it is over the cloud's %d-byte "
                         "limit for one file. Nothing about retrying changes that",
-                        name, max_bytes,
+                        name,
+                        max_bytes,
                     )
                 else:
                     log.warning(
                         "Asset upload for %r refused: %d bytes is over the cloud's "
                         "%d-byte limit for one file. Nothing about retrying changes that",
-                        name, size_bytes, max_bytes,
+                        name,
+                        size_bytes,
+                        max_bytes,
                     )
-                return UploadResult(False, refused=True, file_limit={
-                    "max_bytes": max_bytes, "size_bytes": size_bytes,
-                })
+                return UploadResult(
+                    False,
+                    refused=True,
+                    file_limit={
+                        "max_bytes": max_bytes,
+                        "size_bytes": size_bytes,
+                    },
+                )
             log.warning(
                 "Asset upload for %r refused: the cloud would not accept a "
                 "body that large. Nothing about retrying changes that",
@@ -7616,13 +7924,17 @@ class RosRuntime:
             log.warning(
                 "Asset upload for %r refused (HTTP %d): the refusal did not "
                 "say how much of the robot's asset store is left",
-                name, exc.code,
+                name,
+                exc.code,
             )
         else:
             log.warning(
                 "Asset upload for %r refused: %d bytes does not fit the "
                 "robot's %d-byte asset store, %d of which is in use",
-                name, details["size_bytes"], details["store_bytes"], details["used_bytes"],
+                name,
+                details["size_bytes"],
+                details["store_bytes"],
+                details["used_bytes"],
             )
         return UploadResult(False, refused=True, details=details)
 
@@ -7692,12 +8004,18 @@ class RosRuntime:
         if not isinstance(details, dict):
             return None
         max_bytes = details.get("max_bytes")
-        if (not isinstance(max_bytes, int) or isinstance(max_bytes, bool)
-                or not 0 < max_bytes <= (1 << 53) - 1):
+        if (
+            not isinstance(max_bytes, int)
+            or isinstance(max_bytes, bool)
+            or not 0 < max_bytes <= (1 << 53) - 1
+        ):
             return None
         size_bytes = details.get("size_bytes")
-        if (not isinstance(size_bytes, int) or isinstance(size_bytes, bool)
-                or not 0 < size_bytes <= (1 << 53) - 1):
+        if (
+            not isinstance(size_bytes, int)
+            or isinstance(size_bytes, bool)
+            or not 0 < size_bytes <= (1 << 53) - 1
+        ):
             size_bytes = None
         return max_bytes, size_bytes
 
@@ -7788,7 +8106,13 @@ class RosRuntime:
 
     @staticmethod
     def _upload_asset_bytes(
-        upload_url: str, token: str, sync_id: str, kind: str, name: str, media_type: str, data: bytes
+        upload_url: str,
+        token: str,
+        sync_id: str,
+        kind: str,
+        name: str,
+        media_type: str,
+        data: bytes,
     ) -> UploadResult:
         """One `POST` to the cloud's per-sync `upload_url`, the robot's
         credential for this sync in `Authorization: Bearer` (never a signed
@@ -7848,14 +8172,18 @@ class RosRuntime:
                     log.info(
                         "Asset upload for %r rate-limited (attempt %d/%d) — "
                         "waiting %.3fs before retrying",
-                        name, attempt + 1, ASSET_UPLOAD_RATE_LIMIT_MAX_RETRIES, wait_s,
+                        name,
+                        attempt + 1,
+                        ASSET_UPLOAD_RATE_LIMIT_MAX_RETRIES,
+                        wait_s,
                     )
                     time.sleep(wait_s)
                     continue
                 if exc.code == 429:
                     log.warning(
                         "Asset upload for %r still rate-limited after %d retries — giving up",
-                        name, ASSET_UPLOAD_RATE_LIMIT_MAX_RETRIES,
+                        name,
+                        ASSET_UPLOAD_RATE_LIMIT_MAX_RETRIES,
                     )
                     return UploadResult(False)
                 if exc.code in ASSET_REFUSAL_STATUSES:
@@ -7872,49 +8200,57 @@ class RosRuntime:
                 # the same way every time. `%r` in the log line is safe
                 # regardless: `repr()` on a str never touches Latin-1.
                 log.warning(
-                    "Asset upload for %r failed: name is not representable "
-                    "in a header (%s)", name, exc,
+                    "Asset upload for %r failed: name is not representable in a header (%s)",
+                    name,
+                    exc,
                 )
                 return UploadResult(False)
         return UploadResult(False)  # unreachable — the loop above always returns
 
     @staticmethod
     def _upload_asset_stream(
-        upload_url: str, token: str, sync_id: str, kind: str, name: str, media_type: str, path: str, size: int
+        upload_url: str,
+        token: str,
+        sync_id: str,
+        kind: str,
+        name: str,
+        media_type: str,
+        path: str,
+        size: int,
     ) -> UploadResult:
         """`_upload_asset_bytes`'s counterpart for a file already on disk
- — a mesh or `.dae`-internal texture, streamed rather than
-        read into memory first. Same status-code contract, same retry
-        policy, same headers (`_asset_upload_headers`); this differs
-        from `_upload_asset_bytes` in exactly two ways, both forced by
-        measurement rather than assumption:
+        — a mesh or `.dae`-internal texture, streamed rather than
+               read into memory first. Same status-code contract, same retry
+               policy, same headers (`_asset_upload_headers`); this differs
+               from `_upload_asset_bytes` in exactly two ways, both forced by
+               measurement rather than assumption:
 
-        1. **`Content-Length` must be set explicitly.** `bytes` gets its
-           length computed automatically by `urllib.request`; a plain file
-           object does not — measured (2026-08-19): with no explicit
-           header, the client streamed the body anyway while the server
-           (seeing `Content-Length: 0`) read nothing and closed, producing
-           a `BrokenPipeError` on an ordinary loopback round-trip. `size`
-           is a parameter rather than re-derived here because the caller
-           (`_upload_mesh_file`) already holds it for the same
-           `Content-Length` — one `stat`, not two. It is also the announced
-           size (`_asset_upload_headers`), so the header the cloud weighs
-           and the body it then reads cannot disagree.
+               1. **`Content-Length` must be set explicitly.** `bytes` gets its
+                  length computed automatically by `urllib.request`; a plain file
+                  object does not — measured (2026-08-19): with no explicit
+                  header, the client streamed the body anyway while the server
+                  (seeing `Content-Length: 0`) read nothing and closed, producing
+                  a `BrokenPipeError` on an ordinary loopback round-trip. `size`
+                  is a parameter rather than re-derived here because the caller
+                  (`_upload_mesh_file`) already holds it for the same
+                  `Content-Length` — one `stat`, not two. It is also the announced
+                  size (`_asset_upload_headers`), so the header the cloud weighs
+                  and the body it then reads cannot disagree.
 
-        2. **The file is reopened for every retry attempt, never reused.**
-           `_upload_asset_bytes`'s own comment about handing one `Request`
-           to `urlopen` more than once does not hold for a stream: HTTP
-           sends the whole body before any response — including a `429` —
-           is read, so by the time a retry decision is made the file's
-           cursor is already at EOF. Retrying the same
-           already-drained file object sent zero bytes against a
-           `Content-Length` that still claimed the original size, and the
-           server hung reading a body that would never arrive, until the
-           client's own timeout fired — the exact "sync that never ends"
-           shape `_run_asset_sync` exists to rule out, reintroduced one
-           layer in. Reopening fresh each attempt (rather than seeking one
-           handle back to 0) needs no state carried between iterations and
-           cannot forget the rewind."""
+               2. **The file is reopened for every retry attempt, never reused.**
+                  `_upload_asset_bytes`'s own comment about handing one `Request`
+                  to `urlopen` more than once does not hold for a stream: HTTP
+                  sends the whole body before any response — including a `429` —
+                  is read, so by the time a retry decision is made the file's
+                  cursor is already at EOF. Retrying the same
+                  already-drained file object sent zero bytes against a
+                  `Content-Length` that still claimed the original size, and the
+                  server hung reading a body that would never arrive, until the
+                  client's own timeout fired — the exact "sync that never ends"
+                  shape `_run_asset_sync` exists to rule out, reintroduced one
+                  layer in. Reopening fresh each attempt (rather than seeking one
+                  handle back to 0) needs no state carried between iterations and
+                  cannot forget the rewind."""
         headers = dict(
             RosRuntime._asset_upload_headers(token, sync_id, kind, name, media_type, size)
         )
@@ -7922,8 +8258,12 @@ class RosRuntime:
         for attempt in range(ASSET_UPLOAD_RATE_LIMIT_MAX_RETRIES + 1):
             try:
                 with open(path, "rb") as handle:
-                    request = urllib.request.Request(upload_url, data=handle, method="POST", headers=headers)
-                    with urllib.request.urlopen(request, timeout=ASSET_UPLOAD_TIMEOUT_S) as response:
+                    request = urllib.request.Request(
+                        upload_url, data=handle, method="POST", headers=headers
+                    )
+                    with urllib.request.urlopen(
+                        request, timeout=ASSET_UPLOAD_TIMEOUT_S
+                    ) as response:
                         return UploadResult(200 <= response.status < 300)
             except urllib.error.HTTPError as exc:
                 if exc.code == 429 and attempt < ASSET_UPLOAD_RATE_LIMIT_MAX_RETRIES:
@@ -7931,14 +8271,18 @@ class RosRuntime:
                     log.info(
                         "Asset upload for %r rate-limited (attempt %d/%d) — "
                         "waiting %.3fs before retrying",
-                        name, attempt + 1, ASSET_UPLOAD_RATE_LIMIT_MAX_RETRIES, wait_s,
+                        name,
+                        attempt + 1,
+                        ASSET_UPLOAD_RATE_LIMIT_MAX_RETRIES,
+                        wait_s,
                     )
                     time.sleep(wait_s)
                     continue
                 if exc.code == 429:
                     log.warning(
                         "Asset upload for %r still rate-limited after %d retries — giving up",
-                        name, ASSET_UPLOAD_RATE_LIMIT_MAX_RETRIES,
+                        name,
+                        ASSET_UPLOAD_RATE_LIMIT_MAX_RETRIES,
                     )
                     return UploadResult(False)
                 if exc.code in ASSET_REFUSAL_STATUSES:
@@ -7952,8 +8296,9 @@ class RosRuntime:
                 # same guard as `_upload_asset_bytes` —
                 # see `_asset_upload_headers`.
                 log.warning(
-                    "Asset upload for %r failed: name is not representable "
-                    "in a header (%s)", name, exc,
+                    "Asset upload for %r failed: name is not representable in a header (%s)",
+                    name,
+                    exc,
                 )
                 return UploadResult(False)
             except OSError:
@@ -8020,7 +8365,9 @@ class RosRuntime:
                 job_id=job_id,
                 slug=slug,
                 state=state,
-                timestamp_ms=timestamp_ms if timestamp_ms is not None else sampling.capture_timestamp_ms(),
+                timestamp_ms=timestamp_ms
+                if timestamp_ms is not None
+                else sampling.capture_timestamp_ms(),
                 feedback=feedback,
                 progress=progress,
                 result=result,
@@ -8068,7 +8415,11 @@ class RosRuntime:
         try:
             self._enqueue(lambda: self._retire_goal_mapping(job_id))
         except Exception:  # noqa: BLE001 - shutting down; the entry stays for the next start
-            log.debug("Could not hand the mapping removal of job %r to the executor", job_id, exc_info=True)
+            log.debug(
+                "Could not hand the mapping removal of job %r to the executor",
+                job_id,
+                exc_info=True,
+            )
 
     def _retire_goal_mapping(self, job_id: str) -> None:
         if self._goal_mapping.pop(job_id, None) is not None:
@@ -8105,5 +8456,6 @@ class RosRuntime:
                     "Could not write the goal-state mapping at %s — own jobs keep "
                     "running, but will not be re-attached after a bridge restart "
                     "(they will reappear as external goals)",
-                    self._goal_mapping_path, exc_info=True,
+                    self._goal_mapping_path,
+                    exc_info=True,
                 )
