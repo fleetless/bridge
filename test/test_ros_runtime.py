@@ -2498,7 +2498,11 @@ class _ReversingExecutor(concurrent.futures.ThreadPoolExecutor):
         from Python 3.9 on."""
 
 
-def test_two_commands_dispatched_back_to_back_reach_ros_in_dispatch_order():
+# A read that comes later than the publisher's failsafe timeout (300 ms) after
+# the second command, as it did on a loaded CI machine: the failsafe's zero is
+# on the topic by then.
+@pytest.mark.parametrize("read_lag_s", [0.0, 0.4])
+def test_two_commands_dispatched_back_to_back_reach_ros_in_dispatch_order(read_lag_s):
     """The frame-ordering bug, closed here and isolated from any ROS
     action's own accept/response lifecycle — see the sibling test below for
     why that isolation matters and what it does *not* cover. Two
@@ -2533,12 +2537,16 @@ def test_two_commands_dispatched_back_to_back_reach_ros_in_dispatch_order():
             await first
             await second
             wait_until(lambda: len(received) >= 2)
+            time.sleep(read_lag_s)
             return [msg.linear.x for msg in received]
         finally:
             stop_sub()
 
     xs = run(body)
-    assert xs == [1.0, 2.0]
+    # The two commands, in dispatch order. Whatever follows them can only be
+    # the failsafe's zero once the commands stopped, never a third command.
+    assert xs[:2] == [1.0, 2.0]
+    assert all(x == 0.0 for x in xs[2:]), xs
 
 
 def test_a_cancel_dispatched_right_after_an_invoke_is_not_reordered_ahead_of_it():
