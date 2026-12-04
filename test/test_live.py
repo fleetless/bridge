@@ -19,6 +19,7 @@ import logging
 import re
 import time
 import traceback
+import weakref
 
 import numpy as np
 import pytest
@@ -1395,6 +1396,87 @@ def test_an_unusable_remote_candidate_does_not_end_the_session():
     connection, lost = asyncio.run(scenario())
     assert connection.remote_candidates == []
     assert lost == []
+
+
+class _GatedConnection(_FakeConnection):
+    """`_FakeConnection`, with each `addIceCandidate` held at a gate until the
+    test opens it. The gate is kept only by a weak reference: the event loop
+    holds a task weakly too, so whatever else holds the waiting task is what
+    keeps it."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.gates = []
+
+    async def addIceCandidate(self, candidate):
+        gate = asyncio.get_running_loop().create_future()
+        self.gates.append(weakref.ref(gate))
+        await gate
+        await super().addIceCandidate(candidate)
+
+    def open_gates(self):
+        """Opens every gate still in existence; returns how many it found."""
+        opened = 0
+        for ref in self.gates:
+            gate = ref()
+            if gate is not None and not gate.done():
+                gate.set_result(None)
+                opened += 1
+        return opened
+
+
+_TRICKLED = {
+    "candidate": "candidate:1 1 udp 2130706431 10.0.0.1 42000 typ host",
+    "sdpMid": "0",
+    "sdpMLineIndex": 0,
+}
+
+
+async def _until_gated(connection):
+    for _ in range(20):
+        if connection.gates:
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("the candidate never reached the peer connection")
+
+
+def _trickled_after_the_answer(signal):
+    signal.fire("on_trickle", _TRICKLED)
+
+
+def _trickled_with_the_answer(signal):
+    # Already held by `start()` and handed over once the answer is applied.
+    pass
+
+
+CANDIDATE_SITES = [
+    pytest.param(_trickled_after_the_answer, (), id="after_the_answer"),
+    pytest.param(_trickled_with_the_answer, (_TRICKLED,), id="with_the_answer"),
+]
+
+
+@pytest.mark.parametrize("trickle, with_answer", CANDIDATE_SITES)
+def test_a_candidate_whose_add_waits_still_reaches_the_peer_connection(trickle, with_answer):
+    async def scenario():
+        connection = _GatedConnection()
+        pub, signal, _, _ = _started(
+            connection=connection, signal=_FakeSignal(trickle_with_answer=with_answer)
+        )
+        await pub.start("wss://media.example", "room-1", "tok-1")
+        trickle(signal)
+        await _until_gated(connection)
+        # Held here, so nothing but this test decides when it may finish.
+        held = [ref() for ref in connection.gates]
+        before = len(connection.remote_candidates)
+        assert connection.open_gates() == 1
+        for _ in range(5):
+            await asyncio.sleep(0)
+        del held
+        after = len(connection.remote_candidates)
+        await pub.stop()
+        return before, after
+
+    assert asyncio.run(scenario()) == (0, 1)
 
 
 # --- subscribedQualityUpdate ---------------------------------------------------
