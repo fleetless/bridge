@@ -12,8 +12,10 @@
 # serially, one ROS domain per container (run-tests.sh, ROS_DOMAIN_ID). The
 # `shards` job checks that the parts add up to the whole suite.
 #
-# **Each distribution's image is built once per run, by the `image` job**, and
-# the parts take it from the Actions cache instead of building it again each.
+# **Each distribution's image is kept in the Actions cache by the `image`
+# job**, and the parts load it from there instead of building it each. The
+# parts do not wait for that job: on a warm cache it would only add its own
+# minute to every part.
 #
 # **The packages on every pull request and every push to main, not only on
 # a release.** ci/package.sh builds all three and installs each from a
@@ -61,19 +63,26 @@ env:
   DOCKER_BUILD_RECORD_UPLOAD: false
 
 jobs:
-  # Builds each distribution's test image and leaves its layers in the
-  # Actions cache, one cache scope per distribution, for the parts and the
-  # `shards` job to load. What a layer is filed under is what it was built
-  # from -- the base image's digest, Dockerfile.dev's instructions,
-  # package.xml's bytes -- so a new `ros:<distro>` or a changed package.xml
-  # misses the cache and rebuilds from there on; nothing has to be expired by
-  # hand. A miss costs this job one ordinary build plus writing the layers
-  # out; the parts then still load, they do not build.
+  # Builds each distribution's test image and writes its layers to the
+  # Actions cache, one cache scope per distribution and ISO week, for the
+  # parts and the `shards` job to load. What a layer is filed under is what
+  # it was built from -- the base image's digest, Dockerfile.dev's
+  # instructions, package.xml's bytes -- so a new `ros:<distro>` or a changed
+  # package.xml misses the cache and rebuilds from there on. What those
+  # instructions fetch, the apt upgrade and `rosdep update`, is not part of
+  # that key; the week in the scope starts an empty cache every Monday (UTC),
+  # so it is fetched fresh at least once a week.
   #
-  # The parts run run-tests.sh unchanged: its own `docker build` meets the
-  # layers the load just put in the builder's cache and finishes without
-  # building anything. If the cache cannot be read at all, that build is an
-  # ordinary one, as slow as before and as correct.
+  # The parts start beside this job, not after it. Each loads the image from
+  # the cache; on a miss -- a new week, a changed Dockerfile.dev, an evicted
+  # entry -- each part builds the image itself, about five minutes, until
+  # this job has written the cache. A cache that cannot be written is only a
+  # warning (`ignore-error`): the image is still built, and the next run's
+  # parts build their own.
+  #
+  # The parts then run run-tests.sh unchanged: its own `docker build` meets
+  # the layers the load just put in the builder's cache and finishes without
+  # building anything.
   image:
     runs-on: ubuntu-latest
     strategy:
@@ -82,6 +91,9 @@ jobs:
         distro: [humble, jazzy, lyrical]
     steps:
       - uses: actions/checkout@v5
+      - name: the cache's week
+        id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v7
         with:
           context: .
@@ -89,11 +101,10 @@ jobs:
           build-args: ROS_DISTRO_TAG=${{ matrix.distro }}
           tags: fleetless-bridge-dev-${{ matrix.distro }}
           provenance: false
-          cache-from: type=gha,scope=test-image-${{ matrix.distro }}
-          cache-to: type=gha,mode=max,scope=test-image-${{ matrix.distro }}
+          cache-from: type=gha,scope=test-image-${{ matrix.distro }}-${{ steps.week.outputs.week }}
+          cache-to: type=gha,mode=max,ignore-error=true,scope=test-image-${{ matrix.distro }}-${{ steps.week.outputs.week }}
 
   test:
-    needs: image
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -102,7 +113,10 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v5
-      - name: load the test image from the cache
+      - name: the cache's week
+        id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - name: load the test image from the cache, or build it on a miss
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -110,7 +124,7 @@ jobs:
           build-args: ROS_DISTRO_TAG=${{ matrix.distro }}
           tags: fleetless-bridge-dev-${{ matrix.distro }}
           provenance: false
-          cache-from: type=gha,scope=test-image-${{ matrix.distro }}
+          cache-from: type=gha,scope=test-image-${{ matrix.distro }}-${{ steps.week.outputs.week }}
       - run: ./run-tests.sh --distro "${{ matrix.distro }}" --shard "${{ matrix.shard }}/$SHARD_COUNT"
 
   # The parts are cut from the test files found on every run (run-tests.sh,
@@ -130,7 +144,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - name: load the test image from the cache
+      - name: the cache's week
+        id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - name: load the test image from the cache, or build it on a miss
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -138,7 +155,7 @@ jobs:
           build-args: ROS_DISTRO_TAG=humble
           tags: fleetless-bridge-dev-humble
           provenance: false
-          cache-from: type=gha,scope=test-image-humble
+          cache-from: type=gha,scope=test-image-humble-${{ steps.week.outputs.week }}
       - name: the parts add up to the suite
         run: |
           set -euo pipefail
@@ -217,8 +234,8 @@ jobs:
           # required check as satisfied — this would report green exactly when
           # it must not. Which is why the results are read here by hand rather
           # than left to `needs:`.
-          # The parts and `shards` skip themselves when an image fails, and
-          # would read below as a suite that did not pass.
+          # `shards` skips itself when an image fails, and would read below
+          # as parts that do not add up.
           [ "$IMAGE" = success ] || { echo "the test images did not build" >&2; exit 1; }
           [ "$TEST" = success ] || { echo "the suite did not pass" >&2; exit 1; }
           # A green suite whose parts miss a file is green about less than
