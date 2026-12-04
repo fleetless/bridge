@@ -13,6 +13,7 @@ question it answers is whether aiortc 1.3.0, 1.6.0 and 1.14.0 really call
 
 No GStreamer here and no setting: the encoder is whatever the test hands over.
 """
+
 import asyncio
 import gc
 import logging
@@ -274,7 +275,9 @@ def test_a_start_after_the_encoder_was_closed_fails_and_uses_no_other_encoder():
     # no preference, no offer.
     assert getattr(second.sender, SENDER_ENCODER_ATTR) is None
     assert second.transceiver.preferences is None
-    assert not any(isinstance(event, tuple) and event[0] == "createOffer" for event in second.events)
+    assert not any(
+        isinstance(event, tuple) and event[0] == "createOffer" for event in second.events
+    )
     assert any("already closed" in line for line in logged)
 
 
@@ -283,8 +286,12 @@ def test_the_bitrate_budget_is_held_on_the_encoder_that_was_handed_over():
         encoder = _Encoder()
         connection = _SeamConnection()
         pub = _publisher(
-            _FakeSignal(), connection, _FakeTrack(),
-            encoder=encoder, bitrate_kbps=4000, bitrate_interval_s=0.01,
+            _FakeSignal(),
+            connection,
+            _FakeTrack(),
+            encoder=encoder,
+            bitrate_kbps=4000,
+            bitrate_interval_s=0.01,
         )
         await pub.start("wss://media.example", "room-1", "test-token")
         await asyncio.sleep(0.05)
@@ -330,7 +337,9 @@ def test_a_failed_join_closes_the_encoder():
     async def scenario():
         encoder = _Encoder()
         pub = _publisher(
-            _FakeSignal(fail_connect=OSError("refused")), _SeamConnection(), _FakeTrack(),
+            _FakeSignal(fail_connect=OSError("refused")),
+            _SeamConnection(),
+            _FakeTrack(),
             encoder=encoder,
         )
         with pytest.raises(LiveStartError):
@@ -346,7 +355,9 @@ def test_a_failed_publish_closes_the_encoder():
     async def scenario():
         encoder = _Encoder()
         pub = _publisher(
-            _FakeSignal(fail_offer=RuntimeError("no answer")), _SeamConnection(), _FakeTrack(),
+            _FakeSignal(fail_offer=RuntimeError("no answer")),
+            _SeamConnection(),
+            _FakeTrack(),
             encoder=encoder,
         )
         with pytest.raises(LiveStartError):
@@ -432,8 +443,11 @@ def test_the_close_wait_outlasts_the_hardware_encoder_s_own_close_of_a_running_f
     next start probed a new encoder beside it (fleetless/fleetless#1147)."""
     from fleetless_bridge import live_encoder
 
-    running = (3 * live_encoder.FRAME_TIMEOUT_S + live_encoder.STOP_TIMEOUT_S
-               + live_encoder._RECORDED_WAIT_S)
+    running = (
+        3 * live_encoder.FRAME_TIMEOUT_S
+        + live_encoder.STOP_TIMEOUT_S
+        + live_encoder._RECORDED_WAIT_S
+    )
     assert live_encoder.RUNNING_CLOSE_BOUND_S == running
     assert live.ENCODER_CLOSE_TIMEOUT_S > running
 
@@ -509,7 +523,9 @@ print("returned", entered.is_set(), round(time.monotonic() - began, 1), flush=Tr
     began = time.monotonic()
     done = subprocess.run(
         [sys.executable, "-c", script],
-        capture_output=True, text=True, timeout=30,
+        capture_output=True,
+        text=True,
+        timeout=30,
         cwd=str(pathlib.Path(__file__).resolve().parents[1]),
     )
     took = time.monotonic() - began
@@ -578,7 +594,12 @@ def test_a_close_that_finishes_after_the_wait_is_over_is_not_reported_twice(monk
             del pub
             gc.collect()  # where an unasked-for exception of a future is reported
             await asyncio.sleep(0.05)
-            return encoder.left.is_set(), handler.messages[:], reported_to_the_loop, asyncio_records.lines
+            return (
+                encoder.left.is_set(),
+                handler.messages[:],
+                reported_to_the_loop,
+                asyncio_records.lines,
+            )
         finally:
             encoder.release.set()
             watched.removeHandler(handler)
@@ -653,7 +674,9 @@ class _TestEncoder(H264Encoder):
             context.framerate = Fraction(30, 1)
             context.time_base = Fraction(1, 30)
             context.options = {
-                "profile": "baseline", "tune": "zerolatency", "preset": "ultrafast",
+                "profile": "baseline",
+                "tune": "zerolatency",
+                "preset": "ultrafast",
                 # No keyframe of the encoder's own choosing, at a change of
                 # scene or after a number of frames: the only ones are the
                 # first and the forced.
@@ -767,7 +790,11 @@ async def _loopback(body, *, encoder):
     signal = _LoopbackSignal(receiving)
     kwargs = {"encoder": encoder} if encoder is not None else {}
     pub = LivePublisher(
-        holder=holder, width=WIDTH, height=HEIGHT, fps=FPS, bitrate_kbps=1000,
+        holder=holder,
+        width=WIDTH,
+        height=HEIGHT,
+        fps=FPS,
+        bitrate_kbps=1000,
         connection_factory=connection_factory,
         signal_factory=lambda url, token, **callbacks: signal,
         **kwargs,
@@ -777,7 +804,10 @@ async def _loopback(body, *, encoder):
         sender = sending[0].getSenders()[0]
         await _until(lambda: received, 10.0, "the track on the receiving side")
         await body(
-            sender=sender, track=received[0], source=source, signal=signal,
+            sender=sender,
+            track=received[0],
+            source=source,
+            signal=signal,
             recorder=_Recorder(sender.transport),
         )
     finally:
@@ -795,9 +825,10 @@ async def _decoded_colour(track, colour, timeout=20.0):
             raise AssertionError("no decoded frame showed {}".format(colour))
         frame = await asyncio.wait_for(track.recv(), remaining)
         bgr = frame.to_ndarray(format="bgr24")
-        if bgr.shape == (HEIGHT, WIDTH, 3) and np.abs(
-            bgr.reshape(-1, 3).mean(axis=0) - np.array(colour)
-        ).max() < 16:
+        if (
+            bgr.shape == (HEIGHT, WIDTH, 3)
+            and np.abs(bgr.reshape(-1, 3).mean(axis=0) - np.array(colour)).max() < 16
+        ):
             return bgr
 
 
@@ -858,7 +889,8 @@ def test_a_keyframe_request_reaches_the_encoder_as_force_keyframe():
         before = len(encoder.calls)
         sender._send_keyframe()
         await _until(
-            lambda: any(forced for forced, _ in encoder.calls[before:]), 10.0,
+            lambda: any(forced for forced, _ in encoder.calls[before:]),
+            10.0,
             "the forced frame",
         )
         result["before"] = before
@@ -899,7 +931,8 @@ def test_the_packets_of_a_handed_encoder_keep_to_aiortc_s_packet_size(monkeypatc
     async def body(*, sender, track, source, signal, recorder):
         source.noise = True
         await _until(
-            lambda: len({timestamp for _, timestamp, _ in recorder.packets}) >= 5, 20.0,
+            lambda: len({timestamp for _, timestamp, _ in recorder.packets}) >= 5,
+            20.0,
             "a few frames of noise",
         )
         sender._send_keyframe()

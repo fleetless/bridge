@@ -6,6 +6,7 @@ against fakes, no real network or hardware. Real-device behaviour belongs
 to the end-to-end checks, which drive a real RTSP/MJPEG server and a real
 V4L2 camera; this file proves the adapters against injected doubles, the same
 role test_live.py plays for LiveKit."""
+
 import base64
 import multiprocessing as mp
 import os
@@ -120,16 +121,21 @@ def test_rtsp_adapter_construction_rejects_a_file_url():
     reading a local file forever."""
     with pytest.raises(ValueError):
         RtspSourceAdapter(
-            url="file:///etc/hostname", transport="tcp", credentials=None,
-            on_frame=lambda *a: None, on_error=lambda *a: None,
+            url="file:///etc/hostname",
+            transport="tcp",
+            credentials=None,
+            on_frame=lambda *a: None,
+            on_error=lambda *a: None,
         )
 
 
 def test_mjpeg_adapter_construction_rejects_a_file_url():
     with pytest.raises(ValueError):
         MjpegSourceAdapter(
-            url="file:///etc/hostname", credentials=None,
-            on_frame=lambda *a: None, on_error=lambda *a: None,
+            url="file:///etc/hostname",
+            credentials=None,
+            on_frame=lambda *a: None,
+            on_error=lambda *a: None,
         )
 
 
@@ -165,7 +171,9 @@ def test_validate_device_path_rejects_a_trailing_slash():
 
 def test_v4l2_adapter_construction_rejects_a_path_outside_dev():
     with pytest.raises(ValueError):
-        V4l2SourceAdapter(device="/etc/hostname", on_frame=lambda *a: None, on_error=lambda *a: None)
+        V4l2SourceAdapter(
+            device="/etc/hostname", on_frame=lambda *a: None, on_error=lambda *a: None
+        )
 
 
 def test_redact_url_strips_userinfo():
@@ -495,7 +503,9 @@ def test_v4l2_adapter_delivers_frames_from_the_worker():
 
 def test_v4l2_adapter_reports_source_unavailable_when_the_device_will_not_open():
     def factory(device):
-        return _FakeWorker(ready_error=_SourceError("source_unavailable", "could not open {}".format(device)))
+        return _FakeWorker(
+            ready_error=_SourceError("source_unavailable", "could not open {}".format(device))
+        )
 
     rec = _Recorder()
     adapter = V4l2SourceAdapter(
@@ -516,7 +526,9 @@ def test_v4l2_adapter_reports_source_unavailable_when_the_device_will_not_open()
 
 def test_v4l2_adapter_does_not_spam_the_same_error_on_every_retry():
     def factory(device):
-        return _FakeWorker(ready_error=_SourceError("source_unavailable", "could not open {}".format(device)))
+        return _FakeWorker(
+            ready_error=_SourceError("source_unavailable", "could not open {}".format(device))
+        )
 
     rec = _Recorder()
     adapter = V4l2SourceAdapter(
@@ -762,7 +774,9 @@ def test_v4l2_adapter_stop_stops_the_worker_and_joins():
     adapter.start()
     rec.wait_for_frames(1)
     adapter.stop()
-    assert workers[0].stop_calls  # _close()'s cross-thread nudge and/or _connect_and_read's own finally
+    assert workers[
+        0
+    ].stop_calls  # _close()'s cross-thread nudge and/or _connect_and_read's own finally
 
 
 # --- V4L2: F, real OS-level behaviour ----------------------
@@ -1372,8 +1386,8 @@ def test_mjpeg_stop_while_blocked_in_read_does_not_crash_and_has_real_margin():
             # "did not hang forever". 4.5s leaves headroom for scheduling
             # jitter while still proving the margin is real, not a fluke of
             # this one run.
-            assert elapsed < 4.5, "stop() took {:.3f}s — no margin under its own join timeout".format(
-                elapsed
+            assert elapsed < 4.5, (
+                "stop() took {:.3f}s — no margin under its own join timeout".format(elapsed)
             )
             stop_server()
 
@@ -1416,9 +1430,11 @@ def _socket_factory(*responses):
 
 
 _RTSP_200 = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Type: application/sdp\r\n\r\nv=0\r\n"
-_RTSP_401_BASIC = b'RTSP/1.0 401 Unauthorized\r\nCSeq: 1\r\nWWW-Authenticate: Basic realm="cam"\r\n\r\n'
+_RTSP_401_BASIC = (
+    b'RTSP/1.0 401 Unauthorized\r\nCSeq: 1\r\nWWW-Authenticate: Basic realm="cam"\r\n\r\n'
+)
 _RTSP_401_DIGEST = (
-    b'RTSP/1.0 401 Unauthorized\r\nCSeq: 1\r\n'
+    b"RTSP/1.0 401 Unauthorized\r\nCSeq: 1\r\n"
     b'WWW-Authenticate: Digest realm="cam", nonce="abc123"\r\n\r\n'
 )
 _RTSP_404 = b"RTSP/1.0 404 Not Found\r\nCSeq: 1\r\n\r\n"
@@ -1432,7 +1448,8 @@ def _rtsp_adapter(*, credentials=None, socket_factory, capture_factory=None, bac
         credentials=credentials,
         on_frame=rec.on_frame,
         on_error=rec.on_error,
-        capture_factory=capture_factory or (lambda url, transport: _FakeCapture(frame=_solid_frame())),
+        capture_factory=capture_factory
+        or (lambda url, transport: _FakeCapture(frame=_solid_frame())),
         socket_factory=socket_factory,
         backoff=backoff or _FAST_BACKOFF,
     )
@@ -1611,7 +1628,9 @@ def test_rtsp_adapter_never_logs_the_password(capfd):
 
     adapter, rec = _rtsp_adapter(
         credentials=creds,
-        socket_factory=_socket_factory(_RTSP_200),  # preflight passes; the raise is in capture_factory
+        socket_factory=_socket_factory(
+            _RTSP_200
+        ),  # preflight passes; the raise is in capture_factory
         capture_factory=capture_factory,
         backoff=_FAST_BACKOFF,
     )
@@ -1722,7 +1741,10 @@ def _rtsp_capture_factory_with_timing(index, starts, finishes, bookkeeping_lock,
     overlapped rather than only trusting a total wall-clock number."""
 
     def capture_factory(url, transport):
-        with camera_sources._ffmpeg_rtsp_transport(transport), camera_sources._suppress_native_stderr():
+        with (
+            camera_sources._ffmpeg_rtsp_transport(transport),
+            camera_sources._suppress_native_stderr(),
+        ):
             with bookkeeping_lock:
                 starts[index] = time.monotonic()
             time.sleep(delay_s)
@@ -1764,7 +1786,9 @@ def test_same_transport_rtsp_opens_now_run_genuinely_concurrently():
                 credentials=None,
                 on_frame=rec.on_frame,
                 on_error=rec.on_error,
-                capture_factory=_rtsp_capture_factory_with_timing(i, starts, finishes, bookkeeping_lock, delay_s),
+                capture_factory=_rtsp_capture_factory_with_timing(
+                    i, starts, finishes, bookkeeping_lock, delay_s
+                ),
                 socket_factory=_socket_factory(_RTSP_200),
             )
         )
@@ -1797,7 +1821,8 @@ def test_same_transport_rtsp_opens_now_run_genuinely_concurrently():
     # no pair overlaps, so this fails.
     intervals = sorted(((starts[i], finishes[i]) for i in range(n)), key=lambda pair: pair[0])
     any_overlap = any(
-        finish_a > start_b for (start_a, finish_a), (start_b, _finish_b) in zip(intervals, intervals[1:])
+        finish_a > start_b
+        for (start_a, finish_a), (start_b, _finish_b) in zip(intervals, intervals[1:])
     )
     assert any_overlap, "same-transport RTSP opens did not actually overlap -- still serialized"
 
@@ -1822,7 +1847,9 @@ def test_different_transport_rtsp_opens_still_exclude_each_other():
         credentials=None,
         on_frame=tcp_rec.on_frame,
         on_error=tcp_rec.on_error,
-        capture_factory=_rtsp_capture_factory_with_timing("tcp", starts, finishes, bookkeeping_lock, delay_s),
+        capture_factory=_rtsp_capture_factory_with_timing(
+            "tcp", starts, finishes, bookkeeping_lock, delay_s
+        ),
         socket_factory=_socket_factory(_RTSP_200),
     )
     udp_rec = _Recorder()
@@ -1832,7 +1859,9 @@ def test_different_transport_rtsp_opens_still_exclude_each_other():
         credentials=None,
         on_frame=udp_rec.on_frame,
         on_error=udp_rec.on_error,
-        capture_factory=_rtsp_capture_factory_with_timing("udp", starts, finishes, bookkeeping_lock, delay_s),
+        capture_factory=_rtsp_capture_factory_with_timing(
+            "udp", starts, finishes, bookkeeping_lock, delay_s
+        ),
         socket_factory=_socket_factory(_RTSP_200),
     )
 
@@ -1849,7 +1878,9 @@ def test_different_transport_rtsp_opens_still_exclude_each_other():
     (first_start, first_finish), (second_start, _second_finish) = sorted(
         ((starts[k], finishes[k]) for k in starts), key=lambda pair: pair[0]
     )
-    assert first_finish <= second_start, "mismatched-transport RTSP opens overlapped -- the env var race is back"
+    assert first_finish <= second_start, (
+        "mismatched-transport RTSP opens overlapped -- the env var race is back"
+    )
 
 
 def test_a_mixed_transport_fleet_keeps_same_transport_parallel_and_cross_transport_excluded():
@@ -1902,7 +1933,9 @@ def test_a_mixed_transport_fleet_keeps_same_transport_parallel_and_cross_transpo
                 on_frame=rec.on_frame,
                 on_error=rec.on_error,
                 capture_factory=arriving_together(
-                    _rtsp_capture_factory_with_timing(key, starts, finishes, bookkeeping_lock, delay_s)
+                    _rtsp_capture_factory_with_timing(
+                        key, starts, finishes, bookkeeping_lock, delay_s
+                    )
                 ),
                 socket_factory=_socket_factory(_RTSP_200),
             )
@@ -1925,7 +1958,8 @@ def test_a_mixed_transport_fleet_keeps_same_transport_parallel_and_cross_transpo
     for transport, keys in by_transport.items():
         intervals = sorted(((starts[k], finishes[k]) for k in keys), key=lambda pair: pair[0])
         assert any(
-            finish_a > start_b for (start_a, finish_a), (start_b, _fb) in zip(intervals, intervals[1:])
+            finish_a > start_b
+            for (start_a, finish_a), (start_b, _fb) in zip(intervals, intervals[1:])
         ), "{} cameras did not overlap with each other inside a mixed fleet".format(transport)
 
     # Across transports, no overlap at all -- correctness must survive
@@ -1967,12 +2001,18 @@ def test_a_healthy_rtsp_camera_can_wait_behind_several_broken_ones_at_the_full_t
     never_retry_backoff = Backoff(initial_s=60.0, max_s=60.0)
 
     def broken_capture_factory(url, transport):
-        with camera_sources._ffmpeg_rtsp_transport(transport), camera_sources._suppress_native_stderr():
+        with (
+            camera_sources._ffmpeg_rtsp_transport(transport),
+            camera_sources._suppress_native_stderr(),
+        ):
             time.sleep(delay_s)
         return _FakeCapture(opened=False)
 
     def healthy_capture_factory(url, transport):
-        with camera_sources._ffmpeg_rtsp_transport(transport), camera_sources._suppress_native_stderr():
+        with (
+            camera_sources._ffmpeg_rtsp_transport(transport),
+            camera_sources._suppress_native_stderr(),
+        ):
             result = _FakeCapture(frame=_solid_frame())
         return result
 
@@ -2009,7 +2049,9 @@ def test_a_healthy_rtsp_camera_can_wait_behind_several_broken_ones_at_the_full_t
         try:
             for adapter in broken_adapters:
                 adapter.start()
-            time.sleep(0.2)  # a real chance for all of them to be contending before the healthy one joins
+            time.sleep(
+                0.2
+            )  # a real chance for all of them to be contending before the healthy one joins
             start = time.monotonic()
             healthy_adapter.start()
             healthy_rec.wait_for_frames(1, timeout_s=n_broken * delay_s + 15.0)
@@ -2030,8 +2072,12 @@ def test_a_healthy_rtsp_camera_can_wait_behind_several_broken_ones_at_the_full_t
     # with n_broken -- the direct rebuttal of the pre-fix 20.83s/~21s
     # measurement (which was for n_broken=7 alone; n_broken=14 would have
     # been ~42s under the old design).
-    assert wait_7 <= delay_s * 3.0, "n_broken=7 healthy wait ({:.2f}s) looks linear again".format(wait_7)
-    assert wait_14 <= delay_s * 3.0, "n_broken=14 healthy wait ({:.2f}s) looks linear again".format(wait_14)
+    assert wait_7 <= delay_s * 3.0, "n_broken=7 healthy wait ({:.2f}s) looks linear again".format(
+        wait_7
+    )
+    assert wait_14 <= delay_s * 3.0, "n_broken=14 healthy wait ({:.2f}s) looks linear again".format(
+        wait_14
+    )
     # The direct non-linearity check: doubling n_broken must not come
     # anywhere near doubling the wait -- generous margin (2.5x, not 2.0x)
     # for real scheduling noise between two separate real-thread runs.
@@ -2119,8 +2165,11 @@ def test_mjpeg_adapter_hands_over_every_part_as_bytes_with_its_capture_time():
     response = _FedMjpegResponse()
     rec = _JpegRecorder()
     adapter = MjpegSourceAdapter(
-        url="http://192.0.2.1/video", credentials=None,
-        on_frame=rec.on_frame, on_error=rec.on_error, on_jpeg=rec.on_jpeg,
+        url="http://192.0.2.1/video",
+        credentials=None,
+        on_frame=rec.on_frame,
+        on_error=rec.on_error,
+        on_jpeg=rec.on_jpeg,
         opener=lambda request: response,
     )
     before_ms = int(time.time() * 1000)
@@ -2151,8 +2200,11 @@ def test_mjpeg_adapter_decodes_nothing_while_no_converted_frame_is_wanted(monkey
     response = _FedMjpegResponse()
     rec = _JpegRecorder()
     adapter = MjpegSourceAdapter(
-        url="http://192.0.2.1/video", credentials=None,
-        on_frame=rec.on_frame, on_error=rec.on_error, on_jpeg=rec.on_jpeg,
+        url="http://192.0.2.1/video",
+        credentials=None,
+        on_frame=rec.on_frame,
+        on_error=rec.on_error,
+        on_jpeg=rec.on_jpeg,
         conversion_wanted=lambda: False,
         opener=lambda request: response,
     )
@@ -2179,8 +2231,11 @@ def test_mjpeg_adapter_decodes_on_its_own_thread_once_a_frame_is_wanted(monkeypa
     response = _FedMjpegResponse()
     rec = _JpegRecorder()
     adapter = MjpegSourceAdapter(
-        url="http://192.0.2.1/video", credentials=None,
-        on_frame=rec.on_frame, on_error=rec.on_error, on_jpeg=rec.on_jpeg,
+        url="http://192.0.2.1/video",
+        credentials=None,
+        on_frame=rec.on_frame,
+        on_error=rec.on_error,
+        on_jpeg=rec.on_jpeg,
         conversion_wanted=wanted.is_set,
         opener=lambda request: response,
     )
@@ -2217,8 +2272,11 @@ def test_mjpeg_adapter_says_once_that_parts_do_not_decode_and_keeps_going(capfd)
     response = _FedMjpegResponse()
     rec = _JpegRecorder()
     adapter = MjpegSourceAdapter(
-        url="http://user:campass@192.0.2.1/video", credentials=None,
-        on_frame=rec.on_frame, on_error=rec.on_error, on_jpeg=rec.on_jpeg,
+        url="http://user:campass@192.0.2.1/video",
+        credentials=None,
+        on_frame=rec.on_frame,
+        on_error=rec.on_error,
+        on_jpeg=rec.on_jpeg,
         opener=lambda request: response,
     )
     adapter.start()
@@ -2251,8 +2309,11 @@ def test_a_failing_on_jpeg_does_not_end_the_stream(capfd):
         raise RuntimeError("http://user:campass@192.0.2.1/video")
 
     adapter = MjpegSourceAdapter(
-        url="http://192.0.2.1/video", credentials=None,
-        on_frame=rec.on_frame, on_error=rec.on_error, on_jpeg=failing,
+        url="http://192.0.2.1/video",
+        credentials=None,
+        on_frame=rec.on_frame,
+        on_error=rec.on_error,
+        on_jpeg=failing,
         opener=lambda request: response,
     )
     adapter.start()

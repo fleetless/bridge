@@ -98,6 +98,7 @@ that:
   have. A library that changes the shape no longer matches, and the ERROR
   line comes back: loud, not hidden.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -461,10 +462,7 @@ def _ice_servers_without_stun(ice_servers: Sequence[IceServer]) -> List[RTCIceSe
     """
     kept = []
     for server in ice_servers:
-        urls = [
-            url for url in server.urls
-            if not url.lower().startswith(("stun:", "stuns:"))
-        ]
+        urls = [url for url in server.urls if not url.lower().startswith(("stun:", "stuns:"))]
         if urls:
             kept.append(
                 RTCIceServer(
@@ -489,9 +487,7 @@ def _default_connection_factory(ice_servers: Sequence[IceServer]) -> RTCPeerConn
     )
 
 
-def _default_track_factory(
-    width: int, height: int, fps: int, bitrate_kbps: int
-) -> CameraTrack:
+def _default_track_factory(width: int, height: int, fps: int, bitrate_kbps: int) -> CameraTrack:
     """`bitrate_kbps` is accepted and not used here: the bitrate lives on the
     encoder, which does not exist until the sender has a frame to encode, so it
     is applied from `_hold_bitrate_budget` rather than at construction. The
@@ -524,9 +520,7 @@ def _subscribed(payload: Any) -> Optional[bool]:
             qualities.extend(codec.get("qualities") or [])
     if not qualities:
         return None
-    return any(
-        isinstance(entry, dict) and bool(entry.get("enabled")) for entry in qualities
-    )
+    return any(isinstance(entry, dict) and bool(entry.get("enabled")) for entry in qualities)
 
 
 def _h264_codec_preferences() -> List[Any]:
@@ -715,14 +709,15 @@ class LivePublisher:
             # an AttributeError instead of the state change it was called for.
             pc.on("connectionstatechange", lambda pc=pc: self._on_connection_state(pc))
 
-            track = self._track_factory(
-                self._width, self._height, self._fps, self._bitrate_kbps
-            )
+            track = self._track_factory(self._width, self._height, self._fps, self._bitrate_kbps)
             self._track = track
             self._sender = self._add_track(pc, track)
 
             published = await signal.add_track(
-                track.id, TRACK_NAME, self._width, self._height,
+                track.id,
+                TRACK_NAME,
+                self._width,
+                self._height,
                 bitrate=self._bitrate_kbps * 1000,
             )
             self._track_sid = _published_track_sid(published)
@@ -732,7 +727,9 @@ class LivePublisher:
                 await pc.setLocalDescription(offer)
             except (TransactionFailed, TransactionTimeout) as exc:
                 turn_urls = [
-                    url for server in join.ice_servers for url in server.urls
+                    url
+                    for server in join.ice_servers
+                    for url in server.urls
                     if url.lower().startswith(("turn:", "turns:"))
                 ]
                 # A TURN transaction failed, so only a `join` that named a
@@ -742,14 +739,13 @@ class LivePublisher:
                 # The server controls the reason text and the TURN URL. Keep
                 # only a safe address and a validated code in the warning.
                 sensitive = [token] + [
-                    value for server in join.ice_servers
+                    value
+                    for server in join.ice_servers
                     for value in (server.username, server.credential)
                     if value
                 ]
                 turn_url = turn_urls[0].partition("?")[0]
-                if re.fullmatch(
-                    r"turns?:[A-Za-z0-9.:\[\]-]+", turn_url, re.IGNORECASE
-                ) is None:
+                if re.fullmatch(r"turns?:[A-Za-z0-9.:\[\]-]+", turn_url, re.IGNORECASE) is None:
                     turn_url = "[redacted]"
                 if isinstance(exc, TransactionTimeout):
                     detail = "timed out"
@@ -768,8 +764,9 @@ class LivePublisher:
                         detail = "unknown TURN error"
                 for value in sensitive:
                     turn_url = turn_url.replace(value, "[redacted]")
-                log.warning("TURN gathering failed for %s (%s); retrying without TURN",
-                            turn_url, detail)
+                log.warning(
+                    "TURN gathering failed for %s (%s); retrying without TURN", turn_url, detail
+                )
                 self._pc = None
                 await pc.close()
                 # No ICE server at all: host candidates are what is left once
@@ -788,9 +785,7 @@ class LivePublisher:
             # below. The server trickles its own, which arrive through
             # `_on_remote_candidate`.
             answer_sdp = await signal.send_offer(pc.localDescription.sdp)
-            await pc.setRemoteDescription(
-                RTCSessionDescription(sdp=answer_sdp, type="answer")
-            )
+            await pc.setRemoteDescription(RTCSessionDescription(sdp=answer_sdp, type="answer"))
             self._release_early_candidates()
         except Exception as exc:  # noqa: BLE001 - reported to the caller, not raised here
             # A half-published session must not be left behind — nothing is
@@ -1167,11 +1162,17 @@ class LivePublisher:
                 if keyframe is not None:
                     keyframe()
         except Exception as exc:  # noqa: BLE001 - the session continues either way
-            log.error("Could not %s the live track: %s",
-                      "pause" if paused else "resume", type(exc).__name__)
+            log.error(
+                "Could not %s the live track: %s",
+                "pause" if paused else "resume",
+                type(exc).__name__,
+            )
             return
-        log.info("Live publish %s (subscribed layers: %s)",
-                 "paused" if paused else "resumed", "none" if paused else "at least one")
+        log.info(
+            "Live publish %s (subscribed layers: %s)",
+            "paused" if paused else "resumed",
+            "none" if paused else "at least one",
+        )
 
     async def _resume_with_held_frame(self, held: "concurrent.futures.Future") -> None:
         """Waits for the camera's held message to be converted, puts the
@@ -1220,8 +1221,9 @@ class LivePublisher:
         except Exception as exc:  # noqa: BLE001 - the resume goes ahead either way
             # The viewer then gets the camera's next message instead of the
             # one it was holding: later by one camera interval at the most.
-            log.error("Could not tell the camera that live publishing resumed: %s",
-                      type(exc).__name__)
+            log.error(
+                "Could not tell the camera that live publishing resumed: %s", type(exc).__name__
+            )
             return None
 
     def _answer_keyframe_requests_at_once(self) -> None:
@@ -1357,7 +1359,8 @@ class LivePublisher:
             log.warning(
                 "This aiortc keeps its encoder somewhere else than %s; the %d kbps "
                 "budget for this camera is not applied",
-                SENDER_ENCODER_ATTR, self._bitrate_kbps,
+                SENDER_ENCODER_ATTR,
+                self._bitrate_kbps,
             )
             return
         while True:
@@ -1379,13 +1382,17 @@ class LivePublisher:
                                 "bitrate_kbps=%d (%d bps) is outside %s's clamp "
                                 "(%d-%d bps); this camera will encode at %d bps, not "
                                 "the configured value.",
-                                self._bitrate_kbps, budget_bps, codec_name, lo, hi, applied,
+                                self._bitrate_kbps,
+                                budget_bps,
+                                codec_name,
+                                lo,
+                                hi,
+                                applied,
                             )
                 try:
                     encoder.target_bitrate = budget_bps
                 except Exception as exc:  # noqa: BLE001 - the session continues either way
-                    log.error("Could not apply the live bitrate budget: %s",
-                              type(exc).__name__)
+                    log.error("Could not apply the live bitrate budget: %s", type(exc).__name__)
                     return
             await asyncio.sleep(self._bitrate_interval_s)
 
@@ -1449,12 +1456,14 @@ _AWAIT_CHAIN_LINKS = 16
 #: `co_name` (3.10's code objects have no `co_qualname`): the transaction,
 #: the request that runs it, and the connectivity and consent checks that
 #: send one. The same four in aioice 0.7.7, 0.9.0 and 0.10.2.
-_STUN_WAITERS = frozenset({
-    ("stun.py", "run"),
-    ("ice.py", "request"),
-    ("ice.py", "check_start"),
-    ("ice.py", "query_consent"),
-})
+_STUN_WAITERS = frozenset(
+    {
+        ("stun.py", "run"),
+        ("ice.py", "request"),
+        ("ice.py", "check_start"),
+        ("ice.py", "query_consent"),
+    }
+)
 
 
 def drop_sends_after_close(loop: asyncio.AbstractEventLoop) -> Callable[..., None]:
@@ -1518,9 +1527,7 @@ def _left_by_a_closed_connection(context: Dict[str, Any]) -> Optional[str]:
     """The DEBUG line for `context` if a closed live connection left it,
     else `None`."""
     if _is_send_after_close(context):
-        return "A send on a closed live connection was dropped ({})".format(
-            _context_name(context)
-        )
+        return "A send on a closed live connection was dropped ({})".format(_context_name(context))
     if _is_abandoned_request(context):
         return "A request on a closed live connection was abandoned ({})".format(
             _context_name(context)
@@ -1609,9 +1616,9 @@ def _raised_in_datagram_sendto(exception: BaseException) -> bool:
         innermost = code
     if innermost is None:
         return False
-    return (
-        innermost.co_name == "sendto"
-        and PurePath(innermost.co_filename).parts[-2:] == ("asyncio", "selector_events.py")
+    return innermost.co_name == "sendto" and PurePath(innermost.co_filename).parts[-2:] == (
+        "asyncio",
+        "selector_events.py",
     )
 
 

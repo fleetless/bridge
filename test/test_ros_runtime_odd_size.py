@@ -7,6 +7,7 @@ H.264 as it sends it takes no odd width or height. The cloud refuses such a
 document; this is the bridge's own answer where the setting came from the
 ROS parameter, or the document from a cloud that does not know the rule.
 """
+
 import asyncio
 import logging
 
@@ -136,16 +137,22 @@ def test_a_hardware_setting_refuses_the_live_start_of_a_camera_of_odd_size(
     # Nothing was built: no publisher, no encoder, no pipeline.
     assert publishers == [] and live_publishers == {}
     assert builds == []
-    assert before == after and after[1] == {"nvenc/jetson": "nvenc/jetson cannot be built: GStreamer has no element 'nvvidconv'"}
+    assert before == after and after[1] == {
+        "nvenc/jetson": "nvenc/jetson cannot be built: GStreamer has no element 'nvvidconv'"
+    }
     assert _odd_size_warnings(warnings) == ["Camera 'front': " + _message(setting, width, height)]
 
 
 def test_a_camera_of_even_size_beside_it_starts_with_its_encoder(publishers, builds):
     async def body(rt):
-        await rt.apply_cameras(by_slug([
-            _camera_cfg("front", width=641, height=481),
-            _camera_cfg("rear", topic="/rear", width=640, height=480),
-        ]))
+        await rt.apply_cameras(
+            by_slug(
+                [
+                    _camera_cfg("front", width=641, height=481),
+                    _camera_cfg("rear", topic="/rear", width=640, height=480),
+                ]
+            )
+        )
         rt.set_live_settings(LiveSettings(max_packet_bytes=1200, encoder="nvenc"))
         await rt.start_live("front", "ws://livekit.invalid", "room", "token", "req-1")
         await rt.start_live("rear", "ws://livekit.invalid", "room", "token", "req-2")
@@ -181,17 +188,23 @@ def test_the_warning_is_logged_once_per_setting_and_size_not_per_attempt(publish
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=641, height=480)]))
         rt.set_live_settings(LiveSettings(max_packet_bytes=1200, encoder="nvenc"))
         for attempt in range(3):
-            await rt.start_live("front", "ws://livekit.invalid", "room", "token", "req-a{}".format(attempt))
+            await rt.start_live(
+                "front", "ws://livekit.invalid", "room", "token", "req-a{}".format(attempt)
+            )
         seen = [len(_odd_size_warnings(warnings))]
         # Another hardware setting: said again, once.
         rt.set_live_settings(LiveSettings(max_packet_bytes=1200, encoder="vaapi"))
         for attempt in range(2):
-            await rt.start_live("front", "ws://livekit.invalid", "room", "token", "req-b{}".format(attempt))
+            await rt.start_live(
+                "front", "ws://livekit.invalid", "room", "token", "req-b{}".format(attempt)
+            )
         seen.append(len(_odd_size_warnings(warnings)))
         # Another odd size: said again, once.
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=641, height=481)]))
         for attempt in range(2):
-            await rt.start_live("front", "ws://livekit.invalid", "room", "token", "req-c{}".format(attempt))
+            await rt.start_live(
+                "front", "ws://livekit.invalid", "room", "token", "req-c{}".format(attempt)
+            )
         seen.append(len(_odd_size_warnings(warnings)))
         states = await _drain_camera_states(rt)
         return seen, states
@@ -245,9 +258,9 @@ def test_the_snapshots_of_a_refused_camera_go_on(publishers):
     async def body(rt):
         stop_pub = _start_image_publisher("/image_raw", width=64, height=48, hz=30)
         try:
-            await rt.apply_cameras(by_slug(
-                [_camera_cfg("front", width=33, height=24, snapshot_interval_seconds=1)]
-            ))
+            await rt.apply_cameras(
+                by_slug([_camera_cfg("front", width=33, height=24, snapshot_interval_seconds=1)])
+            )
             rt.set_live_settings(LiveSettings(max_packet_bytes=1200, encoder="nvenc"))
             await rt.start_live("front", "ws://livekit.invalid", "room", "token", "req-1")
             states = await _drain_camera_states(rt)
@@ -262,7 +275,9 @@ def test_the_snapshots_of_a_refused_camera_go_on(publishers):
     assert publishers == []
 
 
-def test_a_passthrough_camera_of_odd_size_is_not_refused_here(compressed_video, publishers, warnings):
+def test_a_passthrough_camera_of_odd_size_is_not_refused_here(
+    compressed_video, publishers, warnings
+):
     """`live.encoder` does not apply to a camera whose H.264 is passed
     through: nothing encodes it. Whatever is wrong with its size is the
     passthrough's own finding (its stream must have the configured size),
@@ -273,7 +288,9 @@ def test_a_passthrough_camera_of_odd_size_is_not_refused_here(compressed_video, 
     from fleetless_bridge.ros_runtime import COMPRESSED_VIDEO_TYPE
 
     async def body(rt):
-        await rt.apply_cameras(by_slug([_h264_camera("video", type_=COMPRESSED_VIDEO_TYPE, width=641, height=481)]))
+        await rt.apply_cameras(
+            by_slug([_h264_camera("video", type_=COMPRESSED_VIDEO_TYPE, width=641, height=481)])
+        )
         rt.set_live_settings(LiveSettings(max_packet_bytes=1200, encoder="nvenc"))
         passes_through = rt._cameras["video"].passes_through
         await rt.start_live("video", "ws://livekit.invalid", "room", "token", "req-1")

@@ -10,6 +10,7 @@ advances its timers when it is asked: it starts counting on the first
 observes twelve seconds of lag and then evaluates once sees a timer that
 started at that single call and asserts the opposite of the behaviour.
 """
+
 import pytest
 
 from fleetless_bridge.link_mode import DwellTracker, LinkMode, LowBandwidthSettings, Transition
@@ -21,14 +22,22 @@ DEFAULTS = LowBandwidthSettings.resolve({}, {})
 
 
 def test_settings_resolve_yaml_over_params_over_defaults():
-    s = LowBandwidthSettings.resolve({"enter_lag_ms": 1500, "camera": "stop"}, {"enter_lag_ms": 900})
-    assert s.enter_lag_ms == 900 and s.camera == "stop" and s.exit_lag_ms == 500 and s.mode == "auto"
+    s = LowBandwidthSettings.resolve(
+        {"enter_lag_ms": 1500, "camera": "stop"}, {"enter_lag_ms": 900}
+    )
+    assert (
+        s.enter_lag_ms == 900 and s.camera == "stop" and s.exit_lag_ms == 500 and s.mode == "auto"
+    )
 
 
 def test_settings_defaults_are_the_vendored_constants():
     assert (DEFAULTS.mode, DEFAULTS.enter_lag_ms, DEFAULTS.enter_after_s) == ("auto", 2000, 10)
     assert (DEFAULTS.exit_lag_ms, DEFAULTS.exit_after_s) == (500, 60)
-    assert (DEFAULTS.datapoint_max_hz, DEFAULTS.camera, DEFAULTS.camera_bitrate_kbps) == (1, "reduce", 300)
+    assert (DEFAULTS.datapoint_max_hz, DEFAULTS.camera, DEFAULTS.camera_bitrate_kbps) == (
+        1,
+        "reduce",
+        300,
+    )
 
 
 def test_settings_refuse_a_bad_value_and_name_it():

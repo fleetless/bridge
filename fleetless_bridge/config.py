@@ -5,6 +5,7 @@ The bridge is configured through its launch file or environment
 variables: the Fleetless token binds it to exactly one robot of the
 developer's org; the cloud URL defaults to production.
 """
+
 from __future__ import annotations
 
 import os

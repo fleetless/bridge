@@ -36,6 +36,7 @@ uses on machines without an encoder chip. It proves the tool, not a chip.
 Decoding is done with PyAV, which the bridge has anyway. Nothing here needs
 a camera, a cloud or a network.
 """
+
 import argparse
 import logging
 import os
@@ -72,8 +73,14 @@ PICTURE_TOLERANCE = 20.0
 #: their mixes, and a light and a dark grey, which is where a wrong range
 #: shows.
 BARS = (
-    (200, 30, 30), (30, 200, 30), (30, 30, 200), (200, 200, 30),
-    (30, 200, 200), (200, 30, 200), (235, 235, 235), (20, 20, 20),
+    (200, 30, 30),
+    (30, 200, 30),
+    (30, 30, 200),
+    (200, 200, 30),
+    (30, 200, 200),
+    (200, 30, 200),
+    (235, 235, 235),
+    (20, 20, 20),
 )
 
 #: How far a bar's colour may be from the one that went in, per channel on a
@@ -119,7 +126,7 @@ def pattern(width, height, index):
     picture[:, :, 2] = 64
     bar = max(8, height // 10)
     top = (index * max(2, height // 40)) % max(1, height - bar)
-    picture[top:top + bar, :, 2] = 255
+    picture[top : top + bar, :, 2] = 255
     return picture
 
 
@@ -185,8 +192,13 @@ def read_sps(unit):
     `colours` is `(primaries, transfer, matrix)` or `None` when the stream
     does not say. Raises IndexError or ValueError for one it cannot read."""
     bits = _Bits(_payload(unit))
-    said = {"profile_idc": bits.u(8), "constraints": bits.u(8), "level_idc": bits.u(8),
-            "colours": None, "full_range": False}
+    said = {
+        "profile_idc": bits.u(8),
+        "constraints": bits.u(8),
+        "level_idc": bits.u(8),
+        "colours": None,
+        "full_range": False,
+    }
     bits.ue()  # seq_parameter_set_id
     if said["profile_idc"] in _PROFILES_WITH_CHROMA_INFO:
         chroma_format_idc = bits.ue()
@@ -275,7 +287,9 @@ def samples_of(frame):
     """The three planes of a decoded picture as the decoder left them:
     luma, and the two chroma planes at their own size."""
     return [
-        np.frombuffer(plane, np.uint8).reshape(-1, abs(plane.line_size))[:plane.height, :plane.width]
+        np.frombuffer(plane, np.uint8).reshape(-1, abs(plane.line_size))[
+            : plane.height, : plane.width
+        ]
         for plane in frame.planes[:3]
     ]
 
@@ -305,7 +319,11 @@ class Report:
         print(text, file=self._out, flush=True)
 
     def check(self, ok, what, detail=""):
-        self.say("  {} {}{}".format("ok  " if ok else "FAIL", what, " ({})".format(detail) if detail else ""))
+        self.say(
+            "  {} {}{}".format(
+                "ok  " if ok else "FAIL", what, " ({})".format(detail) if detail else ""
+            )
+        )
         if not ok:
             self.failed.append(what)
         return ok
@@ -320,7 +338,10 @@ def prove(chain, args, out):
     started = time.monotonic()
     try:
         pipeline = Pipeline(
-            chain, width=args.width, height=args.height, fps=args.fps,
+            chain,
+            width=args.width,
+            height=args.height,
+            fps=args.fps,
             bitrate_bps=args.bitrate_kbps * 1000,
         )
     except GstUnavailable as unavailable:
@@ -354,12 +375,16 @@ def prove(chain, args, out):
                 if NAL_IDR in types:
                     keyframes.add(index)
                     if not {NAL_SPS, NAL_PPS} <= set(types):
-                        report.check(False, "frame {}: a keyframe without SPS and PPS".format(index),
-                                     "NAL types {}".format(types))
+                        report.check(
+                            False,
+                            "frame {}: a keyframe without SPS and PPS".format(index),
+                            "NAL types {}".format(types),
+                        )
                 shown = decoder.decode(av.Packet(data))
                 if len(shown) != 1:
                     report.check(
-                        False, "frame {}: one access unit is one picture".format(index),
+                        False,
+                        "frame {}: one access unit is one picture".format(index),
                         "the decoder made {} of it; B-frames or lookahead?".format(len(shown)),
                     )
                     break
@@ -367,23 +392,36 @@ def prove(chain, args, out):
                 difference = float(np.abs(seen - picture).mean())
                 if seen.shape != picture.shape or difference > PICTURE_TOLERANCE:
                     report.check(
-                        False, "frame {}: the picture that comes out is the one that went in".format(index),
+                        False,
+                        "frame {}: the picture that comes out is the one that went in".format(
+                            index
+                        ),
                         "mean difference {:.1f} of 255, size {}x{}".format(
                             difference, seen.shape[1], seen.shape[0]
                         ),
                     )
                     break
         except ChainFailed as failed:
-            report.check(False, "frame {}: an access unit for the frame".format(len(sizes)), failed.reason)
+            report.check(
+                False, "frame {}: an access unit for the frame".format(len(sizes)), failed.reason
+            )
 
         if len(sizes) == args.frames and not report.failed:
-            report.check(True, "{} frames in, {} access units out, each decoded to its own picture".format(
-                args.frames, len(sizes)))
+            report.check(
+                True,
+                "{} frames in, {} access units out, each decoded to its own picture".format(
+                    args.frames, len(sizes)
+                ),
+            )
         if sizes:
             ordered = sorted(times)
-            report.say("  per frame: median {:.1f} ms, 95th percentile {:.1f} ms, slowest {:.1f} ms".format(
-                ordered[len(ordered) // 2] * 1000, ordered[int(len(ordered) * 0.95) - 1] * 1000,
-                ordered[-1] * 1000))
+            report.say(
+                "  per frame: median {:.1f} ms, 95th percentile {:.1f} ms, slowest {:.1f} ms".format(
+                    ordered[len(ordered) // 2] * 1000,
+                    ordered[int(len(ordered) * 0.95) - 1] * 1000,
+                    ordered[-1] * 1000,
+                )
+            )
             report.check(0 in keyframes, "the first frame is a keyframe")
             report.check(
                 forced <= keyframes or len(sizes) < args.frames,
@@ -391,18 +429,30 @@ def prove(chain, args, out):
                 "asked at {}, got {}".format(sorted(forced), sorted(keyframes)),
             )
             unasked = keyframes - forced - {0}
-            report.check(not unasked, "no keyframe nobody asked for",
-                         "at {}".format(sorted(unasked)) if unasked else "")
+            report.check(
+                not unasked,
+                "no keyframe nobody asked for",
+                "at {}".format(sorted(unasked)) if unasked else "",
+            )
 
         sps = sps_of(first_unit)
         if sps is not None:
             name, fits = profile_of(sps)
-            report.say("  the stream is H.264 {} (profile_idc {}, constraint flags 0x{:02x}), "
-                       "level {}.{}".format(name, sps["profile_idc"], sps["constraints"],
-                                            sps["level_idc"] // 10, sps["level_idc"] % 10))
+            report.say(
+                "  the stream is H.264 {} (profile_idc {}, constraint flags 0x{:02x}), "
+                "level {}.{}".format(
+                    name,
+                    sps["profile_idc"],
+                    sps["constraints"],
+                    sps["level_idc"] // 10,
+                    sps["level_idc"] % 10,
+                )
+            )
             if not fits:
-                report.say("  note: a live session is offered as baseline. A viewer that holds "
-                           "the stream to its offer may not show this one; say so in a report")
+                report.say(
+                    "  note: a live session is offered as baseline. A viewer that holds "
+                    "the stream to its offer may not show this one; say so in a report"
+                )
         index = args.frames
         if len(sizes) == args.frames and not report.failed:
             index = _prove_colours(pipeline, decoder, sps, args, report, index)
@@ -434,16 +484,28 @@ def _prove_colours(pipeline, decoder, sps, args, report, index):
         return index
     matrix = sps["colours"][2] if sps["colours"] is not None else 2
     if matrix == 2:  # unspecified, said or implied
-        report.say("  the stream does not name its colours; a viewer assumes, as it does "
-                   "for the software encoder. Converted here as what was pushed, BT.601")
+        report.say(
+            "  the stream does not name its colours; a viewer assumes, as it does "
+            "for the software encoder. Converted here as what was pushed, BT.601"
+        )
         matrix = PUSHED_MATRIX
     elif matrix in MATRICES:
-        report.say("  the stream names its colours: matrix {} ({}), primaries {}, transfer {}, "
-                   "{} range".format(matrix, MATRICES[matrix][0], sps["colours"][0],
-                                     sps["colours"][1], "full" if sps["full_range"] else "limited"))
+        report.say(
+            "  the stream names its colours: matrix {} ({}), primaries {}, transfer {}, "
+            "{} range".format(
+                matrix,
+                MATRICES[matrix][0],
+                sps["colours"][0],
+                sps["colours"][1],
+                "full" if sps["full_range"] else "limited",
+            )
+        )
     else:
-        report.check(False, what, "the stream names matrix {}, which this tool cannot convert "
-                                  "by".format(matrix))
+        report.check(
+            False,
+            what,
+            "the stream names matrix {}, which this tool cannot convert by".format(matrix),
+        )
         return index
 
     picture, edges = bars(args.width, args.height)
@@ -458,8 +520,13 @@ def _prove_colours(pipeline, decoder, sps, args, report, index):
         report.check(False, what, failed.reason)
         return index
     if shown is None or shown.format.name not in ("yuv420p", "yuvj420p"):
-        report.check(False, what, "the decoder made {} of the bars".format(
-            "no picture" if shown is None else shown.format.name))
+        report.check(
+            False,
+            what,
+            "the decoder made {} of the bars".format(
+                "no picture" if shown is None else shown.format.name
+            ),
+        )
         return index
 
     luma, blue, red = samples_of(shown)
@@ -471,15 +538,20 @@ def _prove_colours(pipeline, decoder, sps, args, report, index):
         columns = slice(left + inset, max(left + inset + 1, right - inset))
         half_columns = slice(columns.start // 2, max(columns.start // 2 + 1, columns.stop // 2))
         seen = as_a_viewer_shows_it(
-            float(luma[rows, columns].mean()), float(blue[half_rows, half_columns].mean()),
-            float(red[half_rows, half_columns].mean()), matrix, sps["full_range"],
+            float(luma[rows, columns].mean()),
+            float(blue[half_rows, half_columns].mean()),
+            float(red[half_rows, half_columns].mean()),
+            matrix,
+            sps["full_range"],
         )
         off = max(abs(was - now) for was, now in zip(colour, seen))
         if off > worst:
             worst, worst_bar = off, (colour, tuple(int(round(channel)) for channel in seen))
     report.check(
-        worst <= COLOUR_TOLERANCE, what,
-        "the bar that went in as {} is shown as {}".format(*worst_bar) if worst > COLOUR_TOLERANCE
+        worst <= COLOUR_TOLERANCE,
+        what,
+        "the bar that went in as {} is shown as {}".format(*worst_bar)
+        if worst > COLOUR_TOLERANCE
         else "worst channel of a bar {:.1f} of 255 off".format(worst),
     )
     return index
@@ -510,7 +582,7 @@ def _prove_bitrate(pipeline, args, report, index):
             sizes.append(len(data))
             index += 1
         # The second half, once the rate control has followed.
-        return sum(sizes[settle // 2:]) * 8 * args.fps / (settle - settle // 2)
+        return sum(sizes[settle // 2 :]) * 8 * args.fps / (settle - settle // 2)
 
     target = args.bitrate_kbps * 1000
     try:
@@ -520,17 +592,25 @@ def _prove_bitrate(pipeline, args, report, index):
     except ChainFailed as failed:
         report.check(False, "the bitrate follows the target", failed.reason)
         return
-    report.say("  measured: {:.0f} kbps at {} kbps, {:.0f} kbps at {} kbps, {:.0f} kbps back at {} kbps".format(
-        high / 1000, target // 1000, low / 1000, target // 4000, back / 1000, target // 1000))
-    report.check(low < 0.6 * high and low < 0.6 * back, "the bitrate follows the target",
-                 "a quarter of the target should be well under it")
+    report.say(
+        "  measured: {:.0f} kbps at {} kbps, {:.0f} kbps at {} kbps, {:.0f} kbps back at {} kbps".format(
+            high / 1000, target // 1000, low / 1000, target // 4000, back / 1000, target // 1000
+        )
+    )
+    report.check(
+        low < 0.6 * high and low < 0.6 * back,
+        "the bitrate follows the target",
+        "a quarter of the target should be well under it",
+    )
     # What a passing line says must not read like the failure: the detail
     # is printed either way.
     in_unit = target / BITRATE_UNIT_FACTOR <= high <= target * BITRATE_UNIT_FACTOR
     said = "{:.0f} kbps at a target of {} kbps".format(high / 1000, target // 1000)
     if not in_unit:
-        said += (" is more than a factor of {} off; a chain that takes bits for kilobits "
-                 "is a thousand off".format(BITRATE_UNIT_FACTOR))
+        said += (
+            " is more than a factor of {} off; a chain that takes bits for kilobits "
+            "is a thousand off".format(BITRATE_UNIT_FACTOR)
+        )
     report.check(in_unit, "the bitrate is in the target's unit", said)
 
 
@@ -547,8 +627,12 @@ def what_the_bridge_would_do(backend, chains, args, out):
         )
         chain = encoder.chain
         if chain is not None:
-            print("  encodes with {} ({} RTP payloads for the first frame)".format(
-                chain.name, len(payloads)), file=out)
+            print(
+                "  encodes with {} ({} RTP payloads for the first frame)".format(
+                    chain.name, len(payloads)
+                ),
+                file=out,
+            )
         else:
             print("  falls back to software H.264, with the warning above", file=out)
         return chain
@@ -559,17 +643,21 @@ def what_the_bridge_would_do(backend, chains, args, out):
 def main(argv=None, out=None):
     out = out if out is not None else sys.stdout
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--backend", required=True,
-                        choices=["auto", "nvenc", "vaapi", "v4l2", "stand-in"],
-                        help="the value of live.encoder to prove, or stand-in for the software element")
+    parser.add_argument(
+        "--backend",
+        required=True,
+        choices=["auto", "nvenc", "vaapi", "v4l2", "stand-in"],
+        help="the value of live.encoder to prove, or stand-in for the software element",
+    )
     parser.add_argument("--chain", help="only this chain of the backend, by its name")
     parser.add_argument("--width", type=int, default=1024)
     parser.add_argument("--height", type=int, default=768)
     parser.add_argument("--fps", type=int, default=15)
     parser.add_argument("--frames", type=int, default=90)
     parser.add_argument("--bitrate-kbps", type=int, default=2000)
-    parser.add_argument("--keyframe-every", type=int, default=30,
-                        help="ask for a keyframe at every such frame")
+    parser.add_argument(
+        "--keyframe-every", type=int, default=30, help="ask for a keyframe at every such frame"
+    )
     args = parser.parse_args(argv)
     if args.width % 2 or args.height % 2:
         parser.error("width and height have to be even")
@@ -597,14 +685,20 @@ def main(argv=None, out=None):
 
 
 def _run(args, chains, out):
-    print("encoder proof: backend {}, {}x{} at {} fps, {} kbps, {} frames".format(
-        args.backend, args.width, args.height, args.fps, args.bitrate_kbps, args.frames), file=out)
+    print(
+        "encoder proof: backend {}, {}x{} at {} fps, {} kbps, {} frames".format(
+            args.backend, args.width, args.height, args.fps, args.bitrate_kbps, args.frames
+        ),
+        file=out,
+    )
     try:
         Gst, _ = live_encoder._load_gst()
         print("GStreamer {}".format(".".join(str(part) for part in Gst.version()[:3])), file=out)
     except GstUnavailable as unavailable:
         print(unavailable.reason, file=out)
-        print("\nVERDICT: no chain of {} can be built on this machine".format(args.backend), file=out)
+        print(
+            "\nVERDICT: no chain of {} can be built on this machine".format(args.backend), file=out
+        )
         return 2
 
     results = {chain.name: prove(chain, args, out) for chain in chains}

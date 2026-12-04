@@ -19,6 +19,7 @@ stopped, placed by what the bridge has done so far. For a run by hand,
 `FLEETLESS_EARLY_STOP_MOMENTS=40` asks for forty instead, evenly over the
 bridge's first five seconds; `./run-tests.sh` passes the variable on.
 """
+
 import asyncio
 import logging
 import os
@@ -222,8 +223,11 @@ class _Stop:
             found.append(
                 "still running {:.2f} s after the signal, {:.2f} s of it its own ({:.0f} s "
                 "allowed), `{}` {}".format(
-                    self.waited_s, self.waited_s - self.kept_off_a_core_s, STOP_WITHIN_S,
-                    _IT_STOPPED, "logged" if _IT_STOPPED in self.output else "not logged",
+                    self.waited_s,
+                    self.waited_s - self.kept_off_a_core_s,
+                    STOP_WITHIN_S,
+                    _IT_STOPPED,
+                    "logged" if _IT_STOPPED in self.output else "not logged",
                 )
             )
         elif self.exit_code != 0:
@@ -278,7 +282,8 @@ def _error_lines(output: str) -> List[str]:
     return [
         line
         for line in output.splitlines()
-        if len(line.split()) > 2 and _level(line.split()[2]) >= logging.ERROR
+        if len(line.split()) > 2
+        and _level(line.split()[2]) >= logging.ERROR
         and not _FAILSAFE_SELF_TEST_VERDICT.search(line)
     ]
 
@@ -594,8 +599,13 @@ def _run_with(what: str, *, at: str, tmp_path, sigint_ignored: bool = False):
 
 @pytest.mark.parametrize(
     "seam",
-    ["in-the-logging-setup", "during-the-imports", "before-ros", "before-the-node",
-     "before-the-loop"],
+    [
+        "in-the-logging-setup",
+        "during-the-imports",
+        "before-ros",
+        "before-the-node",
+        "before-the-loop",
+    ],
 )
 @pytest.mark.parametrize(
     "signal_name, sigint_ignored",

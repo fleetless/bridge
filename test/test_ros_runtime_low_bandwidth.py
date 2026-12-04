@@ -8,6 +8,7 @@ answer — that `ros2 param set` reaches the validator, that a refused value
 stays unset, and that a capped sample lands in the backlog rather than
 nowhere.
 """
+
 import asyncio
 import json
 import time
@@ -80,8 +81,20 @@ class _LivePublisher:
 
     paused = False
 
-    def __init__(self, *, holder, width, height, fps, bitrate_kbps, on_lost=None,
-                 slug=None, received_s=None, on_resume=None, encoder=None):
+    def __init__(
+        self,
+        *,
+        holder,
+        width,
+        height,
+        fps,
+        bitrate_kbps,
+        on_lost=None,
+        slug=None,
+        received_s=None,
+        on_resume=None,
+        encoder=None,
+    ):
         self.bitrate_kbps = bitrate_kbps
         self.on_lost = on_lost
         self.start_calls = []
@@ -312,10 +325,17 @@ def test_the_record_stays_within_the_configured_rate_while_the_mode_holds():
     the link the mode exists to spare can afford."""
 
     async def body(rt):
-        await rt.apply_config(by_slug([
-            _dp("capped", rate_throttle_hz=6,
-                retention=RetentionConfig(enabled=True, max_buffer_values=500)),
-        ]))
+        await rt.apply_config(
+            by_slug(
+                [
+                    _dp(
+                        "capped",
+                        rate_throttle_hz=6,
+                        retention=RetentionConfig(enabled=True, max_buffer_values=500),
+                    ),
+                ]
+            )
+        )
         await asyncio.sleep(0.3)
         await rt.set_low_bandwidth(True, _settings(datapoint_max_hz=5))
         elapsed = _publish_for(3.0)
@@ -384,9 +404,13 @@ def test_capped_samples_go_to_the_backlog_when_retention_is_enabled():
     link recovers."""
 
     async def body(rt):
-        await rt.apply_config(by_slug([
-            _dp("buffered", retention=RetentionConfig(enabled=True, max_buffer_values=50)),
-        ]))
+        await rt.apply_config(
+            by_slug(
+                [
+                    _dp("buffered", retention=RetentionConfig(enabled=True, max_buffer_values=50)),
+                ]
+            )
+        )
         await asyncio.sleep(0.3)
         await rt.set_low_bandwidth(True, _settings(datapoint_max_hz=1))
         node = _publish(6)
@@ -452,7 +476,8 @@ def test_stop_ends_running_streams_and_says_why():
     assert len(states) == 1
     assert states[0].publishing is False
     assert states[0].error == (
-        "low_bandwidth", "Live video stopped: the bridge entered low-bandwidth mode."
+        "low_bandwidth",
+        "Live video stopped: the bridge entered low-bandwidth mode.",
     )
     assert states[0].cause == "live_lost"
 
@@ -599,8 +624,7 @@ def test_setting_the_mode_before_start_is_not_an_error():
 # --- the composition, simulated ---------------------------------------------
 
 
-def _simulate(source_hz, configured_hz, ceiling_hz, seconds=60.0,
-              cap_policy=AverageHzPolicy):
+def _simulate(source_hz, configured_hz, ceiling_hz, seconds=60.0, cap_policy=AverageHzPolicy):
     """`_on_message`'s rate decision, driven by a float clock instead of a
     ROS graph: the real policy objects, the real order, no timing.
 
@@ -758,7 +782,9 @@ def test_refusal_details_read_the_three_numbers_when_they_are_all_there():
 
     body = {"details": {"store_bytes": 1000, "used_bytes": 900, "size_bytes": 200}}
     assert RosRuntime._store_refusal_details(_FakeHTTPError(body)) == {
-        "store_bytes": 1000, "used_bytes": 900, "size_bytes": 200,
+        "store_bytes": 1000,
+        "used_bytes": 900,
+        "size_bytes": 200,
     }
 
 
@@ -811,7 +837,13 @@ def test_the_urdf_upload_path_classifies_a_refusal_the_same_way():
     )
     try:
         result = RosRuntime._upload_asset_bytes(
-            url, "tok", "sync-1", "urdf", "robot_description", "text/xml", b"<robot/>",
+            url,
+            "tok",
+            "sync-1",
+            "urdf",
+            "robot_description",
+            "text/xml",
+            b"<robot/>",
         )
     finally:
         stop()
@@ -826,7 +858,13 @@ def test_a_bare_refusal_on_the_urdf_path_carries_no_invented_numbers():
     url, stop = _refusing_server(413, None)
     try:
         result = RosRuntime._upload_asset_bytes(
-            url, "tok", "sync-1", "urdf", "robot_description", "text/xml", b"<robot/>",
+            url,
+            "tok",
+            "sync-1",
+            "urdf",
+            "robot_description",
+            "text/xml",
+            b"<robot/>",
         )
     finally:
         stop()
@@ -871,11 +909,14 @@ def _refusal_messages(fn):
 def test_file_too_large_logs_the_size_and_the_limit_and_carries_no_details():
     from fleetless_bridge.ros_runtime import RosRuntime
 
-    exc = _FakeRefusal(413, {
-        "code": "file_too_large",
-        "message": "This file is 1.4 GB. One file can be at most 1 GB.",
-        "details": {"max_bytes": 1000000000, "size_bytes": 1400000000},
-    })
+    exc = _FakeRefusal(
+        413,
+        {
+            "code": "file_too_large",
+            "message": "This file is 1.4 GB. One file can be at most 1 GB.",
+            "details": {"max_bytes": 1000000000, "size_bytes": 1400000000},
+        },
+    )
     result, messages = _refusal_messages(lambda: RosRuntime._refused("package://arm/huge.stl", exc))
     assert (result.ok, result.refused, result.details) == (False, True, None)
     assert result.file_limit == {"max_bytes": 1000000000, "size_bytes": 1400000000}
@@ -888,7 +929,9 @@ def test_file_too_large_logs_the_size_and_the_limit_and_carries_no_details():
 def test_file_too_large_without_a_size_logs_the_limit_only():
     from fleetless_bridge.ros_runtime import RosRuntime
 
-    exc = _FakeRefusal(413, {"code": "file_too_large", "details": {"max_bytes": 1000000000, "size_bytes": None}})
+    exc = _FakeRefusal(
+        413, {"code": "file_too_large", "details": {"max_bytes": 1000000000, "size_bytes": None}}
+    )
     result, messages = _refusal_messages(lambda: RosRuntime._refused("robot_description", exc))
     assert (result.ok, result.refused, result.details) == (False, True, None)
     assert result.file_limit == {"max_bytes": 1000000000, "size_bytes": None}
@@ -902,7 +945,9 @@ def test_file_too_large_without_a_size_logs_the_limit_only():
 def test_file_too_large_with_an_unreadable_limit_falls_back_to_the_bare_413_sentence(max_bytes):
     from fleetless_bridge.ros_runtime import RosRuntime
 
-    exc = _FakeRefusal(413, {"code": "file_too_large", "details": {"max_bytes": max_bytes, "size_bytes": 5}})
+    exc = _FakeRefusal(
+        413, {"code": "file_too_large", "details": {"max_bytes": max_bytes, "size_bytes": 5}}
+    )
     result, messages = _refusal_messages(lambda: RosRuntime._refused("x", exc))
     assert (result.ok, result.refused, result.details) == (False, True, None)
     assert result.file_limit is None
@@ -915,10 +960,13 @@ def test_file_too_large_with_an_unreadable_limit_falls_back_to_the_bare_413_sent
 def test_file_too_large_accepts_the_contract_maximum_with_unknown_size():
     from fleetless_bridge.ros_runtime import RosRuntime
 
-    exc = _FakeRefusal(413, {
-        "code": "file_too_large",
-        "details": {"max_bytes": 9007199254740991, "size_bytes": None},
-    })
+    exc = _FakeRefusal(
+        413,
+        {
+            "code": "file_too_large",
+            "details": {"max_bytes": 9007199254740991, "size_bytes": None},
+        },
+    )
     result = RosRuntime._refused("x", exc)
     assert result.file_limit == {"max_bytes": 9007199254740991, "size_bytes": None}
 
@@ -926,10 +974,13 @@ def test_file_too_large_accepts_the_contract_maximum_with_unknown_size():
 def test_file_too_large_treats_a_size_beyond_the_contract_range_as_unknown():
     from fleetless_bridge.ros_runtime import RosRuntime
 
-    exc = _FakeRefusal(413, {
-        "code": "file_too_large",
-        "details": {"max_bytes": 1000000000, "size_bytes": 9007199254740992},
-    })
+    exc = _FakeRefusal(
+        413,
+        {
+            "code": "file_too_large",
+            "details": {"max_bytes": 1000000000, "size_bytes": 9007199254740992},
+        },
+    )
     result = RosRuntime._refused("x", exc)
     assert result.file_limit == {"max_bytes": 1000000000, "size_bytes": None}
 
@@ -939,26 +990,34 @@ def test_file_too_large_treats_a_size_beyond_the_contract_range_as_unknown():
     [
         (9007199254740991, None, {"max_bytes": 9007199254740991, "size_bytes": None}),
         (9007199254740992, None, None),
-        (1000000000, 9007199254740991,
-         {"max_bytes": 1000000000, "size_bytes": 9007199254740991}),
-        (1000000000, 9007199254740992,
-         {"max_bytes": 1000000000, "size_bytes": None}),
+        (1000000000, 9007199254740991, {"max_bytes": 1000000000, "size_bytes": 9007199254740991}),
+        (1000000000, 9007199254740992, {"max_bytes": 1000000000, "size_bytes": None}),
     ],
 )
 def test_file_limit_progress_frame_obeys_the_vendored_outgoing_schema(
-    max_bytes, size_bytes, expected_file_limit,
+    max_bytes,
+    size_bytes,
+    expected_file_limit,
 ):
     from fleetless_bridge.ros_runtime import RosRuntime, _upload_failure
 
-    refusal = _FakeRefusal(413, {
-        "code": "file_too_large",
-        "details": {"max_bytes": max_bytes, "size_bytes": size_bytes},
-    })
+    refusal = _FakeRefusal(
+        413,
+        {
+            "code": "file_too_large",
+            "details": {"max_bytes": max_bytes, "size_bytes": size_bytes},
+        },
+    )
     failure = _upload_failure(RosRuntime._refused("package://arm/huge.stl", refusal))
-    payload = json.loads(bridge_asset_progress_message(
-        "3f1e9a2c-6d4b-4f0a-9c8e-1b2a3c4d5e6f", 0, 1,
-        [("package://arm/huge.stl", *failure)], "finished",
-    ))
+    payload = json.loads(
+        bridge_asset_progress_message(
+            "3f1e9a2c-6d4b-4f0a-9c8e-1b2a3c4d5e6f",
+            0,
+            1,
+            [("package://arm/huge.stl", *failure)],
+            "finished",
+        )
+    )
 
     validate_frame("bridge-asset-progress", payload)
     failed = payload["failed"][0]
@@ -985,7 +1044,9 @@ def test_a_bare_413_keeps_the_old_sentence():
 def test_a_409_store_refusal_keeps_its_three_numbers():
     from fleetless_bridge.ros_runtime import RosRuntime
 
-    exc = _FakeRefusal(409, {"details": {"store_bytes": 1000, "used_bytes": 999, "size_bytes": 200}})
+    exc = _FakeRefusal(
+        409, {"details": {"store_bytes": 1000, "used_bytes": 999, "size_bytes": 200}}
+    )
     result, messages = _refusal_messages(lambda: RosRuntime._refused("x", exc))
     assert result.details == {"store_bytes": 1000, "used_bytes": 999, "size_bytes": 200}
     assert result.file_limit is None
@@ -998,11 +1059,18 @@ def test_the_urdf_upload_path_reports_file_too_large_as_a_refusal():
     from fleetless_bridge.ros_runtime import RosRuntime
 
     url, stop = _refusing_server(
-        413, {"code": "file_too_large", "details": {"max_bytes": 1000000000, "size_bytes": 1400000000}}
+        413,
+        {"code": "file_too_large", "details": {"max_bytes": 1000000000, "size_bytes": 1400000000}},
     )
     try:
         result = RosRuntime._upload_asset_bytes(
-            url, "tok", "sync-1", "urdf", "robot_description", "text/xml", b"<robot/>",
+            url,
+            "tok",
+            "sync-1",
+            "urdf",
+            "robot_description",
+            "text/xml",
+            b"<robot/>",
         )
     finally:
         stop()
@@ -1010,12 +1078,18 @@ def test_the_urdf_upload_path_reports_file_too_large_as_a_refusal():
     assert result.file_limit == {"max_bytes": 1000000000, "size_bytes": 1400000000}
 
 
-@pytest.mark.parametrize("body", [
-    b"{not-json",
-    {"code": "quota_exceeded", "details": {"max_bytes": 1000, "size_bytes": 2000}},
-    {"code": "file_too_large", "details": {"max_bytes": 1000, "size_bytes": 2000},
-     "padding": "x" * (64 * 1024)},
-])
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"{not-json",
+        {"code": "quota_exceeded", "details": {"max_bytes": 1000, "size_bytes": 2000}},
+        {
+            "code": "file_too_large",
+            "details": {"max_bytes": 1000, "size_bytes": 2000},
+            "padding": "x" * (64 * 1024),
+        },
+    ],
+)
 def test_unreadable_413_never_exposes_file_limit(body):
     from fleetless_bridge.ros_runtime import RosRuntime
 

@@ -76,11 +76,15 @@ def test_the_cut_keeps_as_many_as_fit():
         if moved:
             bigger = type_definitions_message("r3", definitions[: kept + 1], moved[1:])
             assert len(bigger.encode("utf-8")) > budget
-        assert [d["name"] for d in answer["definitions"]] + moved == [d["name"] for d in definitions]
+        assert [d["name"] for d in answer["definitions"]] + moved == [
+            d["name"] for d in definitions
+        ]
 
 
 def test_a_definition_that_does_not_fit_alone_is_unresolved():
-    payload, moved = fit_type_definitions_message("r4", [_definition("pkg/msg/Huge", 500)], [], 2_000)
+    payload, moved = fit_type_definitions_message(
+        "r4", [_definition("pkg/msg/Huge", 500)], [], 2_000
+    )
     assert moved == ["pkg/msg/Huge"]
     assert json.loads(payload) == {
         "type": "type_definitions",

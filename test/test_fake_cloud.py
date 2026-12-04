@@ -3,6 +3,7 @@
 never vanish into the server task. Reproduces the masking that cost a day
 of debugging — a test passed while its assertion never ran; see
 fake_cloud.py's __aexit__ docstring."""
+
 import asyncio
 
 import aiohttp

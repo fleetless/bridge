@@ -24,6 +24,7 @@ Three independent concerns live here:
     `datapoint_max_hz`. A minimum gap applied to an already-thinned stream
     lands at half the rate it was given.
 """
+
 from __future__ import annotations
 
 import base64

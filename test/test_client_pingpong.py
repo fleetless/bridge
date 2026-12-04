@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The RTT probe: the cloud pings, the bridge echoes, the cloud gets latency."""
+
 import asyncio
 
 from fake_cloud import ROBOT_ID, FakeCloud, accepts, pings

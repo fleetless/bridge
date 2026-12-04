@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """ROS graph snapshots and type field trees, against a real spinning node."""
+
 import time
 
 from example_interfaces.action import Fibonacci
@@ -90,7 +91,12 @@ def test_resolve_types_resolves_a_service_into_request_and_response_trees():
     # a missing key or a resolution failure.
     assert definition["request"] == []
     response = {f["name"]: f for f in definition["response"]}
-    assert response["success"] == {"name": "success", "type": "boolean", "array": False, "fields": None}
+    assert response["success"] == {
+        "name": "success",
+        "type": "boolean",
+        "array": False,
+        "fields": None,
+    }
     assert response["message"]["type"] == "string"
 
 

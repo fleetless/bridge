@@ -55,6 +55,7 @@ No log line here carries a camera URL, a credential or a token: nothing in
 this module ever holds one. What GStreamer says about a failure is logged as
 it says it; that is element names, device paths and negotiation errors.
 """
+
 from __future__ import annotations
 
 import ctypes
@@ -499,9 +500,7 @@ def _load_plugins(Gst: Any, chain: Chain, load: _PluginLoad) -> None:
         with _gst_lock:
             # A load nobody waited for to the end stays, with what it found:
             # a later call answers from it at once.
-            if _loading.get(chain) is load and (
-                load.error is None or load.given_up_after is None
-            ):
+            if _loading.get(chain) is load and (load.error is None or load.given_up_after is None):
                 del _loading[chain]
             if load.error is None:
                 _loaded_chains.add(chain)
@@ -558,7 +557,9 @@ def _round_up(value: int, multiple: int) -> int:
     return -(-value // multiple) * multiple
 
 
-def gst_i420_layout(width: int, height: int) -> Tuple[Tuple[int, int, int], Tuple[int, int, int], int]:
+def gst_i420_layout(
+    width: int, height: int
+) -> Tuple[Tuple[int, int, int], Tuple[int, int, int], int]:
     """`(strides, offsets, size)` of an I420 picture in a GStreamer buffer
     that carries no layout of its own.
 
@@ -595,9 +596,9 @@ def i420_for_gst(picture: "av.VideoFrame") -> bytes:
     for plane, stride, offset in zip(picture.planes, strides, offsets):
         # libav pads its rows too, to a width of its own choosing.
         rows = np.frombuffer(plane, np.uint8).reshape(-1, abs(plane.line_size))
-        packed[offset:offset + stride * plane.height].reshape(plane.height, stride)[
-            :, :plane.width
-        ] = rows[:plane.height, :plane.width]
+        packed[offset : offset + stride * plane.height].reshape(plane.height, stride)[
+            :, : plane.width
+        ] = rows[: plane.height, : plane.width]
     return packed.tobytes()
 
 
@@ -657,7 +658,9 @@ class Pipeline:
         try:
             pipeline = Gst.parse_launch(launch)
         except Exception as exc:  # noqa: BLE001 - GLib.Error, by whatever name this PyGObject gives it
-            raise ChainFailed("the pipeline could not be built ({})".format(_message(exc))) from None
+            raise ChainFailed(
+                "the pipeline could not be built ({})".format(_message(exc))
+            ) from None
         self._pipeline = pipeline
         try:
             self._src = pipeline.get_by_name("src")
@@ -1141,7 +1144,8 @@ class HardwareH264Encoder(H264Encoder):
             log.warning(
                 "live.encoder=%s: the encoder failed unexpectedly (%s). The rest of this "
                 "session is encoded in software H.264.",
-                self._backend, type(exc).__name__,
+                self._backend,
+                type(exc).__name__,
             )
             try:
                 return self._software_units(frame, True)
@@ -1153,7 +1157,8 @@ class HardwareH264Encoder(H264Encoder):
             log.error(
                 "live.encoder=%s: software H.264 could not encode a frame (%s). Frames "
                 "are dropped until one can be encoded.",
-                self._backend, type(exc).__name__,
+                self._backend,
+                type(exc).__name__,
             )
         return []
 
@@ -1193,7 +1198,9 @@ class HardwareH264Encoder(H264Encoder):
             log.warning(
                 "live.encoder=%s: %s stopped working (%s). The rest of this session "
                 "is encoded in software H.264.",
-                self._backend, pipeline.chain.name, _reason(exc),
+                self._backend,
+                pipeline.chain.name,
+                _reason(exc),
             )
             return self._software_units(frame, True)
         return self._nal_units(data)
@@ -1255,7 +1262,8 @@ class HardwareH264Encoder(H264Encoder):
             "encoded in software H.264. Until live.encoder changes or the bridge restarts, "
             "a chain that cannot be built is not tried again, and one that did not encode "
             "a picture is not tried again for pictures of that size.",
-            self._backend, "; ".join(failures) or "no chain is defined for it",
+            self._backend,
+            "; ".join(failures) or "no chain is defined for it",
         )
         return None
 
@@ -1264,7 +1272,8 @@ class HardwareH264Encoder(H264Encoder):
         """The NAL units of one access unit, without the delimiter some
         encoders put in front: it carries nothing a WebRTC receiver uses."""
         return [
-            unit for unit in cls._split_bitstream(data)
+            unit
+            for unit in cls._split_bitstream(data)
             if unit and unit[0] & 0x1F != _NAL_ACCESS_UNIT_DELIMITER
         ]
 
@@ -1371,7 +1380,8 @@ class HardwareH264Encoder(H264Encoder):
                 log.warning(
                     "live.encoder=%s: %s. A thread of its pipeline is left behind, and the "
                     "chain is not built again until live.encoder changes or the bridge restarts.",
-                    backend, did_not_shut_down(chain, STOP_TIMEOUT_S),
+                    backend,
+                    did_not_shut_down(chain, STOP_TIMEOUT_S),
                 )
             finally:
                 recorded.set()

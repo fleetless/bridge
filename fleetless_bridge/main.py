@@ -31,6 +31,7 @@ Three things a signal handler in Python cannot do:
   not listen this early, SIGTERM's default killed such a start at once;
   that is the price of the quiet stop.
 """
+
 from __future__ import annotations
 
 import importlib.util

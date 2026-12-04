@@ -45,6 +45,7 @@ sends an offer of its own (measured: `subscriberPrimary` is false and no
 `offer` ever arrived), so there is one peer connection and `trickle.target`
 carries no information this client could act on.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -195,7 +196,7 @@ def pb_fields(data: bytes) -> Iterator[Tuple[int, int, Any]]:
                 raise SignalProtocolError(
                     "field {} claims {} bytes, {} remain".format(number, length, end - index)
                 )
-            value = data[index:index + length]
+            value = data[index : index + length]
             index += length
         elif wire in (1, 5):
             width = 8 if wire == 1 else 4
@@ -203,7 +204,7 @@ def pb_fields(data: bytes) -> Iterator[Tuple[int, int, Any]]:
                 raise SignalProtocolError(
                     "field {} is a truncated fixed-width value".format(number)
                 )
-            value = data[index:index + width]
+            value = data[index : index + width]
             index += width
         else:
             raise SignalProtocolError("field {} has wire type {}".format(number, wire))
@@ -853,9 +854,7 @@ class SignalClient:
 
     async def _send_ping(self) -> None:
         self._unanswered_pings += 1
-        await self._send(
-            {"pingReq": {"timestamp": str(int(time.time() * 1000)), "rtt": "0"}}
-        )
+        await self._send({"pingReq": {"timestamp": str(int(time.time() * 1000)), "rtt": "0"}})
 
     def _cancel_ping(self) -> None:
         if self._ping_task is not None:

@@ -20,6 +20,7 @@ failed when the socket ends. What it cannot: that a real LiveKit server accepts
 any of it. Only a round trip against a running server answers that; no unit
 test stands in for one.
 """
+
 import asyncio
 import json
 import logging
@@ -281,7 +282,10 @@ def test_a_refused_handshake_does_not_orphan_the_join_future():
     # set_exception(), False once something reads .exception(). Tested
     # directly since a real GC pass is not a moment a test controls.
     refused = aiohttp.WSServerHandshakeError(
-        SimpleNamespace(real_url="x"), (), status=401, message="Invalid response status",
+        SimpleNamespace(real_url="x"),
+        (),
+        status=401,
+        message="Invalid response status",
     )
 
     async def failing(url):
@@ -404,7 +408,9 @@ def make_client(socket, **overrides):
         connected["url"] = url
         return socket
 
-    client = SignalClient("ws://livekit.invalid:7880", "a.token.value", connect=connect, **overrides)
+    client = SignalClient(
+        "ws://livekit.invalid:7880", "a.token.value", connect=connect, **overrides
+    )
     client.test_connected = connected
     return client
 
@@ -533,9 +539,7 @@ def test_add_track_declares_one_layer_when_a_bitrate_is_given():
     async def scenario():
         socket = FakeSocket()
         client = await joined(socket)
-        task = asyncio.ensure_future(
-            client.add_track("cid-a", "camera", 640, 480, bitrate=800_000)
-        )
+        task = asyncio.ensure_future(client.add_track("cid-a", "camera", 640, 480, bitrate=800_000))
         await wait_until(lambda: "addTrack" in socket.keys())
         socket.deliver({"trackPublished": {"cid": "cid-a", "track": {"sid": "TR_right"}}})
         await asyncio.wait_for(task, 1.0)
@@ -551,9 +555,7 @@ def test_add_track_declares_one_layer_when_a_bitrate_is_given():
             "source": "CAMERA",
             "width": 640,
             "height": 480,
-            "layers": [
-                {"quality": "HIGH", "width": 640, "height": 480, "bitrate": 800_000}
-            ],
+            "layers": [{"quality": "HIGH", "width": 640, "height": 480, "bitrate": 800_000}],
         }
     }
 
@@ -631,9 +633,19 @@ def test_the_callbacks_fire_for_the_messages_they_name():
             on_quality_update=seen["quality"].append,
             on_leave=seen["leave"].append,
         )
-        socket.deliver({"trickle": {"candidateInit": json.dumps(
-            {"candidate": "candidate:2 1 udp 1 10.0.0.2 1 typ host", "sdpMid": "0",
-             "sdpMLineIndex": 0})}})
+        socket.deliver(
+            {
+                "trickle": {
+                    "candidateInit": json.dumps(
+                        {
+                            "candidate": "candidate:2 1 udp 1 10.0.0.2 1 typ host",
+                            "sdpMid": "0",
+                            "sdpMLineIndex": 0,
+                        }
+                    )
+                }
+            }
+        )
         socket.deliver({"subscribedQualityUpdate": {"trackSid": "TR_a", "subscribedQualities": []}})
         socket.deliver({"leave": {"reason": "ROOM_CLOSED"}})
         await wait_until(lambda: all(seen.values()))

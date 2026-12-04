@@ -31,6 +31,7 @@ rotation deliberately: nothing in this protocol uses them today, which is
 precisely why a walker that could not skip them would fail on the first server
 that did.
 """
+
 import pathlib
 
 FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures" / "livekit"
@@ -44,7 +45,7 @@ def load(name):
 def store(name, data):
     """Write one fixture. Wrapped at 64 hex digits so a diff is readable."""
     text = data.hex()
-    lines = [text[i:i + 64] for i in range(0, len(text), 64)]
+    lines = [text[i : i + 64] for i in range(0, len(text), 64)]
     (FIXTURES / name).write_text("\n".join(lines) + ("\n" if lines else ""))
 
 
@@ -141,7 +142,7 @@ def _split(data):
                 if not byte & 0x80:
                     break
                 shift += 7
-            value = data[index:index + length]
+            value = data[index : index + length]
             index += length
             yield number, wire, value
         elif wire in (1, 5):

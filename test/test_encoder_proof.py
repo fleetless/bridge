@@ -9,6 +9,7 @@ and misses a requirement. A proof that cannot fail proves nothing; each
 requirement that can be broken with the elements in the test image is broken
 here once.
 """
+
 import importlib.util
 import io
 import pathlib
@@ -32,8 +33,18 @@ def _load():
 
 proof = _load()
 
-SMALL = ["--width", "320", "--height", "240", "--frames", "45", "--keyframe-every", "15",
-         "--bitrate-kbps", "1500"]
+SMALL = [
+    "--width",
+    "320",
+    "--height",
+    "240",
+    "--frames",
+    "45",
+    "--keyframe-every",
+    "15",
+    "--bitrate-kbps",
+    "1500",
+]
 
 
 def _run(*argv):
@@ -115,7 +126,9 @@ def test_a_chain_that_holds_frames_back_fails_the_proof():
     time. The stand-in without its low-latency settings is one."""
     result, said = _prove(_variant(name="stand-in/lookahead", settings=()))
     assert result == "fail"
-    assert "FAIL frame 0: an access unit for the frame (no access unit within 1 s of a frame)" in said
+    assert (
+        "FAIL frame 0: an access unit for the frame (no access unit within 1 s of a frame)" in said
+    )
     assert "=> FAIL" in said
 
 
@@ -162,7 +175,8 @@ def test_a_chain_that_converts_its_colours_and_says_so_passes_the_proof():
     """The check follows the label, it does not insist on BT.601: a chain
     that really converts to BT.709 names BT.709 and is right."""
     converted = _variant(
-        name="stand-in/converted", convert="videoconvert ! video/x-raw,format=I420,colorimetry=bt709"
+        name="stand-in/converted",
+        convert="videoconvert ! video/x-raw,format=I420,colorimetry=bt709",
     )
     result, said = _prove(converted)
     assert result == "pass", said
@@ -188,10 +202,16 @@ def test_the_parameter_set_is_read_as_a_receiver_reads_it():
     said = proof.sps_of(unit)
     theirs = _what_the_stream_says(unit)
     assert said == {
-        "profile_idc": 66, "constraints": 0xC0, "level_idc": 31,
-        "colours": (6, 6, 6), "full_range": False,
+        "profile_idc": 66,
+        "constraints": 0xC0,
+        "level_idc": 31,
+        "colours": (6, 6, 6),
+        "full_range": False,
     }
-    assert (theirs.get_string("profile"), theirs.get_string("level")) == ("constrained-baseline", "3.1")
+    assert (theirs.get_string("profile"), theirs.get_string("level")) == (
+        "constrained-baseline",
+        "3.1",
+    )
     assert theirs.get_string("colorimetry") == "bt601"
 
     encoder = av.CodecContext.create("libx264", "w")
@@ -231,7 +251,9 @@ def test_a_colour_is_converted_by_the_matrix_and_the_range_it_is_given():
     assert round(proof.as_a_viewer_shows_it(218.0, 128.0, 128.0, 6, True)[0]) == 218
 
 
-def test_a_chain_that_starts_and_then_refuses_the_stream_fails_and_is_not_called_absent(monkeypatch):
+def test_a_chain_that_starts_and_then_refuses_the_stream_fails_and_is_not_called_absent(
+    monkeypatch,
+):
     """Exit 2 is for hardware that is not there. A chain that is there,
     starts, and then refuses the size is a chain that does not do what it
     must, whichever of the pipeline's two threads noticed first. Here it is
@@ -258,8 +280,11 @@ def test_a_chain_that_does_not_follow_the_bitrate_fails_the_proof():
     assert "ok   45 frames in, 45 access units out" in said
 
 
-@pytest.mark.parametrize("bitrate", [[], ["--bitrate-kbps", "500"], ["--bitrate-kbps", "150"]],
-                         ids=["default-bitrate", "500-kbps", "150-kbps"])
+@pytest.mark.parametrize(
+    "bitrate",
+    [[], ["--bitrate-kbps", "500"], ["--bitrate-kbps", "150"]],
+    ids=["default-bitrate", "500-kbps", "150-kbps"],
+)
 def test_the_command_for_a_robot_s_cameras_passes_the_stand_in(bitrate):
     """The command the pull request gives for the first robot, with the
     stand-in for its chip: 1024x768 at two frames a second. Two seconds of
@@ -313,7 +338,10 @@ def test_a_chain_that_takes_the_bitrate_in_another_unit_fails_the_proof():
 def test_a_profile_the_offer_does_not_promise_is_said_and_fails_nothing():
     """The stand-in allowed the high profile and given a preset that uses
     what only that profile has."""
-    assert proof.profile_of({"profile_idc": 66, "constraints": 0xC0}) == ("constrained baseline", True)
+    assert proof.profile_of({"profile_idc": 66, "constraints": 0xC0}) == (
+        "constrained baseline",
+        True,
+    )
     assert proof.profile_of({"profile_idc": 66, "constraints": 0x00}) == ("baseline", True)
     assert proof.profile_of({"profile_idc": 77, "constraints": 0x80}) == ("main", True)
     assert proof.profile_of({"profile_idc": 100, "constraints": 0x00}) == ("high", False)
@@ -332,7 +360,8 @@ def test_a_profile_the_offer_does_not_promise_is_said_and_fails_nothing():
 
 def test_a_failing_chain_makes_the_verdict_fail_whatever_else_passes(monkeypatch):
     monkeypatch.setattr(
-        proof, "chains_for",
+        proof,
+        "chains_for",
         lambda backend: (_variant(name="stand-in/lookahead", settings=()), STAND_IN),
     )
     code, said = _run("--backend", "v4l2")

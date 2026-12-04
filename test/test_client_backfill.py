@@ -3,6 +3,7 @@
 against the fake cloud, sharing `FakeRos`/`_run_one_exchange` with
 test_client_datapoints.py. Subscription and buffering are ros_runtime.py's
 own suite; this file only covers what the outgoing pump sends, and when."""
+
 import asyncio
 
 import pytest
@@ -76,7 +77,10 @@ def test_with_no_live_traffic_at_all_backfill_still_drains_eventually():
 
     payload = _run_one_exchange(send_and_recv, ros=fake_ros)
     assert payload == {
-        "type": "datapoint", "slug": "old", "value": 1, "timestamp_ms": 1,
+        "type": "datapoint",
+        "slug": "old",
+        "value": 1,
+        "timestamp_ms": 1,
         "backfill": True,
     }
 
@@ -201,7 +205,9 @@ def test_with_retention_still_on_the_backfill_follows_the_config_apply():
     _reconnect(fake_ros, second)
     assert [f for f in box["until_applied"] if f["type"] == "datapoint"] == []
     assert [(f["slug"], f["value"], f["backfill"]) for f in box["replayed"]] == [
-        ("battery", 0, True), ("battery", 1, True), ("battery", 2, True),
+        ("battery", 0, True),
+        ("battery", 1, True),
+        ("battery", 2, True),
     ]
 
 

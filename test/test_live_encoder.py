@@ -13,6 +13,7 @@ software stand-in, and at the end of the file the real sender of this
 distribution's aiortc sends it to a second peer connection. Where the
 question is which chain gets built, a pipeline factory records the answer.
 """
+
 import asyncio
 import json
 import logging
@@ -196,7 +197,9 @@ class _Factory:
 
     def __call__(self, chain, *, width, height, fps, bitrate_bps, frame_timeout_s):
         self.asked.append(chain.name)
-        outcome = self.outcomes.get(chain.name, "GStreamer has no element {!r}".format(chain.encoder))
+        outcome = self.outcomes.get(
+            chain.name, "GStreamer has no element {!r}".format(chain.encoder)
+        )
         kwargs = {}
         if outcome == "silent":
             kwargs["fail_encode"] = "no access unit within 1 s of a frame"
@@ -204,7 +207,9 @@ class _Factory:
             kwargs["fail_after"] = 3
         elif outcome != "works":
             raise ChainFailed(outcome)
-        pipeline = _FakePipeline(chain, width=width, height=height, bitrate_bps=bitrate_bps, **kwargs)
+        pipeline = _FakePipeline(
+            chain, width=width, height=height, bitrate_bps=bitrate_bps, **kwargs
+        )
         self.built.append(pipeline)
         return pipeline
 
@@ -265,17 +270,29 @@ def test_auto_tries_nvenc_then_vaapi_then_v4l2_and_then_software(logged):
     encoder = _stand_in(chains=chains_for("auto"), backend="auto", pipeline_factory=factory)
     payloads, _ = encoder.encode(moving_frame(0), False)
     encoder.close()
-    assert factory.asked == ["nvenc/jetson", "nvenc/desktop", "vaapi/va", "vaapi/va-lp", "vaapi/vaapi", "v4l2"]
+    assert factory.asked == [
+        "nvenc/jetson",
+        "nvenc/desktop",
+        "vaapi/va",
+        "vaapi/va-lp",
+        "vaapi/vaapi",
+        "v4l2",
+    ]
     assert encoder.software and payloads
     warnings = logged.at(logging.WARNING)
     assert len(warnings) == 1
     assert warnings[0].startswith("live.encoder=auto: no hardware encoder could be used (")
     for name, element in [
-        ("nvenc/jetson", "nvv4l2h264enc"), ("nvenc/desktop", "nvh264enc"),
-        ("vaapi/va", "vah264enc"), ("vaapi/va-lp", "vah264lpenc"), ("vaapi/vaapi", "vaapih264enc"),
+        ("nvenc/jetson", "nvv4l2h264enc"),
+        ("nvenc/desktop", "nvh264enc"),
+        ("vaapi/va", "vah264enc"),
+        ("vaapi/va-lp", "vah264lpenc"),
+        ("vaapi/vaapi", "vaapih264enc"),
         ("v4l2", "v4l2h264enc"),
     ]:
-        assert "{} cannot be built: GStreamer has no element '{}'".format(name, element) in warnings[0]
+        assert (
+            "{} cannot be built: GStreamer has no element '{}'".format(name, element) in warnings[0]
+        )
     assert "software H.264" in warnings[0]
 
 
@@ -298,7 +315,9 @@ def test_a_chain_that_builds_and_returns_nothing_is_a_failed_probe_and_the_next_
     encoder = _stand_in(chains=CHAINS["nvenc"], pipeline_factory=factory)
     encoder.encode(moving_frame(0), False)
     assert factory.asked == ["nvenc/jetson", "nvenc/desktop"]
-    assert _soon(lambda: factory.built[0].close_calls == 1)  # the one that failed is not left running
+    assert _soon(
+        lambda: factory.built[0].close_calls == 1
+    )  # the one that failed is not left running
     assert encoder.chain.name == "nvenc/desktop"
     encoder.close()
 
@@ -374,7 +393,12 @@ def test_the_chain_that_worked_is_tried_first():
     memory.worked(CHAINS["v4l2"][0])
     to_try, known_bad = memory.candidates(chains_for("auto"), (WIDTH, HEIGHT))
     assert [chain.name for chain in to_try] == [
-        "v4l2", "nvenc/jetson", "nvenc/desktop", "vaapi/va", "vaapi/va-lp", "vaapi/vaapi",
+        "v4l2",
+        "nvenc/jetson",
+        "nvenc/desktop",
+        "vaapi/va",
+        "vaapi/va-lp",
+        "vaapi/vaapi",
     ]
     assert known_bad == {}
     # A picture of one size it did not take leaves it the one that works.
@@ -405,7 +429,8 @@ def test_a_chain_that_stops_after_its_probe_is_probed_again_at_the_next_start(lo
     # missing chip.
     assert memory.working is None
     assert [chain.name for chain in memory.candidates(CHAINS["nvenc"], (WIDTH, HEIGHT))[0]] == [
-        "nvenc/jetson", "nvenc/desktop",
+        "nvenc/jetson",
+        "nvenc/desktop",
     ]
     # And the mid-session failure did not go looking for another chain.
     assert factory.asked == ["nvenc/jetson"]
@@ -542,7 +567,10 @@ def test_the_first_camera_of_a_process_cannot_switch_the_chain_off_for_the_other
         "even.close()\n"
     )
     done = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, timeout=120,
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=120,
         cwd=str(pathlib.Path(__file__).resolve().parents[1]),
     )
     assert done.returncode == 0, done.stderr[-2000:]
@@ -655,7 +683,7 @@ def test_a_chain_that_fails_mid_session_is_followed_by_a_software_keyframe(logge
     )
     assert 2 <= failed_at <= 4
     assert {NAL_SPS, NAL_PPS, NAL_IDR} <= set(encoder.calls[failed_at][1])
-    assert all(NAL_SLICE in types for _, types in encoder.calls[failed_at + 1:])
+    assert all(NAL_SLICE in types for _, types in encoder.calls[failed_at + 1 :])
     # Two streams, each decodable from its own first keyframe.
     assert _decodes(encoder.units[:failed_at]) == [1] * failed_at
     assert _decodes(encoder.units[failed_at:]) == [1] * (8 - failed_at)
@@ -682,13 +710,15 @@ def test_an_error_on_the_bus_mid_session_ends_the_chain_with_the_frame_it_came_w
             assert encoder.encode(moving_frame(index), False)[0]
         pipeline = built[0]
         Gst = pipeline._Gst
-        pipeline._bus.post(Gst.Message.new_error(
-            pipeline._enc,
-            pipeline._GLib.Error.new_literal(
-                Gst.StreamError.quark(), "the device went away", Gst.StreamError.FAILED
-            ),
-            "posted by the test",
-        ))
+        pipeline._bus.post(
+            Gst.Message.new_error(
+                pipeline._enc,
+                pipeline._GLib.Error.new_literal(
+                    Gst.StreamError.quark(), "the device went away", Gst.StreamError.FAILED
+                ),
+                "posted by the test",
+            )
+        )
         for index in range(3, 6):
             assert encoder.encode(moving_frame(index), False)[0]
     finally:
@@ -721,8 +751,10 @@ def _no_typelib(monkeypatch):
 
 @pytest.mark.parametrize(
     "take_away, said",
-    [(_no_gi, "the Python module gi is not installed"),
-     (_no_typelib, "a GStreamer typelib is not installed")],
+    [
+        (_no_gi, "the Python module gi is not installed"),
+        (_no_typelib, "a GStreamer typelib is not installed"),
+    ],
     ids=["no-gi", "no-typelib"],
 )
 def test_without_gstreamer_the_session_is_software_and_the_warning_names_the_packages(
@@ -743,8 +775,13 @@ def test_without_gstreamer_the_session_is_software_and_the_warning_names_the_pac
     warnings = logged.at(logging.WARNING)
     assert len(warnings) == 1
     assert "GStreamer cannot be loaded: {}.".format(said) in warnings[0]
-    for package in ("python3-gi", "gir1.2-gstreamer-1.0", "gir1.2-gst-plugins-base-1.0",
-                    "gstreamer1.0-plugins-base", "gstreamer1.0-plugins-bad"):
+    for package in (
+        "python3-gi",
+        "gir1.2-gstreamer-1.0",
+        "gir1.2-gst-plugins-base-1.0",
+        "gstreamer1.0-plugins-base",
+        "gstreamer1.0-plugins-bad",
+    ):
         assert package in warnings[0]
     # Said once, not once per chain; and none of the five is tried again.
     assert warnings[0].count("cannot be loaded") == 1
@@ -803,7 +840,9 @@ def test_an_exception_nobody_foresaw_is_a_chain_that_failed_and_its_message_is_n
     warnings = logged.at(logging.WARNING)
     assert len(warnings) == 1
     assert "failed unexpectedly (RuntimeError)" in warnings[0]
-    assert not any("hunter2" in message or "camera.local" in message for _, message in logged.records)
+    assert not any(
+        "hunter2" in message or "camera.local" in message for _, message in logged.records
+    )
     # In the probe it is a failed chain like any other and is remembered; a
     # chain that had worked is probed again next time.
     assert (memory.candidates((JETSON,), (WIDTH, HEIGHT))[0] == []) == (explode_after == 0)
@@ -875,7 +914,9 @@ def test_an_element_that_stops_returning_mid_session_costs_one_late_frame(short_
         # A pipeline that does not stop: its chain is not built again, though
         # it had passed its probe.
         said = "stand-in/x264 did not shut down within 0.4 s"
-        assert _soon(lambda: memory.candidates((STAND_IN,), (WIDTH, HEIGHT)) == ([], {STAND_IN.name: said}))
+        assert _soon(
+            lambda: memory.candidates((STAND_IN,), (WIDTH, HEIGHT)) == ([], {STAND_IN.name: said})
+        )
         assert memory.candidates((STAND_IN,), (1024, 768))[0] == []
         warnings = logged.at(logging.WARNING)
         assert warnings == [
@@ -912,8 +953,10 @@ def test_an_element_that_never_returns_the_first_frame_is_a_failed_probe_and_no_
         # start of this camera does not build the chain.
         assert memory.candidates((STAND_IN,), (WIDTH, HEIGHT)) == (
             [],
-            {STAND_IN.name: "stand-in/x264 did not encode a 320x240 picture: "
-                            "no access unit within 0.3 s of a frame"},
+            {
+                STAND_IN.name: "stand-in/x264 did not encode a 320x240 picture: "
+                "no access unit within 0.3 s of a frame"
+            },
         )
         # And once it has not stopped, no camera's start does.
         assert _soon(lambda: memory.candidates((STAND_IN,), (1024, 768))[0] == [])
@@ -962,7 +1005,9 @@ def test_a_close_of_a_pipeline_that_does_not_stop_returns_after_its_bound(short_
         assert encoder.encode(moving_frame(0), False)[0]
         assert encoder.encode(moving_frame(1), False)[0]
         # The third buffer is held inside the element, and nobody waits for it.
-        wedge.built[0]._src.emit("push-buffer", wedge.built[0]._Gst.Buffer.new_wrapped(b"\0" * 115200))
+        wedge.built[0]._src.emit(
+            "push-buffer", wedge.built[0]._Gst.Buffer.new_wrapped(b"\0" * 115200)
+        )
         assert _soon(lambda: wedge.seen == 3)
         began = time.monotonic()
         encoder.close()
@@ -1007,15 +1052,17 @@ def test_a_picture_of_another_size_does_not_rebuild_a_chain_whose_pipeline_did_n
             # The chain was not built a second time, for the new size or any.
             assert len(wedge.built) == 1
             assert memory.candidates((STAND_IN,), (160, 120)) == (
-                [], {STAND_IN.name: "stand-in/x264 did not shut down within 0.4 s"}
+                [],
+                {STAND_IN.name: "stand-in/x264 did not shut down within 0.4 s"},
             )
             assert {NAL_SPS, NAL_PPS, NAL_IDR} <= set(encoder.calls[2][1])
             # Recorded and said in one step, by whoever waited in vain first:
             # the line is in the log when the memory has it, and once.
             assert len(_left_behind(logged)) == round_ + 1
             # And the session's own warning names it as the reason for software.
-            assert "stand-in/x264 did not shut down within 0.4 s (known from an earlier start)" in (
-                logged.at(logging.WARNING)[-1]
+            assert (
+                "stand-in/x264 did not shut down within 0.4 s (known from an earlier start)"
+                in (logged.at(logging.WARNING)[-1])
             )
         finally:
             wedge.release.set()
@@ -1065,7 +1112,10 @@ def test_wedged_encoders_do_not_use_up_the_executor_or_hold_the_process_at_exit(
     )
     began = time.monotonic()
     done = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, timeout=120,
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=120,
         cwd=str(pathlib.Path(__file__).resolve().parents[1]),
     )
     took = time.monotonic() - began
@@ -1229,15 +1279,24 @@ class _HeldCall:
         pipeline = Pipeline(chain, **kwargs)
         Gst = pipeline._Gst
         if self.call == "keyframe":
+
             def hold_the_event(pad, info):
                 event = info.get_event()
-                if self.armed.is_set() and event is not None and event.type == Gst.EventType.CUSTOM_UPSTREAM:
+                if (
+                    self.armed.is_set()
+                    and event is not None
+                    and event.type == Gst.EventType.CUSTOM_UPSTREAM
+                ):
                     self._hold()
                 return Gst.PadProbeReturn.OK
 
-            pipeline._enc.get_static_pad("src").add_probe(Gst.PadProbeType.EVENT_UPSTREAM, hold_the_event)
+            pipeline._enc.get_static_pad("src").add_probe(
+                Gst.PadProbeType.EVENT_UPSTREAM, hold_the_event
+            )
         else:
-            pipeline._enc.connect("notify::bitrate", lambda *_: self.armed.is_set() and self._hold())
+            pipeline._enc.connect(
+                "notify::bitrate", lambda *_: self.armed.is_set() and self._hold()
+            )
         self.built.append(pipeline)
         return pipeline
 
@@ -1284,7 +1343,8 @@ def test_a_control_call_that_does_not_return_costs_one_late_frame(call, what, lo
         assert {NAL_SPS, NAL_PPS, NAL_IDR} <= set(encoder.calls[3][1])
         assert logged.at(logging.WARNING) == [
             "live.encoder=nvenc: stand-in/x264 stopped working (the encoder did not take "
-            + what + " within 0.3 s). The rest of this session is encoded in software H.264."
+            + what
+            + " within 0.3 s). The rest of this session is encoded in software H.264."
         ]
         # And the stream goes on, in software.
         assert encoder.encode(moving_frame(4), False)[0]
@@ -1340,8 +1400,9 @@ def test_the_side_that_lost_the_race_to_the_watcher_probes_with_what_the_watcher
 ):
     wedge = _Wedge(good=2)
     memory = _SlowToWrite()
-    encoder = _stand_in(cls=_LosesToTheWatcher, pipeline_factory=wedge, memory=memory,
-                        frame_timeout_s=1.0)
+    encoder = _stand_in(
+        cls=_LosesToTheWatcher, pipeline_factory=wedge, memory=memory, frame_timeout_s=1.0
+    )
     try:
         assert encoder.encode(moving_frame(0), False)[0]
         assert encoder.encode(moving_frame(1), False)[0]
@@ -1403,9 +1464,7 @@ def test_when_software_cannot_encode_either_the_frame_is_dropped_and_the_next_on
     # entry for a frame that could not be encoded: three, then the three after.)
     assert len(encoder.calls) == 6
     assert encoder.calls[3][0] is True and NAL_IDR in encoder.calls[3][1]
-    assert all(
-        forced is False and NAL_IDR not in types for forced, types in encoder.calls[4:]
-    )
+    assert all(forced is False and NAL_IDR not in types for forced, types in encoder.calls[4:])
     # Said once for the run of them, by type.
     errors = logged.at(logging.ERROR)
     assert errors == [
@@ -1447,14 +1506,17 @@ def test_importing_the_package_does_not_import_gi():
     another test loaded."""
     out = subprocess.run(
         [
-            sys.executable, "-c",
+            sys.executable,
+            "-c",
             "import sys\n"
             "import fleetless_bridge.live, fleetless_bridge.live_encoder\n"
             "from fleetless_bridge.live_encoder import build_encoder\n"
             "encoder = build_encoder('auto', fps=2)\n"
             "print('gi' in sys.modules, 'gi.repository' in sys.modules)",
         ],
-        check=True, capture_output=True, text=True,
+        check=True,
+        capture_output=True,
+        text=True,
         cwd=str(pathlib.Path(__file__).resolve().parents[1]),
     ).stdout.split()
     assert out == ["False", "False"]
@@ -1560,8 +1622,12 @@ def test_the_target_takes_what_the_configuration_allows_not_what_libx264_is_clam
     encoder = _stand_in()
     try:
         for asked, kept in [
-            (300_000, 300_000), (8_000_000, 8_000_000), (MIN_BITRATE_BPS, MIN_BITRATE_BPS),
-            (MAX_BITRATE_BPS, MAX_BITRATE_BPS), (1, MIN_BITRATE_BPS), (0, MIN_BITRATE_BPS),
+            (300_000, 300_000),
+            (8_000_000, 8_000_000),
+            (MIN_BITRATE_BPS, MIN_BITRATE_BPS),
+            (MAX_BITRATE_BPS, MAX_BITRATE_BPS),
+            (1, MIN_BITRATE_BPS),
+            (0, MIN_BITRATE_BPS),
             (90_000_000, MAX_BITRATE_BPS),
         ]:
             encoder.target_bitrate = asked
@@ -1579,7 +1645,9 @@ def test_the_bounds_are_those_of_bitrate_kbps_in_the_configuration_document():
     """Contracts exports no constant for them, so the numbers are stated in
     `live_encoder.py` and held here against the vendored schema."""
     schema = json.loads(
-        (pathlib.Path(__file__).parent / "contracts" / "schema" / "cloud-config.schema.json").read_text()
+        (
+            pathlib.Path(__file__).parent / "contracts" / "schema" / "cloud-config.schema.json"
+        ).read_text()
     )
     camera = schema["properties"]["doc"]["properties"]["cameras"]["additionalProperties"]
     bitrate_kbps = camera["properties"]["bitrate_kbps"]
@@ -1640,7 +1708,8 @@ def test_a_lower_target_makes_the_real_stream_smaller():
     try:
         encoder.target_bitrate = 2_000_000
         high = [
-            sum(len(p) for p in encoder.encode(moving_frame(index), False)[0]) for index in range(45)
+            sum(len(p) for p in encoder.encode(moving_frame(index), False)[0])
+            for index in range(45)
         ]
         encoder.target_bitrate = 100_000
         low = [
@@ -1675,7 +1744,9 @@ def test_a_failed_start_leaves_the_pipeline_in_null():
     async def scenario():
         encoder = _probed(built)
         pub = _publisher(
-            _FakeSignal(fail_offer=RuntimeError("no answer")), _SeamConnection(), _FakeTrack(),
+            _FakeSignal(fail_offer=RuntimeError("no answer")),
+            _SeamConnection(),
+            _FakeTrack(),
             encoder=encoder,
         )
         with pytest.raises(LiveStartError):
@@ -1746,12 +1817,17 @@ def test_the_real_sender_sends_the_stand_in_s_stream_and_aiortc_decodes_it(monke
             before = len(encoder.calls)
             sender._send_keyframe()
             await _until(
-                lambda: any(forced for forced, _ in encoder.calls[before:]), 10.0, "the forced frame"
+                lambda: any(forced for forced, _ in encoder.calls[before:]),
+                10.0,
+                "the forced frame",
             )
             await _until(lambda: len(recorder.packets) > 60, 20.0, "packets")
             result.update(
-                shown=shown, before=before, offer=signal.offer_sdp,
-                on_sender=getattr(sender, SENDER_ENCODER_ATTR), packets=list(recorder.packets),
+                shown=shown,
+                before=before,
+                offer=signal.offer_sdp,
+                on_sender=getattr(sender, SENDER_ENCODER_ATTR),
+                packets=list(recorder.packets),
                 running=(encoder.chain, encoder.software),
             )
         finally:
@@ -1769,7 +1845,7 @@ def test_the_real_sender_sends_the_stand_in_s_stream_and_aiortc_decodes_it(monke
     assert np.abs(first - last).mean() > 10
     assert min(np.abs(last - moving_picture(index)).mean() for index in range(200)) < 14
     # The keyframe request made an IDR picture with its parameter sets.
-    forced = [types for was_forced, types in encoder.calls[result["before"]:] if was_forced]
+    forced = [types for was_forced, types in encoder.calls[result["before"] :] if was_forced]
     assert forced and all({NAL_SPS, NAL_PPS, NAL_IDR} <= set(types) for types in forced)
     # aiortc's packetizer cut the stand-in's stream to its packet size.
     media = result["packets"][0][0]

@@ -9,6 +9,7 @@ context would collide with the runtime's own. A plain `rclpy.create_node()`
 after `rt.start()` is enough for a helper publisher: publishing does not
 need the helper node to be spinning, only subscribing does.
 """
+
 import asyncio
 import concurrent.futures
 import dataclasses
@@ -88,7 +89,10 @@ from fleetless_bridge.ros_runtime import (
 from fleetless_bridge.protocol import CancelOutcome, CancelResultEntry, cancel_result_message
 from fleetless_bridge import sampling
 from fleetless_bridge.goal_state import (
-    load_mapping, load_terminal_observations, mapping_path, save_mapping,
+    load_mapping,
+    load_terminal_observations,
+    mapping_path,
+    save_mapping,
 )
 from schemas import SCHEMA_DIR, validate_frame
 
@@ -140,9 +144,7 @@ _TWIST_PARAMETERS = {
 }
 
 
-def _action_cfg(
-    slug, ros_name="/count", type_=FIBONACCI_TYPE, parameters=None, message=None
-):
+def _action_cfg(slug, ros_name="/count", type_=FIBONACCI_TYPE, parameters=None, message=None):
     return ActionConfig(
         slug=slug,
         ros_name=ros_name,
@@ -164,8 +166,7 @@ def _fake_feedback(**fields):
     real Feedback has no `progress` field at all, which some of these
     tests need)."""
     field_types = {
-        name: ("float64" if isinstance(value, float) else "int32")
-        for name, value in fields.items()
+        name: ("float64" if isinstance(value, float) else "int32") for name, value in fields.items()
     }
     namespace = dict(fields)
     namespace["get_fields_and_field_types"] = classmethod(lambda cls: dict(field_types))
@@ -382,13 +383,17 @@ def _start_fibonacci_server(
             _fibonacci_server_log.warning(
                 "execute_callback for %s did not return within %.1fs of stop(); "
                 "tearing the node down regardless",
-                action_name, _FIBONACCI_STOP_JOIN_TIMEOUT_S,
+                action_name,
+                _FIBONACCI_STOP_JOIN_TIMEOUT_S,
             )
         # Bounded here too: `executor.shutdown()` without a timeout waits for
         # every running callback (jazzy and later also join the thread pool
         # unless told not to), which is the unbounded wait just avoided.
         try:
-            executor.shutdown(timeout_sec=_FIBONACCI_STOP_JOIN_TIMEOUT_S if joined else 0.0, wait_for_threads=joined)
+            executor.shutdown(
+                timeout_sec=_FIBONACCI_STOP_JOIN_TIMEOUT_S if joined else 0.0,
+                wait_for_threads=joined,
+            )
         except TypeError:  # humble's MultiThreadedExecutor has no wait_for_threads
             executor.shutdown(timeout_sec=_FIBONACCI_STOP_JOIN_TIMEOUT_S if joined else 0.0)
         node.destroy_node()
@@ -683,8 +688,11 @@ class _WitnessProcess:
                 except subprocess.TimeoutExpired:
                     pass
         if self.process.poll() is None:
-            raise AssertionError("the witness process on {} (pid {}) is still alive after SIGKILL".format(
-                self.topic, self.process.pid))
+            raise AssertionError(
+                "the witness process on {} (pid {}) is still alive after SIGKILL".format(
+                    self.topic, self.process.pid
+                )
+            )
         for reader in self._readers:
             reader.join(timeout=WITNESS_PROCESS_STOP_TIMEOUT_S)
         self.process.stdout.close()
@@ -779,11 +787,13 @@ def _wait_until_matched(publisher, witness, timeout=5.0):
             unmatched.append("the publisher has not matched the witness")
         if not witness_side():
             unmatched.append("the witness has not matched the publisher")
-        raise AssertionError("{}: {} within {}s".format(
-            witness.topic,
-            " and ".join(unmatched) or "both sides matched only after the deadline",
-            timeout,
-        )) from None
+        raise AssertionError(
+            "{}: {} within {}s".format(
+                witness.topic,
+                " and ".join(unmatched) or "both sides matched only after the deadline",
+                timeout,
+            )
+        ) from None
 
 
 async def _drain_until_terminal(rt, timeout=5.0):
@@ -859,12 +869,14 @@ def test_apply_config_creates_a_subscription_that_delivers_a_sample():
 
 def test_an_unknown_type_is_a_per_slug_error_and_does_not_block_other_slugs():
     async def body(rt):
-        return await rt.apply_config(by_slug(
-            [
-                _dp("bad", type_="nonexistent_pkg/msg/Ghost"),
-                _dp("good"),
-            ]
-        ))
+        return await rt.apply_config(
+            by_slug(
+                [
+                    _dp("bad", type_="nonexistent_pkg/msg/Ghost"),
+                    _dp("good"),
+                ]
+            )
+        )
 
     errors = run(body)
     assert {e.slug for e in errors} == {"bad"}
@@ -892,12 +904,18 @@ def test_apply_error_carries_the_kind_that_failed():
     async def body(rt):
         return (
             await rt.apply_config(by_slug([_dp("bad", type_="nonexistent_pkg/msg/Ghost")])),
-            await rt.apply_actions(by_slug([_action_cfg("bad", type_="nonexistent_pkg/action/Ghost")])),
-            await rt.apply_services(by_slug([_service_cfg("bad", type_="nonexistent_pkg/srv/Ghost")])),
-            await rt.apply_publishers(by_slug(
-                [_publisher_cfg("bad", type_="nonexistent_pkg/msg/Ghost", failsafe={})]
-            )),
-            await rt.apply_cameras(by_slug([_camera_cfg("bad", type_="nonexistent_pkg/msg/Ghost")])),
+            await rt.apply_actions(
+                by_slug([_action_cfg("bad", type_="nonexistent_pkg/action/Ghost")])
+            ),
+            await rt.apply_services(
+                by_slug([_service_cfg("bad", type_="nonexistent_pkg/srv/Ghost")])
+            ),
+            await rt.apply_publishers(
+                by_slug([_publisher_cfg("bad", type_="nonexistent_pkg/msg/Ghost", failsafe={})])
+            ),
+            await rt.apply_cameras(
+                by_slug([_camera_cfg("bad", type_="nonexistent_pkg/msg/Ghost")])
+            ),
         )
 
     datapoint_errors, action_errors, service_errors, publisher_errors, camera_errors = run(body)
@@ -1059,7 +1077,9 @@ def test_an_unbuffered_datapoint_has_a_gap_while_disconnected():
 
 def test_a_buffered_datapoint_keeps_values_while_disconnected():
     async def body(rt):
-        await rt.apply_config(by_slug([_dp("x", retention=RetentionConfig(enabled=True, max_buffer_values=10))]))
+        await rt.apply_config(
+            by_slug([_dp("x", retention=RetentionConfig(enabled=True, max_buffer_values=10))])
+        )
         rt.set_connected(False)
         await _publish_while_disconnected(rt, [0.1, 0.2, 0.3])
         collected = []
@@ -1074,7 +1094,9 @@ def test_a_buffered_datapoint_keeps_values_while_disconnected():
 
 def test_a_buffered_backlog_drops_the_oldest_beyond_max_values():
     async def body(rt):
-        await rt.apply_config(by_slug([_dp("x", retention=RetentionConfig(enabled=True, max_buffer_values=2))]))
+        await rt.apply_config(
+            by_slug([_dp("x", retention=RetentionConfig(enabled=True, max_buffer_values=2))])
+        )
         rt.set_connected(False)
         await _publish_while_disconnected(rt, [0.1, 0.2, 0.3])
         collected = []
@@ -1092,7 +1114,9 @@ def test_reconnecting_does_not_by_itself_flush_the_backlog():
     `_next_sample`), not something `set_connected` triggers on its own."""
 
     async def body(rt):
-        await rt.apply_config(by_slug([_dp("x", retention=RetentionConfig(enabled=True, max_buffer_values=10))]))
+        await rt.apply_config(
+            by_slug([_dp("x", retention=RetentionConfig(enabled=True, max_buffer_values=10))])
+        )
         rt.set_connected(False)
         await _publish_while_disconnected(rt, [0.1])
         rt.set_connected(True)
@@ -1104,7 +1128,9 @@ def test_reconnecting_does_not_by_itself_flush_the_backlog():
 
 def test_removing_a_buffered_slug_clears_its_backlog():
     async def body(rt):
-        await rt.apply_config(by_slug([_dp("x", retention=RetentionConfig(enabled=True, max_buffer_values=10))]))
+        await rt.apply_config(
+            by_slug([_dp("x", retention=RetentionConfig(enabled=True, max_buffer_values=10))])
+        )
         rt.set_connected(False)
         await _publish_while_disconnected(rt, [0.1])
         await rt.apply_config(by_slug([]))  # removed
@@ -1119,13 +1145,17 @@ def test_switching_retention_off_on_reapply_empties_the_buffer_and_keeps_nothing
     arrival. Switching off drops what was held, at once."""
 
     async def body(rt):
-        await rt.apply_config(by_slug([_dp("x", retention=RetentionConfig(enabled=True, max_buffer_values=10))]))
+        await rt.apply_config(
+            by_slug([_dp("x", retention=RetentionConfig(enabled=True, max_buffer_values=10))])
+        )
         rt.set_connected(False)
         await _publish_while_disconnected(rt, [0.1, 0.2, 0.3])
         assert rt.backlog.has_pending()  # sanity: buffering was on
 
         # Re-published with retention switched off, still disconnected.
-        await rt.apply_config(by_slug([_dp("x", retention=RetentionConfig(enabled=False, max_buffer_values=10))]))
+        await rt.apply_config(
+            by_slug([_dp("x", retention=RetentionConfig(enabled=False, max_buffer_values=10))])
+        )
         emptied = (rt.backlog.has_pending(), rt.backlog.pop_any())
 
         await _publish_while_disconnected(rt, [0.4])
@@ -1139,11 +1169,17 @@ def test_switching_retention_off_on_reapply_empties_the_buffer_and_keeps_nothing
 
 def test_switching_retention_back_on_starts_from_an_empty_buffer():
     async def body(rt):
-        await rt.apply_config(by_slug([_dp("x", retention=RetentionConfig(enabled=True, max_buffer_values=10))]))
+        await rt.apply_config(
+            by_slug([_dp("x", retention=RetentionConfig(enabled=True, max_buffer_values=10))])
+        )
         rt.set_connected(False)
         await _publish_while_disconnected(rt, [0.1])
-        await rt.apply_config(by_slug([_dp("x", retention=RetentionConfig(enabled=False, max_buffer_values=10))]))
-        await rt.apply_config(by_slug([_dp("x", retention=RetentionConfig(enabled=True, max_buffer_values=10))]))
+        await rt.apply_config(
+            by_slug([_dp("x", retention=RetentionConfig(enabled=False, max_buffer_values=10))])
+        )
+        await rt.apply_config(
+            by_slug([_dp("x", retention=RetentionConfig(enabled=True, max_buffer_values=10))])
+        )
         await _publish_while_disconnected(rt, [0.2])
         collected = []
         while rt.backlog.has_pending():
@@ -1229,12 +1265,18 @@ def test_the_datapoint_fields_the_runtime_reads_are_the_contracts_robot_fields()
     are parsed and never used, and the apply is what acts. Both apply paths
     run, `_create` and then `_update_sampler`, and the union counts."""
     schema = json.loads((SCHEMA_DIR / "cloud-config.schema.json").read_text())
-    datapoint_schema = schema["properties"]["doc"]["properties"]["datapoints"]["additionalProperties"]
+    datapoint_schema = schema["properties"]["doc"]["properties"]["datapoints"][
+        "additionalProperties"
+    ]
     payload = _every_field_datapoint()
     assert sorted(payload) == sorted(datapoint_schema["properties"])
     for group in _DATAPOINT_GROUPS:
         assert sorted(payload[group]) == sorted(datapoint_schema["properties"][group]["properties"])
-    frame = {"type": "config", "version": 1, "doc": {"fleetless": 1, "datapoints": {"battery": payload}}}
+    frame = {
+        "type": "config",
+        "version": 1,
+        "doc": {"fleetless": 1, "datapoints": {"battery": payload}},
+    }
     validate_frame("cloud-config", frame)
     parsed = parse_cloud_message(json.dumps(frame)).datapoints["battery"]
 
@@ -1256,6 +1298,7 @@ def test_the_datapoint_fields_the_runtime_reads_are_the_contracts_robot_fields()
         # and not assumed: an apply that learned to skip an unchanged
         # datapoint would leave `_update_sampler` out of this test unseen.
         for name in ("_create", "_update_sampler"):
+
             def spy(slug, dp, original=getattr(rt, name), name=name):
                 paths.append(name)
                 return original(slug, dp)
@@ -1270,12 +1313,20 @@ def test_the_datapoint_fields_the_runtime_reads_are_the_contracts_robot_fields()
     assert paths == ["_create", "_update_sampler"]
 
     unknown = sorted({read for read in reads if read not in _DATAPOINT_SCHEMA_PATHS})
-    assert unknown == [], "the runtime reads {} of a datapoint; add it to _DATAPOINT_SCHEMA_PATHS".format(unknown)
+    assert unknown == [], (
+        "the runtime reads {} of a datapoint; add it to _DATAPOINT_SCHEMA_PATHS".format(unknown)
+    )
     read = {_DATAPOINT_SCHEMA_PATHS[attribute] for attribute in reads} - {None}
-    constants = json.loads(pathlib.Path(ros_runtime.__file__).with_name("contracts_constants.json").read_text())
+    constants = json.loads(
+        pathlib.Path(ros_runtime.__file__).with_name("contracts_constants.json").read_text()
+    )
     listed = set(constants["ROBOT_DATAPOINT_FIELDS"])
-    assert sorted(read - listed) == [], "read by the runtime, not in contracts' ROBOT_DATAPOINT_FIELDS"
-    assert sorted(listed - read) == [], "in contracts' ROBOT_DATAPOINT_FIELDS, never read by the runtime"
+    assert sorted(read - listed) == [], (
+        "read by the runtime, not in contracts' ROBOT_DATAPOINT_FIELDS"
+    )
+    assert sorted(listed - read) == [], (
+        "in contracts' ROBOT_DATAPOINT_FIELDS, never read by the runtime"
+    )
 
 
 # --- actions: apply_actions, the diff ------------------------------------------
@@ -1292,9 +1343,9 @@ def test_applying_an_action_creates_a_client_and_reports_no_errors():
 
 def test_an_unresolvable_action_type_is_a_per_slug_error():
     async def body(rt):
-        return await rt.apply_actions(by_slug(
-            [_action_cfg("bad", type_="nonexistent_pkg/action/Ghost"), _action_cfg("good")]
-        ))
+        return await rt.apply_actions(
+            by_slug([_action_cfg("bad", type_="nonexistent_pkg/action/Ghost"), _action_cfg("good")])
+        )
 
     errors = run(body)
     assert {e.slug for e in errors} == {"bad"}
@@ -1308,9 +1359,9 @@ def test_a_goal_template_that_cannot_build_the_goal_is_a_per_slug_error():
     field of one."""
 
     async def body(rt):
-        return await rt.apply_actions(by_slug(
-            [_action_cfg("count", message={"warp_factor": 9}, parameters={})]
-        ))
+        return await rt.apply_actions(
+            by_slug([_action_cfg("count", message={"warp_factor": 9}, parameters={})])
+        )
 
     errors = run(body)
     assert len(errors) == 1
@@ -1327,9 +1378,9 @@ def test_a_placeholder_naming_nothing_declared_is_a_per_slug_error():
     apply time beats finding it out on the first invoke."""
 
     async def body(rt):
-        return await rt.apply_actions(by_slug(
-            [_action_cfg("count", message={"order": "${howfar}"}, parameters={})]
-        ))
+        return await rt.apply_actions(
+            by_slug([_action_cfg("count", message={"order": "${howfar}"}, parameters={})])
+        )
 
     errors = run(body)
     assert len(errors) == 1
@@ -1342,9 +1393,7 @@ def test_an_action_with_no_declared_parameters_and_an_empty_goal_applies():
     Goal is the ordinary case, not an error."""
 
     async def body(rt):
-        return await rt.apply_actions(by_slug(
-            [_action_cfg("count", message={}, parameters={})]
-        ))
+        return await rt.apply_actions(by_slug([_action_cfg("count", message={}, parameters={})]))
 
     assert run(body) == []
 
@@ -1759,7 +1808,10 @@ def test_a_second_invoke_of_a_running_slug_is_refused_busy():
                 update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=10.0)
                 updates.append(update)
                 if update.job_id in pending and update.state in (
-                    "succeeded", "failed", "cancelled", "lost",
+                    "succeeded",
+                    "failed",
+                    "cancelled",
+                    "lost",
                 ):
                     pending.discard(update.job_id)
             return updates
@@ -2327,7 +2379,8 @@ def test_a_pre_acceptance_cancel_for_a_goal_that_gets_rejected_does_nothing_odd(
     # all if the rejection got there first and the job was no longer held.
     assert outcome.error is None
     assert outcome.goals in (
-        [], [CancelResultEntry(job_id="job-1", goal_id=goal_id, return_code=None)]
+        [],
+        [CancelResultEntry(job_id="job-1", goal_id=goal_id, return_code=None)],
     )
 
 
@@ -2513,7 +2566,9 @@ def test_a_cancel_dispatched_right_after_an_invoke_is_not_reordered_ahead_of_it(
         try:
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             asyncio.get_event_loop().set_default_executor(_ReversingExecutor())
-            invoke_task = asyncio.ensure_future(rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000))
+            invoke_task = asyncio.ensure_future(
+                rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
+            )
             await asyncio.sleep(0.01)
             cancel_task = asyncio.ensure_future(rt.cancel_job("count", None))
             await invoke_task
@@ -2655,10 +2710,14 @@ def test_a_shorter_patience_ms_times_out_before_a_longer_one_on_the_same_call_sh
         # No servers started — both actions resolve their type but nothing
         # is listening, so neither goal is ever accepted (same shape as
         # test_a_goal_whose_server_never_responds_times_out_and_frees_the_slug).
-        await rt.apply_actions(by_slug([
-            _action_cfg("short-patience", ros_name="/no_such_server_short"),
-            _action_cfg("long-patience", ros_name="/no_such_server_long"),
-        ]))
+        await rt.apply_actions(
+            by_slug(
+                [
+                    _action_cfg("short-patience", ros_name="/no_such_server_short"),
+                    _action_cfg("long-patience", ros_name="/no_such_server_long"),
+                ]
+            )
+        )
         start = time.monotonic()
         await rt.invoke("job-short", "short-patience", {"order": 1}, patience_ms=100)
         await rt.invoke("job-long", "long-patience", {"order": 1}, patience_ms=2000)
@@ -3086,8 +3145,12 @@ def test_terminal_result_unavailable_settles_once_and_ignores_a_late_result():
         rt.jobs.start("job-1", "count", "action")
         rt._active_goals["job-1"] = object()
         rt._reconciling["job-1"] = ros_runtime._ReconciledGoal(
-            slug="count", goal_id="goal-1", attached_at=time.monotonic(), deadline=None,
-            first_request_at=time.monotonic(), requests=1,
+            slug="count",
+            goal_id="goal-1",
+            attached_at=time.monotonic(),
+            deadline=None,
+            first_request_at=time.monotonic(),
+            requests=1,
         )
 
         rt._settle_terminal_result_unavailable("job-1", "count")
@@ -3122,10 +3185,12 @@ def test_terminal_result_timeout_settles_one_goal_despite_another_active_goal():
             rt.jobs.start(job_id, "count", "action")
             rt._job_goal_ids[job_id] = goal_id
             tracker.register_own_goal(goal_id, job_id)
-        tracker._on_status(_status_array(
-            (first, GoalStatus.STATUS_SUCCEEDED),
-            (second, GoalStatus.STATUS_EXECUTING),
-        ))
+        tracker._on_status(
+            _status_array(
+                (first, GoalStatus.STATUS_SUCCEEDED),
+                (second, GoalStatus.STATUS_EXECUTING),
+            )
+        )
         observed = tracker.terminal_seen_at(first)
         tracker._on_status(_status_array((second, GoalStatus.STATUS_EXECUTING)))
         rt._check_terminal_result_timeouts(observed + ros_runtime.TERMINAL_RESULT_WAIT_S - 0.001)
@@ -3159,9 +3224,12 @@ def test_terminal_result_timeout_leaves_a_normal_result_unchanged():
         tracker.register_own_goal(goal_id, "job-1")
         tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_SUCCEEDED)))
         observed = tracker.terminal_seen_at(goal_id)
-        future = SimpleNamespace(result=lambda: SimpleNamespace(
-            status=GoalStatus.STATUS_SUCCEEDED, result=Fibonacci.Result(),
-        ))
+        future = SimpleNamespace(
+            result=lambda: SimpleNamespace(
+                status=GoalStatus.STATUS_SUCCEEDED,
+                result=Fibonacci.Result(),
+            )
+        )
         rt._on_action_result("job-1", "count", future)
         rt._check_terminal_result_timeouts(observed + ros_runtime.TERMINAL_RESULT_WAIT_S)
         return await rt.jobs.updates.get(), rt.jobs.updates.try_get()
@@ -3175,7 +3243,10 @@ def test_action_failed_message_names_abort_and_keeps_every_other_status_as_a_num
     """fleetless/fleetless#1220: ABORTED is the status a server sends on
     purpose, so it gets words; the rest stay the number ROS gave."""
     assert ros_runtime._action_failed_message(GoalStatus.STATUS_ABORTED) == "the action was aborted"
-    assert ros_runtime._action_failed_message(GoalStatus.STATUS_CANCELING) == "the action ended with status 3"
+    assert (
+        ros_runtime._action_failed_message(GoalStatus.STATUS_CANCELING)
+        == "the action ended with status 3"
+    )
     assert ros_runtime._action_failed_message(None) == "the action ended with status None"
 
 
@@ -3191,9 +3262,12 @@ def test_an_aborted_goal_fails_as_aborted_and_keeps_its_result():
         rt.jobs.start("job-1", "count", "action")
         result = Fibonacci.Result()
         result.sequence = [0, 1, 1]
-        future = SimpleNamespace(result=lambda: SimpleNamespace(
-            status=GoalStatus.STATUS_ABORTED, result=result,
-        ))
+        future = SimpleNamespace(
+            result=lambda: SimpleNamespace(
+                status=GoalStatus.STATUS_ABORTED,
+                result=result,
+            )
+        )
         rt._on_action_result("job-1", "count", future)
         return await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
 
@@ -3209,9 +3283,12 @@ def test_a_goal_ending_on_another_status_keeps_the_number():
     async def body(rt):
         await rt.apply_actions(by_slug([_action_cfg("count")]))
         rt.jobs.start("job-1", "count", "action")
-        future = SimpleNamespace(result=lambda: SimpleNamespace(
-            status=GoalStatus.STATUS_CANCELING, result=Fibonacci.Result(),
-        ))
+        future = SimpleNamespace(
+            result=lambda: SimpleNamespace(
+                status=GoalStatus.STATUS_CANCELING,
+                result=Fibonacci.Result(),
+            )
+        )
         rt._on_action_result("job-1", "count", future)
         return await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
 
@@ -3223,6 +3300,7 @@ def test_a_goal_ending_on_another_status_keeps_the_number():
 def test_an_aborted_external_goal_fails_as_aborted_without_a_result():
     """An external goal is settled from `_action/status`, which carries no
     result: the same words, `result` stays `None`."""
+
     async def body(rt):
         await rt.apply_actions(by_slug([_action_cfg("count")]))
         rt.jobs.start("job-x", "count", "action")
@@ -3236,7 +3314,7 @@ def test_an_aborted_external_goal_fails_as_aborted_without_a_result():
 
 
 def test_server_is_ready_raising_is_treated_as_not_ready_and_logged_once_per_job():
-    """"server_is_ready() raising: treated as not-ready for the debounce,
+    """ "server_is_ready() raising: treated as not-ready for the debounce,
     and logged once per job" (spec, "Error handling") — not once per tick,
     which at `WATCHDOG_INTERVAL_S` would be hundreds of log lines for
     one outage. `server_is_ready` is monkey-patched on the real
@@ -3344,7 +3422,8 @@ def test_a_job_that_ends_normally_leaves_no_liveness_bookkeeping_behind():
         entry = rt._actions["count"]
         bookkeeping = {
             "job_goal_ids_has_job_1": "job-1" in rt._job_goal_ids,
-            "tracker_still_knows_the_goal": entry.tracker.job_id_for(updates[0].goal_id) is not None,
+            "tracker_still_knows_the_goal": entry.tracker.job_id_for(updates[0].goal_id)
+            is not None,
             "liveness_since": entry.liveness_since,
             "liveness_confirmed_ready": entry.liveness_confirmed_ready,
             "liveness_first_tick": entry.liveness_first_tick,
@@ -3545,10 +3624,12 @@ def test_first_terminal_status_observation_survives_duplicate_and_missing_snapsh
         second = "22222222-2222-4222-8222-222222222222"
         tracker.register_own_goal(first, "job-1")
         tracker.register_own_goal(second, "job-2")
-        tracker._on_status(_status_array(
-            (first, GoalStatus.STATUS_SUCCEEDED),
-            (second, GoalStatus.STATUS_EXECUTING),
-        ))
+        tracker._on_status(
+            _status_array(
+                (first, GoalStatus.STATUS_SUCCEEDED),
+                (second, GoalStatus.STATUS_EXECUTING),
+            )
+        )
         observed = tracker.terminal_seen_at(first)
         assert observed is not None
         assert tracker.terminal_seen_at(second) is None
@@ -3578,9 +3659,12 @@ def test_the_tracker_drops_feedback_of_goals_that_ended_or_left_the_status():
         )
         for goal_id in (running, ended, gone):
             tracker._feedback[goal_id] = _fake_feedback(waypoint=1)
-        tracker._on_status(_status_array(
-            (running, GoalStatus.STATUS_EXECUTING), (ended, GoalStatus.STATUS_SUCCEEDED),
-        ))
+        tracker._on_status(
+            _status_array(
+                (running, GoalStatus.STATUS_EXECUTING),
+                (ended, GoalStatus.STATUS_SUCCEEDED),
+            )
+        )
         return set(tracker._feedback), running
 
     remaining, running = run(body)
@@ -3649,7 +3733,8 @@ def test_a_flapping_external_goal_between_two_ticks_is_never_reported():
                 wait_until(lambda: result_future.done(), timeout=3.0)
                 tracker = rt._actions["count"].tracker
                 wait_until(
-                    lambda: tracker.status_of(goal_id) == GoalStatus.STATUS_SUCCEEDED, timeout=3.0,
+                    lambda: tracker.status_of(goal_id) == GoalStatus.STATUS_SUCCEEDED,
+                    timeout=3.0,
                 )
                 rt._emit_job_heartbeats()
                 await asyncio.sleep(0.05)
@@ -3865,9 +3950,14 @@ class _FakeResultService:
         from types import SimpleNamespace
 
         _goal_id, callback = self.requests[index]
-        callback(SimpleNamespace(result=lambda: SimpleNamespace(
-            status=status, result=Fibonacci.Result(),
-        )))
+        callback(
+            SimpleNamespace(
+                result=lambda: SimpleNamespace(
+                    status=status,
+                    result=Fibonacci.Result(),
+                )
+            )
+        )
 
 
 #: An injected clock this far after the real one finds the real tick with
@@ -3892,7 +3982,9 @@ RESTART_SETTLE_TIMEOUT_S = (
 
 
 @pytest.mark.parametrize("repeat_status", [False, True], ids=["no-new-status", "repeated-status"])
-def test_a_restart_longer_than_the_result_bound_still_asks_the_server(repeat_status, reattached_lines):
+def test_a_restart_longer_than_the_result_bound_still_asks_the_server(
+    repeat_status, reattached_lines
+):
     """The goal ended longer than `TERMINAL_RESULT_WAIT_S` before the
     restarted bridge came back. The persisted time of its end says that it
     ended, not that its result had its wait: the job stays `running` at
@@ -3910,8 +4002,10 @@ def test_a_restart_longer_than_the_result_bound_still_asks_the_server(repeat_sta
             rt1.start(asyncio.get_event_loop())
             await rt1.apply_actions(by_slug([cfg]))
             tracker = rt1._actions["count"].tracker
-            _on_executor(rt1, lambda: tracker._on_status(
-                _status_array((goal_id, GoalStatus.STATUS_SUCCEEDED))))
+            _on_executor(
+                rt1,
+                lambda: tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_SUCCEEDED))),
+            )
         finally:
             rt1.stop()
 
@@ -3920,7 +4014,8 @@ def test_a_restart_longer_than_the_result_bound_still_asks_the_server(repeat_sta
         persisted = load_terminal_observations(mapping_path(state_dir))["job-1"]
         assert abs(persisted - time.time()) < 1
         save_mapping(
-            mapping_path(state_dir), {"job-1": ("count", goal_id)},
+            mapping_path(state_dir),
+            {"job-1": ("count", goal_id)},
             {"job-1": persisted - (ros_runtime.TERMINAL_RESULT_WAIT_S + 1)},
         )
 
@@ -3932,11 +4027,19 @@ def test_a_restart_longer_than_the_result_bound_still_asks_the_server(repeat_sta
             goal = rt2._reconciling["job-1"]
             restored = tracker.terminal_seen_at(goal_id)
             if repeat_status:
-                _on_executor(rt2, lambda: tracker._on_status(
-                    _status_array((goal_id, GoalStatus.STATUS_SUCCEEDED))))
+                _on_executor(
+                    rt2,
+                    lambda: tracker._on_status(
+                        _status_array((goal_id, GoalStatus.STATUS_SUCCEEDED))
+                    ),
+                )
                 seen = tracker.terminal_seen_at(goal_id)
-                _on_executor(rt2, lambda: tracker._on_status(
-                    _status_array((goal_id, GoalStatus.STATUS_SUCCEEDED))))
+                _on_executor(
+                    rt2,
+                    lambda: tracker._on_status(
+                        _status_array((goal_id, GoalStatus.STATUS_SUCCEEDED))
+                    ),
+                )
                 assert tracker.terminal_seen_at(goal_id) == seen
             states = []
             for now in (
@@ -3982,14 +4085,18 @@ def test_a_restart_longer_than_the_result_bound_still_asks_the_server(repeat_sta
     assert leftover is None
     assert reattached_lines("job-1") == [
         _ReattachedLine(
-            slug="count", requests=0, answered=False,
+            slug="count",
+            requests=0,
+            answered=False,
             outcome="still running when the bridge stopped",
         ),
         _ReattachedLine(slug="count", requests=2, answered=True, outcome="succeeded"),
     ]
 
 
-def test_a_restarted_bridge_that_asked_and_heard_nothing_settles_job_lost_at_the_bound(reattached_lines):
+def test_a_restarted_bridge_that_asked_and_heard_nothing_settles_job_lost_at_the_bound(
+    reattached_lines,
+):
     """A goal that ended while the bridge was down, a result service that
     is matched and never answers: asked five times, 2 s apart
     (`RESULT_REQUEST_RETRY_S`), and `lost`/`job_lost` exactly
@@ -4003,7 +4110,9 @@ def test_a_restarted_bridge_that_asked_and_heard_nothing_settles_job_lost_at_the
         state_dir = pathlib.Path(tempfile.mkdtemp())
         goal_id = "11111111-1111-4111-8111-111111111111"
         save_mapping(
-            mapping_path(state_dir), {"job-1": ("count", goal_id)}, {"job-1": time.time()},
+            mapping_path(state_dir),
+            {"job-1": ("count", goal_id)},
+            {"job-1": time.time()},
         )
         rt = RosRuntime(node_name="test_restart_heard_nothing", goal_state_dir=state_dir)
         try:
@@ -4034,8 +4143,12 @@ def test_a_restarted_bridge_that_asked_and_heard_nothing_settles_job_lost_at_the
             _check_both_at(rt, first + wait + retry)
             await asyncio.sleep(0.1)
             return (
-                counted, before_bound, update, rt.jobs.updates.try_get(),
-                [goal_id for goal_id, _ in service.requests], rt._reconciling,
+                counted,
+                before_bound,
+                update,
+                rt.jobs.updates.try_get(),
+                [goal_id for goal_id, _ in service.requests],
+                rt._reconciling,
             )
         finally:
             rt.stop()
@@ -4043,10 +4156,14 @@ def test_a_restarted_bridge_that_asked_and_heard_nothing_settles_job_lost_at_the
     counted, before_bound, update, leftover, requested, reconciling = asyncio.run(body())
     assert counted == [
         (0.0, 1),
-        (retry - 0.001, 1), (retry, 2),
-        (2 * retry - 0.001, 2), (2 * retry, 3),
-        (3 * retry - 0.001, 3), (3 * retry, 4),
-        (4 * retry - 0.001, 4), (4 * retry, 5),
+        (retry - 0.001, 1),
+        (retry, 2),
+        (2 * retry - 0.001, 2),
+        (2 * retry, 3),
+        (3 * retry - 0.001, 3),
+        (3 * retry, 4),
+        (4 * retry - 0.001, 4),
+        (4 * retry, 5),
     ]
     assert before_bound == ("running", 5)
     assert (update.state, update.error[0]) == ("lost", "job_lost")
@@ -4070,7 +4187,9 @@ def test_restarted_terminal_goal_accepts_a_result_after_its_original_deadline():
         state_dir = pathlib.Path(tempfile.mkdtemp())
         goal_id = "11111111-1111-4111-8111-111111111111"
         save_mapping(
-            mapping_path(state_dir), {"job-1": ("count", goal_id)}, {"job-1": time.time()},
+            mapping_path(state_dir),
+            {"job-1": ("count", goal_id)},
+            {"job-1": time.time()},
         )
         rt = RosRuntime(node_name="test_terminal_result_after_restart", goal_state_dir=state_dir)
         try:
@@ -4078,9 +4197,12 @@ def test_restarted_terminal_goal_accepts_a_result_after_its_original_deadline():
             await rt.apply_actions(by_slug([cfg]))
             observed = rt._reconciling["job-1"].attached_at
             _check_both_at(rt, observed + ros_runtime.TERMINAL_RESULT_WAIT_S + 1)
-            future = SimpleNamespace(result=lambda: SimpleNamespace(
-                status=GoalStatus.STATUS_SUCCEEDED, result=Fibonacci.Result(),
-            ))
+            future = SimpleNamespace(
+                result=lambda: SimpleNamespace(
+                    status=GoalStatus.STATUS_SUCCEEDED,
+                    result=Fibonacci.Result(),
+                )
+            )
             _on_executor(rt, lambda: rt._on_reconciled_goal_result("job-1", "count", future))
             _check_both_at(rt, observed + ros_runtime.TERMINAL_RESULT_WAIT_S + 2)
             update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
@@ -4115,8 +4237,10 @@ def test_a_restarted_bridge_whose_result_service_never_matches_settles_at_the_di
             await rt.apply_actions(by_slug([cfg]))
             assert rt.jobs.state_of("job-1") == "running"
             tracker = rt._actions["count"].tracker
-            _on_executor(rt, lambda: tracker._on_status(
-                _status_array((goal_id, GoalStatus.STATUS_SUCCEEDED))))
+            _on_executor(
+                rt,
+                lambda: tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_SUCCEEDED))),
+            )
             observed = tracker.terminal_seen_at(goal_id)
             deadline = rt._reconciling["job-1"].deadline
             _check_both_at(rt, observed + ros_runtime.TERMINAL_RESULT_WAIT_S)
@@ -4125,8 +4249,10 @@ def test_a_restarted_bridge_whose_result_service_never_matches_settles_at_the_di
             before_deadline = rt.jobs.state_of("job-1")
             _check_both_at(rt, deadline)
             update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
-            _on_executor(rt, lambda: tracker._on_status(
-                _status_array((goal_id, GoalStatus.STATUS_SUCCEEDED))))
+            _on_executor(
+                rt,
+                lambda: tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_SUCCEEDED))),
+            )
             _check_both_at(rt, deadline + 1)
             await asyncio.sleep(0.1)
             return at_wait, before_deadline, update, rt.jobs.updates.try_get(), rt._reconciling
@@ -4148,14 +4274,18 @@ def test_a_restarted_bridge_whose_result_service_never_matches_settles_at_the_di
     ]
 
 
-def test_a_goal_that_ends_after_a_restart_before_its_result_service_matches_still_settles(reattached_lines):
+def test_a_goal_that_ends_after_a_restart_before_its_result_service_matches_still_settles(
+    reattached_lines,
+):
     """Seen active after the restart, then ended, and its result service
     never matched: being active disarmed the reconcile deadline, and no
     request was out for `TERMINAL_RESULT_WAIT_S` to bound. The deadline
     arms again from the goal's last active status, so the job still ends
     `lost`/`job_lost`, once, instead of staying `running` for ever."""
     cfg = _action_cfg("count", ros_name="/count_ends_before_result_service_matches")
-    bound = ros_runtime.ACTION_SERVER_DISCOVERY_GRACE_S + ros_runtime.ACTION_SERVER_LIVENESS_DEBOUNCE_S
+    bound = (
+        ros_runtime.ACTION_SERVER_DISCOVERY_GRACE_S + ros_runtime.ACTION_SERVER_LIVENESS_DEBOUNCE_S
+    )
 
     async def body():
         state_dir = pathlib.Path(tempfile.mkdtemp())
@@ -4302,10 +4432,14 @@ def _reattached_lines(records, job_id):
         slug = message.split("(slug ", 1)[1].split(")", 1)[0].strip("'")
         answer = message.split("answer ", 1)[1].split(" ", 1)[0]
         counted, outcome = message.rsplit("; ", 2)[1:]
-        lines.append(_ReattachedLine(
-            slug=slug, requests=int(counted.split(" ", 1)[0]),
-            answered=answer != "never", outcome=outcome,
-        ))
+        lines.append(
+            _ReattachedLine(
+                slug=slug,
+                requests=int(counted.split(" ", 1)[0]),
+                answered=answer != "never",
+                outcome=outcome,
+            )
+        )
     return lines
 
 
@@ -4450,7 +4584,9 @@ def test_a_persisted_goal_whose_server_is_gone_after_a_restart_ends_action_serve
     assert leftover is None
 
 
-def test_a_bridge_restart_fetches_the_result_of_a_goal_that_ended_while_down(reattached_lines, request):
+def test_a_bridge_restart_fetches_the_result_of_a_goal_that_ended_while_down(
+    reattached_lines, request
+):
     """The goal finishes entirely while nothing is running, and the next
     process to read the persisted mapping still gets the real, true
     outcome, fetched from the action server rather than guessed. The
@@ -4664,11 +4800,20 @@ def test_a_reattached_job_settled_elsewhere_and_delivered_before_the_next_check_
         now = time.monotonic()
         rt.jobs.start("job-1", "count", "action")
         rt._reconciling["job-1"] = ros_runtime._ReconciledGoal(
-            slug="count", goal_id="goal-1", attached_at=now, deadline=now + 60.0,
+            slug="count",
+            goal_id="goal-1",
+            attached_at=now,
+            deadline=now + 60.0,
         )
-        _on_executor(rt, lambda: rt._emit_job(
-            "job-1", "count", "lost", error=("action_server_lost", "the server is gone"),
-        ))
+        _on_executor(
+            rt,
+            lambda: rt._emit_job(
+                "job-1",
+                "count",
+                "lost",
+                error=("action_server_lost", "the server is gone"),
+            ),
+        )
         update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
         rt.jobs.mark_delivered(update)
         _on_executor(rt, rt._check_reconciled_goals)
@@ -4678,7 +4823,9 @@ def test_a_reattached_job_settled_elsewhere_and_delivered_before_the_next_check_
     assert (update.state, update.error[0]) == ("lost", "action_server_lost")
     assert reconciling == {}
     assert reattached_lines("job-1") == [
-        _ReattachedLine(slug="count", requests=0, answered=False, outcome="lost/action_server_lost"),
+        _ReattachedLine(
+            slug="count", requests=0, answered=False, outcome="lost/action_server_lost"
+        ),
     ]
 
 
@@ -4935,9 +5082,9 @@ def test_applying_a_service_creates_a_client_and_reports_no_errors():
 
 def test_an_unresolvable_service_type_is_a_per_slug_error():
     async def body(rt):
-        return await rt.apply_services(by_slug(
-            [_service_cfg("bad", type_="nonexistent_pkg/srv/Ghost"), _service_cfg("good")]
-        ))
+        return await rt.apply_services(
+            by_slug([_service_cfg("bad", type_="nonexistent_pkg/srv/Ghost"), _service_cfg("good")])
+        )
 
     errors = run(body)
     assert {e.slug for e in errors} == {"bad"}
@@ -4945,9 +5092,7 @@ def test_an_unresolvable_service_type_is_a_per_slug_error():
 
 def test_a_request_template_that_cannot_build_the_request_is_a_per_slug_error():
     async def body(rt):
-        return await rt.apply_services(by_slug(
-            [_service_cfg("do_it", message={"warp_factor": 9})]
-        ))
+        return await rt.apply_services(by_slug([_service_cfg("do_it", message={"warp_factor": 9})]))
 
     errors = run(body)
     assert len(errors) == 1
@@ -5005,7 +5150,9 @@ def test_invoking_a_configured_service_calls_it_and_reports_the_response():
 
 def test_a_service_with_no_server_is_reported_unavailable():
     async def body(rt):
-        await rt.apply_services(by_slug([_service_cfg("do_it", ros_name="/nobody_is_serving_this")]))
+        await rt.apply_services(
+            by_slug([_service_cfg("do_it", ros_name="/nobody_is_serving_this")])
+        )
         await rt.invoke("job-1", "do_it", {}, patience_ms=15000)
         return await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
 
@@ -5142,7 +5289,9 @@ def _assert_settled_within_one_tick(settled, job_id, deadline):
     assert started_at is not None, "no watchdog tick settled {}".format(job_id)
     assert previous is None or previous < deadline, (
         "a tick at {:.1f} ms after the deadline did not settle {}".format(
-            (previous - deadline) * 1000.0, job_id))
+            (previous - deadline) * 1000.0, job_id
+        )
+    )
     late_ms = (started_at - deadline) * 1000.0
     assert late_ms <= WATCHDOG_INTERVAL_S * 1000.0 + TICK_JITTER_MS, late_ms
     if previous is not None:
@@ -5159,7 +5308,9 @@ def _assert_settled_by_the_first_tick_from(settled, job_id, deadline):
     assert started_at is not None, "no watchdog tick settled {}".format(job_id)
     assert previous is None or previous < deadline, (
         "a tick at {:.1f} ms after the deadline did not settle {}".format(
-            (previous - deadline) * 1000.0, job_id))
+            (previous - deadline) * 1000.0, job_id
+        )
+    )
 
 
 def test_the_watchdog_tick_exists_only_while_a_service_call_is_due():
@@ -5450,9 +5601,16 @@ def test_invoking_beyond_the_tracked_job_bound_is_refused_job_queue_full():
     async def body(rt):
         stop_server = _start_trigger_server(delay=0.5)
         try:
-            await rt.apply_services(by_slug(
-                [_service_cfg("svc-1"), _service_cfg("svc-2"), _service_cfg("svc-3"), _service_cfg("svc-4")]
-            ))
+            await rt.apply_services(
+                by_slug(
+                    [
+                        _service_cfg("svc-1"),
+                        _service_cfg("svc-2"),
+                        _service_cfg("svc-3"),
+                        _service_cfg("svc-4"),
+                    ]
+                )
+            )
             await rt.invoke("job-1", "svc-1", {}, patience_ms=15000)
             await rt.invoke("job-2", "svc-2", {}, patience_ms=15000)
             await rt.invoke("job-3", "svc-3", {}, patience_ms=15000)
@@ -5485,9 +5643,16 @@ def test_the_bound_is_on_admission_not_on_the_update_queue_itself():
     async def body(rt):
         stop_server = _start_trigger_server(delay=0.2)
         try:
-            await rt.apply_services(by_slug(
-                [_service_cfg("svc-1"), _service_cfg("svc-2"), _service_cfg("svc-3"), _service_cfg("svc-4")]
-            ))
+            await rt.apply_services(
+                by_slug(
+                    [
+                        _service_cfg("svc-1"),
+                        _service_cfg("svc-2"),
+                        _service_cfg("svc-3"),
+                        _service_cfg("svc-4"),
+                    ]
+                )
+            )
             await rt.invoke("job-1", "svc-1", {}, patience_ms=15000)
             await rt.invoke("job-2", "svc-2", {}, patience_ms=15000)
             await rt.invoke("job-3", "svc-3", {}, patience_ms=15000)
@@ -5557,9 +5722,14 @@ def test_applying_a_publisher_creates_a_handle_and_reports_no_errors():
 
 def test_an_unresolvable_publisher_type_is_a_per_slug_error():
     async def body(rt):
-        return await rt.apply_publishers(by_slug(
-            [_publisher_cfg("bad", type_="nonexistent_pkg/msg/Ghost", failsafe={}), _publisher_cfg("good")]
-        ))
+        return await rt.apply_publishers(
+            by_slug(
+                [
+                    _publisher_cfg("bad", type_="nonexistent_pkg/msg/Ghost", failsafe={}),
+                    _publisher_cfg("good"),
+                ]
+            )
+        )
 
     errors = run(body)
     assert {e.slug for e in errors} == {"bad"}
@@ -5567,9 +5737,9 @@ def test_an_unresolvable_publisher_type_is_a_per_slug_error():
 
 def test_a_publish_template_that_cannot_build_the_message_is_a_per_slug_error():
     async def body(rt):
-        return await rt.apply_publishers(by_slug(
-            [_publisher_cfg("drive", message={"warp_factor": 9}, parameters={})]
-        ))
+        return await rt.apply_publishers(
+            by_slug([_publisher_cfg("drive", message={"warp_factor": 9}, parameters={})])
+        )
 
     errors = run(body)
     assert len(errors) == 1
@@ -5690,9 +5860,7 @@ def test_a_republished_publisher_is_re_checked_for_a_placeholder_in_its_failsafe
 
 def test_a_shared_message_that_does_not_exist_refuses_the_publisher():
     async def body(rt):
-        return await rt.apply_publishers(
-            by_slug([_publisher_cfg("drive", failsafe="${stop}")]), {}
-        )
+        return await rt.apply_publishers(by_slug([_publisher_cfg("drive", failsafe="${stop}")]), {})
 
     errors = run(body)
     assert len(errors) == 1
@@ -5726,9 +5894,9 @@ def test_an_unbuildable_failsafe_body_is_a_per_slug_error():
     discover a typo."""
 
     async def body(rt):
-        return await rt.apply_publishers(by_slug(
-            [_publisher_cfg("drive", failsafe={"not_a_field": 1})]
-        ))
+        return await rt.apply_publishers(
+            by_slug([_publisher_cfg("drive", failsafe={"not_a_field": 1})])
+        )
 
     errors = run(body)
     assert len(errors) == 1
@@ -5790,7 +5958,9 @@ class _StubNode:
 
 
 def _stub_witness(subscription, node=None, topic="/cmd_vel"):
-    return _Witness(topic=topic, received=[], subscription=subscription, node=node, stop=lambda: None)
+    return _Witness(
+        topic=topic, received=[], subscription=subscription, node=node, stop=lambda: None
+    )
 
 
 def test_a_matched_wait_returns_once_both_sides_have_matched():
@@ -5818,7 +5988,10 @@ def test_a_matched_wait_names_both_sides_when_neither_matched():
     with pytest.raises(AssertionError) as raised:
         _wait_until_matched(_StubPublisher(0), _stub_witness(_StubSubscription(0)), timeout=0.1)
     message = str(raised.value)
-    assert "the publisher has not matched the witness and the witness has not matched the publisher" in message
+    assert (
+        "the publisher has not matched the witness and the witness has not matched the publisher"
+        in message
+    )
 
 
 def test_a_matched_wait_without_a_reader_side_count_asks_the_witness_graph():
@@ -5826,7 +5999,9 @@ def test_a_matched_wait_without_a_reader_side_count_asks_the_witness_graph():
     _wait_until_matched(_StubPublisher(1), _stub_witness(object(), node=node), timeout=0.2)
     assert node.asked and set(node.asked) == {"/cmd_vel"}
     with pytest.raises(AssertionError, match="the witness has not matched the publisher"):
-        _wait_until_matched(_StubPublisher(1), _stub_witness(object(), node=_StubNode(0)), timeout=0.1)
+        _wait_until_matched(
+            _StubPublisher(1), _stub_witness(object(), node=_StubNode(0)), timeout=0.1
+        )
 
 
 def test_a_witness_process_that_cannot_subscribe_fails_its_wait_with_its_exit_code_and_stderr():
@@ -5837,7 +6012,9 @@ def test_a_witness_process_that_cannot_subscribe_fails_its_wait_with_its_exit_co
     try:
         started = time.monotonic()
         with pytest.raises(AssertionError) as raised:
-            witness.wait_for("ready", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness process never became ready")
+            witness.wait_for(
+                "ready", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness process never became ready"
+            )
         # Failed because the process exited, not because the timeout ran out.
         assert time.monotonic() - started < WITNESS_PROCESS_READY_TIMEOUT_S / 2
     finally:
@@ -5854,7 +6031,9 @@ def test_a_stopped_witness_process_is_gone_and_a_wait_that_runs_out_says_what_di
     comes names what did not happen and that the process is still running."""
     witness = _start_witness_process("/witness_process/silent")
     try:
-        witness.wait_for("ready", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness process never became ready")
+        witness.wait_for(
+            "ready", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness process never became ready"
+        )
         with pytest.raises(AssertionError) as raised:
             witness.wait_for("rx", 0.3, "the witness process received nothing")
     finally:
@@ -5894,11 +6073,18 @@ def test_a_command_published_at_the_bridges_match_reaches_a_subscriber_in_anothe
     async def body(rt):
         # A failsafe timeout the test cannot reach: no failsafe may stand in
         # for the command.
-        assert await rt.apply_publishers(by_slug([_publisher_cfg("drive", topic=topic, timeout_ms=60_000)])) == []
+        assert (
+            await rt.apply_publishers(
+                by_slug([_publisher_cfg("drive", topic=topic, timeout_ms=60_000)])
+            )
+            == []
+        )
         handle = _writer_of(rt, "drive")
         witness = _start_witness_process(topic)
         try:
-            witness.wait_for("ready", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness process never became ready")
+            witness.wait_for(
+                "ready", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness process never became ready"
+            )
             # The bridge's side only, and finely: waiting for both sides here
             # would close the gap this test is about.
             try:
@@ -5908,8 +6094,11 @@ def test_a_command_published_at_the_bridges_match_reaches_a_subscriber_in_anothe
                     interval=0.001,
                 )
             except AssertionError:
-                raise AssertionError("{}: the bridge's publisher never matched the witness process within {}s: {}".format(
-                    topic, WITNESS_PROCESS_READY_TIMEOUT_S, witness.describe())) from None
+                raise AssertionError(
+                    "{}: the bridge's publisher never matched the witness process within {}s: {}".format(
+                        topic, WITNESS_PROCESS_READY_TIMEOUT_S, witness.describe()
+                    )
+                ) from None
             t_pub = time.monotonic()
             await rt.publish("drive", {"speed": 1.0})
             rx = witness.wait_for(
@@ -5928,12 +6117,14 @@ def test_a_command_published_at_the_bridges_match_reaches_a_subscriber_in_anothe
                 order = "not resolved, the command arrived before the witness reported its match"
             else:
                 order = "publish before the witness's match"
-            print("witness order: {} (t_pub={:.6f}, matched={}, rx={:.6f})".format(
-                order,
-                t_pub,
-                "{:.6f}".format(matched["t"]) if matched else "none",
-                rx["t"],
-            ))
+            print(
+                "witness order: {} (t_pub={:.6f}, matched={}, rx={:.6f})".format(
+                    order,
+                    t_pub,
+                    "{:.6f}".format(matched["t"]) if matched else "none",
+                    rx["t"],
+                )
+            )
             return rx
         finally:
             witness.stop()
@@ -6059,10 +6250,14 @@ def test_the_failsafe_re_arms_on_the_next_publish():
         try:
             wait_until(lambda: rt._failsafe.subscription_count("drive") > 0)
             await rt.publish("drive", {"speed": 1.0})
-            wait_until(lambda: len(received) >= 2, timeout=DELIVERY_TIMEOUT_S)  # publish, first failsafe
+            wait_until(
+                lambda: len(received) >= 2, timeout=DELIVERY_TIMEOUT_S
+            )  # publish, first failsafe
 
             await rt.publish("drive", {"speed": 2.0})  # driving again
-            wait_until(lambda: len(received) >= 4, timeout=DELIVERY_TIMEOUT_S)  # publish, second failsafe
+            wait_until(
+                lambda: len(received) >= 4, timeout=DELIVERY_TIMEOUT_S
+            )  # publish, second failsafe
         finally:
             stop_sub()
         return received
@@ -6166,8 +6361,10 @@ def test_a_removed_armed_publisher_is_destroyed_once_its_failsafe_is_acknowledge
             wait_until(lambda: len(received) == 1, timeout=DELIVERY_TIMEOUT_S)
             await rt.apply_publishers(by_slug([]))
             # Within the bound, and the graph's word on it after that.
-            wait_until(lambda: rt._node.count_publishers("/cmd_vel") == 0,
-                       timeout=PARTING_FAILSAFE_ACK_TIMEOUT_S + 1.0)
+            wait_until(
+                lambda: rt._node.count_publishers("/cmd_vel") == 0,
+                timeout=PARTING_FAILSAFE_ACK_TIMEOUT_S + 1.0,
+            )
             # Retirement means the RTPS reader *acknowledged* the sample, not
             # that this subscriber's callback has run: the witness has its own
             # context and its own executor. Asserting on `received` straight
@@ -6213,8 +6410,10 @@ def test_a_retiring_publisher_nobody_acknowledges_is_destroyed_at_its_bound():
         await rt.apply_publishers(by_slug([]))
         await asyncio.sleep(PARTING_FAILSAFE_ACK_TIMEOUT_S / 2)
         still_retiring = rt._node.count_publishers("/cmd_vel")
-        wait_until(lambda: rt._node.count_publishers("/cmd_vel") == 0,
-                   timeout=PARTING_FAILSAFE_ACK_TIMEOUT_S + 1.0)
+        wait_until(
+            lambda: rt._node.count_publishers("/cmd_vel") == 0,
+            timeout=PARTING_FAILSAFE_ACK_TIMEOUT_S + 1.0,
+        )
         wait_until(lambda: any("was not acknowledged" in r.getMessage() for r in handler.records))
         return still_retiring, time.monotonic() - removed_at
 
@@ -6241,8 +6440,10 @@ def test_a_publisher_whose_watchdog_already_fired_still_retires():
         await rt.apply_publishers(by_slug([]))
         await asyncio.sleep(0.5)
         retiring = rt._node.count_publishers("/cmd_vel")
-        wait_until(lambda: rt._node.count_publishers("/cmd_vel") == 0,
-                   timeout=PARTING_FAILSAFE_ACK_TIMEOUT_S + 1.0)
+        wait_until(
+            lambda: rt._node.count_publishers("/cmd_vel") == 0,
+            timeout=PARTING_FAILSAFE_ACK_TIMEOUT_S + 1.0,
+        )
         return retiring
 
     # Holds the writer in retirement for the length of the check above.
@@ -6263,14 +6464,20 @@ def test_a_driven_publisher_can_change_its_type_on_the_same_topic():
             _wait_until_matched(_writer_of(rt, "drive"), witness)
             await rt.publish("drive", {"speed": 1.0})
             wait_until(lambda: len(received) == 1, timeout=DELIVERY_TIMEOUT_S)
-            errors = await rt.apply_publishers(by_slug([_publisher_cfg(
-                "drive",
-                type_="std_msgs/msg/Float64",
-                message={"data": "${speed}"},
-                parameters={"speed": ParameterSpec(type="float64")},
-                failsafe={"data": 0.0},
-                timeout_ms=60_000,
-            )]))
+            errors = await rt.apply_publishers(
+                by_slug(
+                    [
+                        _publisher_cfg(
+                            "drive",
+                            type_="std_msgs/msg/Float64",
+                            message={"data": "${speed}"},
+                            parameters={"speed": ParameterSpec(type="float64")},
+                            failsafe={"data": 0.0},
+                            timeout_ms=60_000,
+                        )
+                    ]
+                )
+            )
             wait_until(lambda: len(received) >= 2, timeout=DELIVERY_TIMEOUT_S)
             type_now = rt._publishers["drive"].type_name if "drive" in rt._publishers else None
         finally:
@@ -6310,9 +6517,13 @@ def test_retargeting_an_armed_publisher_fires_the_failsafe_on_the_old_topic():
 
     async def body(rt):
         # Unreachable timeout, as in the removal test above.
-        await rt.apply_publishers(by_slug([_publisher_cfg("drive", topic="/cmd_vel", timeout_ms=60_000)]))
+        await rt.apply_publishers(
+            by_slug([_publisher_cfg("drive", topic="/cmd_vel", timeout_ms=60_000)])
+        )
         old_witness = _start_witness("/cmd_vel", Twist, own_context=True)
-        new_received, _, stop_new = _start_independent_subscriber("/cmd_vel2", Twist, own_context=True)
+        new_received, _, stop_new = _start_independent_subscriber(
+            "/cmd_vel2", Twist, own_context=True
+        )
         old_received = old_witness.received
         try:
             _wait_until_matched(_writer_of(rt, "drive"), old_witness)
@@ -6321,9 +6532,9 @@ def test_retargeting_an_armed_publisher_fires_the_failsafe_on_the_old_topic():
             # A short timeout on the new topic, so a retarget that carried the
             # armed state across would fire the watchdog there within the
             # sleep -- and the bridge's own entry says it directly.
-            await rt.apply_publishers(by_slug(
-                [_publisher_cfg("drive", topic="/cmd_vel2", timeout_ms=50)]
-            ))
+            await rt.apply_publishers(
+                by_slug([_publisher_cfg("drive", topic="/cmd_vel2", timeout_ms=50)])
+            )
             assert rt._publishers["drive"].last_activity_at is None  # the new topic starts dormant
             # Polled, not a fixed sleep: the same class of flake
             # test_a_removed_armed_publisher_is_destroyed_once_its_failsafe_is_acknowledged
@@ -6386,8 +6597,15 @@ class _InertCameraAdapter:
     existed)."""
 
     def __init__(
-        self, *, url=None, device=None, credentials=None, on_frame=None, on_error=None,
-        on_jpeg=None, conversion_wanted=None,
+        self,
+        *,
+        url=None,
+        device=None,
+        credentials=None,
+        on_frame=None,
+        on_error=None,
+        on_jpeg=None,
+        conversion_wanted=None,
     ):
         pass
 
@@ -6409,9 +6627,7 @@ def _unused_tcp_port() -> int:
         return s.getsockname()[1]
 
 
-def _start_image_publisher(
-    topic, *, width=64, height=48, hz=30, color=(10, 20, 30), noisy=False
-):
+def _start_image_publisher(topic, *, width=64, height=48, hz=30, color=(10, 20, 30), noisy=False):
     """A real publisher on its own spinning node — synthetic pixels (a solid
     color, not the physical webcam, which keeps the pytest suite off real
     hardware), but a genuine `sensor_msgs/msg/Image`
@@ -6458,9 +6674,9 @@ def test_applying_a_camera_creates_a_subscription_and_reports_no_errors():
 
 def test_an_unresolvable_camera_type_is_a_per_slug_error():
     async def body(rt):
-        return await rt.apply_cameras(by_slug(
-            [_camera_cfg("bad", type_="nonexistent_pkg/msg/Ghost"), _camera_cfg("good")]
-        ))
+        return await rt.apply_cameras(
+            by_slug([_camera_cfg("bad", type_="nonexistent_pkg/msg/Ghost"), _camera_cfg("good")])
+        )
 
     errors = run(body)
     assert {e.slug for e in errors} == {"bad"}
@@ -6468,9 +6684,9 @@ def test_an_unresolvable_camera_type_is_a_per_slug_error():
 
 def test_a_camera_type_that_is_not_image_or_compressed_image_is_a_per_slug_error():
     async def body(rt):
-        return await rt.apply_cameras(by_slug(
-            [_camera_cfg("bad", type_="sensor_msgs/msg/BatteryState")]
-        ))
+        return await rt.apply_cameras(
+            by_slug([_camera_cfg("bad", type_="sensor_msgs/msg/BatteryState")])
+        )
 
     errors = run(body)
     assert len(errors) == 1
@@ -6626,11 +6842,19 @@ def test_a_real_config_apply_reports_a_source_failure_with_nobody_watching_end_t
         cfg = CameraConfig(
             slug="front",
             source=RtspSource(
-                url="rtsp://127.0.0.1:{}/stream".format(unused_port), transport="tcp", credentials=None
+                url="rtsp://127.0.0.1:{}/stream".format(unused_port),
+                transport="tcp",
+                credentials=None,
             ),
-            width=320, height=240, fps=5, bitrate_kbps=500, snapshot_interval_seconds=1,
+            width=320,
+            height=240,
+            fps=5,
+            bitrate_kbps=500,
+            snapshot_interval_seconds=1,
         )
-        errors = await rt.apply_cameras(by_slug([cfg]))  # config apply itself succeeds — the connect happens in the background
+        errors = await rt.apply_cameras(
+            by_slug([cfg])
+        )  # config apply itself succeeds — the connect happens in the background
         assert errors == []
         assert "front" in rt._cameras
         state = await _await_camera_state(rt)
@@ -6754,16 +6978,20 @@ def test_a_recovery_survives_a_credential_fix_that_rebuilds_the_entry():
     def mjpeg_cfg(password):
         return CameraConfig(
             slug="cam",
-            source=MjpegSource(
-                url="http://192.0.2.1/video", credentials=("user", password)
-            ),
-            width=320, height=240, fps=5, bitrate_kbps=500, snapshot_interval_seconds=1,
+            source=MjpegSource(url="http://192.0.2.1/video", credentials=("user", password)),
+            width=320,
+            height=240,
+            fps=5,
+            bitrate_kbps=500,
+            snapshot_interval_seconds=1,
         )
 
     async def body(rt):
         await rt.apply_cameras(by_slug([mjpeg_cfg("wrongpass")]))
         broken_entry = rt._cameras["cam"]
-        rt._on_source_error("cam", broken_entry, "source_auth_failed", "camera rejected the password")
+        rt._on_source_error(
+            "cam", broken_entry, "source_auth_failed", "camera rejected the password"
+        )
         await _drain_camera_states(rt)  # the failure report; not what this test is about
 
         # Retargets the real (still-reconnecting) adapter this credential
@@ -6809,14 +7037,18 @@ def test_a_source_kind_change_does_not_restate_the_old_kinds_error():
     async def body(rt):
         mjpeg_cfg = CameraConfig(
             slug="cam",
-            source=MjpegSource(
-                url="http://192.0.2.1/video", credentials=("user", "wrongpass")
-            ),
-            width=320, height=240, fps=5, bitrate_kbps=500, snapshot_interval_seconds=1,
+            source=MjpegSource(url="http://192.0.2.1/video", credentials=("user", "wrongpass")),
+            width=320,
+            height=240,
+            fps=5,
+            bitrate_kbps=500,
+            snapshot_interval_seconds=1,
         )
         await rt.apply_cameras(by_slug([mjpeg_cfg]))
         broken_entry = rt._cameras["cam"]
-        rt._on_source_error("cam", broken_entry, "source_auth_failed", "camera rejected the password")
+        rt._on_source_error(
+            "cam", broken_entry, "source_auth_failed", "camera rejected the password"
+        )
         await _drain_camera_states(rt)  # the failure report; not what this test is about
 
         # Retargeted to a completely different source kind, same slug —
@@ -6854,10 +7086,12 @@ def test_a_reused_slug_does_not_inherit_a_stale_recovery():
     async def body(rt):
         cfg = CameraConfig(
             slug="cam",
-            source=MjpegSource(
-                url="http://192.0.2.1/video", credentials=("user", "wrongpass")
-            ),
-            width=320, height=240, fps=5, bitrate_kbps=500, snapshot_interval_seconds=1,
+            source=MjpegSource(url="http://192.0.2.1/video", credentials=("user", "wrongpass")),
+            width=320,
+            height=240,
+            fps=5,
+            bitrate_kbps=500,
+            snapshot_interval_seconds=1,
         )
         await rt.apply_cameras(by_slug([cfg]))
         entry = rt._cameras["cam"]
@@ -7068,7 +7302,11 @@ def test_destroying_a_camera_with_a_slow_stopping_adapter_does_not_block_the_exe
         rt._cameras["slow"] = _CameraEntry(
             source=RosSource(topic="/whatever", type=IMAGE_TYPE),
             credentials=None,
-            width=64, height=48, fps=10, bitrate_kbps=500, snapshot_interval_seconds=1,
+            width=64,
+            height=48,
+            fps=10,
+            bitrate_kbps=500,
+            snapshot_interval_seconds=1,
             rate=sampling.MaxHzPolicy(10),
             latest=camera.LatestFrameHolder(),
             raw=camera.RawFrameHolder(),
@@ -7104,9 +7342,9 @@ def test_a_configured_camera_converts_and_stores_incoming_frames():
     async def body(rt):
         stop_pub = _start_image_publisher("/image_raw", width=64, height=48, hz=30)
         try:
-            await rt.apply_cameras(by_slug(
-                [_camera_cfg("front", width=32, height=24, snapshot_interval_seconds=1)]
-            ))
+            await rt.apply_cameras(
+                by_slug([_camera_cfg("front", width=32, height=24, snapshot_interval_seconds=1)])
+            )
             await _pull_snapshot(rt)
             frame = rt._cameras["front"].latest.get()
             return frame.bgr.shape, frame.timestamp_ms
@@ -7140,9 +7378,11 @@ def test_a_camera_throttles_incoming_frames_to_its_configured_fps():
         # wider than the 0.3s window this test actually watches.
         stop_pub = _start_image_publisher("/image_raw", width=16, height=12, hz=50)
         try:
-            await rt.apply_cameras(by_slug(
-                [_camera_cfg("front", width=16, height=12, fps=2, snapshot_interval_seconds=1)]
-            ))
+            await rt.apply_cameras(
+                by_slug(
+                    [_camera_cfg("front", width=16, height=12, fps=2, snapshot_interval_seconds=1)]
+                )
+            )
             await _pull_snapshot(rt)
             first_timestamp = rt._cameras["front"].latest.get().timestamp_ms
             await asyncio.sleep(0.3)
@@ -7212,9 +7452,9 @@ def test_a_snapshot_is_sent_once_a_frame_is_available():
     async def body(rt):
         stop_pub = _start_image_publisher("/image_raw", width=64, height=48, hz=30)
         try:
-            await rt.apply_cameras(by_slug(
-                [_camera_cfg("front", width=32, height=24, snapshot_interval_seconds=1)]
-            ))
+            await rt.apply_cameras(
+                by_slug([_camera_cfg("front", width=32, height=24, snapshot_interval_seconds=1)])
+            )
             return await _pull_snapshot(rt)
         finally:
             stop_pub()
@@ -7242,9 +7482,9 @@ def test_snapshots_are_rate_limited_to_the_configured_interval():
     async def body(rt):
         stop_pub = _start_image_publisher("/image_raw", width=16, height=12, hz=50)
         try:
-            await rt.apply_cameras(by_slug(
-                [_camera_cfg("front", width=16, height=12, snapshot_interval_seconds=1)]
-            ))
+            await rt.apply_cameras(
+                by_slug([_camera_cfg("front", width=16, height=12, snapshot_interval_seconds=1)])
+            )
             await _pull_snapshot(rt)  # the first one
             await asyncio.sleep(0.5)  # well under the 1s interval
             return await rt.next_snapshot(_UNLIMITED_BUDGET)
@@ -7262,9 +7502,11 @@ def test_a_second_snapshot_is_sent_once_the_interval_elapses():
             # must be available between the two snapshot checks, or a
             # camera-throttle cadence that happened to align with the
             # snapshot cadence could serve the same stale frame twice.
-            await rt.apply_cameras(by_slug(
-                [_camera_cfg("front", width=16, height=12, fps=30, snapshot_interval_seconds=1)]
-            ))
+            await rt.apply_cameras(
+                by_slug(
+                    [_camera_cfg("front", width=16, height=12, fps=30, snapshot_interval_seconds=1)]
+                )
+            )
             first = await _pull_snapshot(rt)
             second = await _pull_snapshot(rt)
             first_header, _ = _split_snapshot_frame(first)
@@ -7313,13 +7555,11 @@ def test_nothing_is_encoded_until_a_snapshot_is_asked_for():
 
 def test_a_snapshot_that_needs_backoff_but_fits_is_still_sent():
     async def body(rt):
-        stop_pub = _start_image_publisher(
-            "/image_raw", width=200, height=200, hz=30, noisy=True
-        )
+        stop_pub = _start_image_publisher("/image_raw", width=200, height=200, hz=30, noisy=True)
         try:
-            await rt.apply_cameras(by_slug(
-                [_camera_cfg("front", width=200, height=200, snapshot_interval_seconds=1)]
-            ))
+            await rt.apply_cameras(
+                by_slug([_camera_cfg("front", width=200, height=200, snapshot_interval_seconds=1)])
+            )
             return await _pull_snapshot(rt)
         finally:
             stop_pub()
@@ -7341,13 +7581,11 @@ def test_the_pulled_budget_binds_as_well_as_the_configured_ceiling():
     the caller's, which is well under the runtime's own."""
 
     async def body(rt):
-        stop_pub = _start_image_publisher(
-            "/image_raw", width=200, height=200, hz=30, noisy=True
-        )
+        stop_pub = _start_image_publisher("/image_raw", width=200, height=200, hz=30, noisy=True)
         try:
-            await rt.apply_cameras(by_slug(
-                [_camera_cfg("front", width=200, height=200, snapshot_interval_seconds=1)]
-            ))
+            await rt.apply_cameras(
+                by_slug([_camera_cfg("front", width=200, height=200, snapshot_interval_seconds=1)])
+            )
             return await _pull_snapshot(rt, max_bytes=6_000)
         finally:
             stop_pub()
@@ -7364,13 +7602,11 @@ def test_a_snapshot_that_cannot_fit_even_backed_off_is_dropped_not_sent():
     it. A dropped snapshot is a gap; a closed socket is not."""
 
     async def body(rt):
-        stop_pub = _start_image_publisher(
-            "/image_raw", width=200, height=200, hz=30, noisy=True
-        )
+        stop_pub = _start_image_publisher("/image_raw", width=200, height=200, hz=30, noisy=True)
         try:
-            await rt.apply_cameras(by_slug(
-                [_camera_cfg("front", width=200, height=200, snapshot_interval_seconds=1)]
-            ))
+            await rt.apply_cameras(
+                by_slug([_camera_cfg("front", width=200, height=200, snapshot_interval_seconds=1)])
+            )
             await asyncio.sleep(0.2)  # a real frame is captured and waiting
             return await rt.next_snapshot(_UNLIMITED_BUDGET)
         finally:
@@ -7383,13 +7619,11 @@ def test_a_snapshot_that_cannot_fit_even_backed_off_is_dropped_not_sent():
 
 def test_a_dropped_snapshot_is_logged_so_it_is_discoverable_not_silent():
     async def body(rt):
-        stop_pub = _start_image_publisher(
-            "/image_raw", width=200, height=200, hz=30, noisy=True
-        )
+        stop_pub = _start_image_publisher("/image_raw", width=200, height=200, hz=30, noisy=True)
         try:
-            await rt.apply_cameras(by_slug(
-                [_camera_cfg("front", width=200, height=200, snapshot_interval_seconds=1)]
-            ))
+            await rt.apply_cameras(
+                by_slug([_camera_cfg("front", width=200, height=200, snapshot_interval_seconds=1)])
+            )
             await asyncio.sleep(0.2)
             await rt.next_snapshot(_UNLIMITED_BUDGET)
         finally:
@@ -7423,13 +7657,11 @@ def test_a_dropped_snapshot_still_paces_the_next_attempt():
     counts as "tried this interval" the same as a successful send."""
 
     async def body(rt):
-        stop_pub = _start_image_publisher(
-            "/image_raw", width=200, height=200, hz=30, noisy=True
-        )
+        stop_pub = _start_image_publisher("/image_raw", width=200, height=200, hz=30, noisy=True)
         try:
-            await rt.apply_cameras(by_slug(
-                [_camera_cfg("front", width=200, height=200, snapshot_interval_seconds=1)]
-            ))
+            await rt.apply_cameras(
+                by_slug([_camera_cfg("front", width=200, height=200, snapshot_interval_seconds=1)])
+            )
             await asyncio.sleep(0.15)
             assert await rt.next_snapshot(_UNLIMITED_BUDGET) is None
             entry = rt._cameras["front"]
@@ -7472,8 +7704,12 @@ def test_camera_states_put_from_a_foreign_thread_are_applied_on_the_loop():
                 queue.put_threadsafe(
                     loop,
                     CameraStateUpdate(
-                        "front", i % 2 == 0, None, cause="source",
-                        observed_at_ms=i, request_id=None,
+                        "front",
+                        i % 2 == 0,
+                        None,
+                        cause="source",
+                        observed_at_ms=i,
+                        request_id=None,
                     ),
                 )
             # The sentinel: a different slug, so coalescing cannot swallow
@@ -7481,8 +7717,12 @@ def test_camera_states_put_from_a_foreign_thread_are_applied_on_the_loop():
             queue.put_threadsafe(
                 loop,
                 CameraStateUpdate(
-                    "back", True, None, cause="source",
-                    observed_at_ms=999_999, request_id=None,
+                    "back",
+                    True,
+                    None,
+                    cause="source",
+                    observed_at_ms=999_999,
+                    request_id=None,
                 ),
             )
             finished.set()
@@ -7524,14 +7764,12 @@ def test_camera_health_restatements_are_queued_from_the_loop_thread():
         put_threads = []
         stop_pub = _start_image_publisher("/image_raw", width=16, height=12, hz=50)
         try:
-            await rt.apply_cameras(by_slug(
-                [_camera_cfg("front", width=16, height=12, snapshot_interval_seconds=1)]
-            ))
+            await rt.apply_cameras(
+                by_slug([_camera_cfg("front", width=16, height=12, snapshot_interval_seconds=1)])
+            )
             await _pull_snapshot(rt)
             await _drain_camera_states(rt)  # ordinary first-frame side effects, if any
-            rt.camera_states.on_put = lambda: put_threads.append(
-                threading.current_thread().name
-            )
+            rt.camera_states.on_put = lambda: put_threads.append(threading.current_thread().name)
             await rt.report_current_camera_health()
             await asyncio.sleep(0.05)  # let the marshalled callbacks run
             return put_threads, loop_thread, await _drain_camera_states(rt)
@@ -7561,9 +7799,21 @@ class _FakeLivePublisher:
     paused = False
 
     def __init__(
-        self, *, holder, width, height, fps, bitrate_kbps, on_lost=None,
-        slug=None, received_s=None, on_resume=None, encoder=None,
-        fail_with=None, stop_delay=0.0, start_delay=0.0,
+        self,
+        *,
+        holder,
+        width,
+        height,
+        fps,
+        bitrate_kbps,
+        on_lost=None,
+        slug=None,
+        received_s=None,
+        on_resume=None,
+        encoder=None,
+        fail_with=None,
+        stop_delay=0.0,
+        start_delay=0.0,
     ):
         self.encoder = encoder
         self.slug = slug
@@ -7944,7 +8194,9 @@ def test_stop_all_live_stops_every_active_publisher():
     _FakeLivePublisher.instances.clear()
 
     async def body(rt):
-        await rt.apply_cameras(by_slug([_camera_cfg("front"), _camera_cfg("back", topic="/image_raw_2")]))
+        await rt.apply_cameras(
+            by_slug([_camera_cfg("front"), _camera_cfg("back", topic="/image_raw_2")])
+        )
         await rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-1")
         await rt.start_live("back", "wss://media.example", "room-2", "tok-2", "req-1")
         await rt.stop_all_live()
@@ -7996,9 +8248,12 @@ def test_a_start_still_joining_when_the_session_ends_is_stopped_not_committed():
         # `stop_all_live` waited for the start, not only for what was committed.
         finished_with_it = start.done()
         await start
-        return (finished_with_it, list(rt._live_publishers),
-                [pub.stop_calls for pub in _FakeLivePublisher.instances],
-                _camera_states_of(await _drain_camera_states(rt)))
+        return (
+            finished_with_it,
+            list(rt._live_publishers),
+            [pub.stop_calls for pub in _FakeLivePublisher.instances],
+            _camera_states_of(await _drain_camera_states(rt)),
+        )
 
     finished_with_it, live, stop_calls, states = run(
         body, live_publisher_factory=_fake_live_factory(start_delay=0.5)
@@ -8068,8 +8323,11 @@ def test_a_start_cancelled_while_joining_stops_its_publisher():
         start.cancel()
         with pytest.raises(asyncio.CancelledError):
             await start
-        return (list(rt._live_publishers), [pub.stop_calls for pub in _FakeLivePublisher.instances],
-                dict(rt._live_starting))
+        return (
+            list(rt._live_publishers),
+            [pub.stop_calls for pub in _FakeLivePublisher.instances],
+            dict(rt._live_starting),
+        )
 
     live, stop_calls, starting = run(
         body, live_publisher_factory=_fake_live_factory(start_delay=0.5, stop_delay=0.1)
@@ -8136,7 +8394,8 @@ def test_a_failed_start_frees_the_slug_for_a_retry():
         return len(_FakeLivePublisher.instances), await _drain_camera_states(rt)
 
     count, states = run(
-        body, live_publisher_factory=_fake_live_factory(fail_with=RuntimeError("boom")),
+        body,
+        live_publisher_factory=_fake_live_factory(fail_with=RuntimeError("boom")),
     )
     assert count == 2  # the retry actually tried again, not blocked as "already live"
     assert states[0].publishing is False
@@ -8376,7 +8635,7 @@ TEXTURED_URDF = """<?xml version="1.0"?>
   </link>
 </robot>"""
 
-MALFORMED_URDF = "<robot><link name=\"base_link\">"  # unclosed tags
+MALFORMED_URDF = '<robot><link name="base_link">'  # unclosed tags
 
 # A crafted external-entity payload — must never resolve file:///etc/passwd
 # or expand, only fail the same honest way malformed XML does.
@@ -8406,7 +8665,10 @@ def test_a_urdf_is_detected_and_its_meshes_reported():
     assert update.urdf is True
     # base.stl deduplicated (visual + collision, same URI); the file:// mesh
     # excluded entirely; first-seen order kept.
-    assert update.meshes == ("package://test_pkg/meshes/base.stl", "package://test_pkg/meshes/arm.stl")
+    assert update.meshes == (
+        "package://test_pkg/meshes/base.stl",
+        "package://test_pkg/meshes/arm.stl",
+    )
 
 
 def test_a_urdf_with_textures_reports_them_alongside_its_meshes():
@@ -8616,7 +8878,7 @@ def test_urdf_availability_check_is_silent_before_it_has_ever_run():
 
 
 def test_urdf_availability_check_reports_false_when_nothing_has_ever_published():
-    """"Asked and none" — the case the passive callback could never reach
+    """ "Asked and none" — the case the passive callback could never reach
     on its own, because nothing ever published to trigger it."""
 
     async def body(rt):
@@ -8649,7 +8911,9 @@ def test_urdf_availability_check_does_not_invent_true_from_a_publisher_alone():
     async def body(rt):
         pub_node = rclpy.create_node("test_urdf_publisher_no_publish")
         try:
-            pub_node.create_publisher(StringMsg, DEFAULT_URDF_TOPIC, _URDF_QOS)  # never published to
+            pub_node.create_publisher(
+                StringMsg, DEFAULT_URDF_TOPIC, _URDF_QOS
+            )  # never published to
             wait_until(lambda: rt._node.count_publishers(DEFAULT_URDF_TOPIC) > 0)
             await rt.check_urdf_availability_now()
             with pytest.raises(asyncio.TimeoutError):
@@ -8713,7 +8977,10 @@ def test_urdf_availability_check_lets_identical_content_be_seen_again_after_a_ga
 
     third = run(body)
     assert third.urdf is True
-    assert third.meshes == ("package://test_pkg/meshes/base.stl", "package://test_pkg/meshes/arm.stl")
+    assert third.meshes == (
+        "package://test_pkg/meshes/base.stl",
+        "package://test_pkg/meshes/arm.stl",
+    )
 
 
 # --- mesh resolution and the HTTP upload ----------------
@@ -8791,7 +9058,9 @@ class _AssetUploadHandler(http.server.BaseHTTPRequestHandler):
         # below let the one test that proves the wire encoding do so.
         raw_name = self.headers.get("X-Fleetless-Asset-Name")
         raw_name_encoded = self.headers.get("X-Fleetless-Asset-Name-Encoded")
-        canonical_name = urllib.parse.unquote(raw_name_encoded) if raw_name_encoded is not None else raw_name
+        canonical_name = (
+            urllib.parse.unquote(raw_name_encoded) if raw_name_encoded is not None else raw_name
+        )
         record = {
             "path": self.path,
             "headers": {
@@ -8853,11 +9122,15 @@ class _RateLimitedUploadHandler(http.server.BaseHTTPRequestHandler):
             self.send_response(429)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(json.dumps({
-                "code": "rate_limited",
-                "message": "Too many uploads. Try again shortly.",
-                "details": {"retry_after_ms": self.server.retry_after_ms},
-            }).encode("utf-8"))
+            self.wfile.write(
+                json.dumps(
+                    {
+                        "code": "rate_limited",
+                        "message": "Too many uploads. Try again shortly.",
+                        "details": {"retry_after_ms": self.server.retry_after_ms},
+                    }
+                ).encode("utf-8")
+            )
             return
         self.send_response(201)
         self.end_headers()
@@ -9103,7 +9376,9 @@ def test_a_mesh_far_over_the_old_ceiling_is_uploaded_and_states_its_size():
             server, url, stop = _start_asset_upload_server(keep_body=False)
             try:
                 with mock.patch.object(
-                    RosRuntime, "_resolve_package_uri", return_value=mesh_file.name,
+                    RosRuntime,
+                    "_resolve_package_uri",
+                    return_value=mesh_file.name,
                 ):
                     await rt.sync_assets("sync-1", url, "upload-tok", (mesh_uri,))
                     updates = await _drain_asset_progress_until(rt, {"finished"})
@@ -9128,20 +9403,24 @@ def test_a_mesh_far_over_the_old_ceiling_is_uploaded_and_states_its_size():
 # --- the cloud refuses: the store's three numbers survive the frame ---
 
 
-_STORE_REFUSAL_BODY = json.dumps({
-    "code": "quota_exceeded",
-    "message": "the robot's asset store is full",
-    "details": {
-        "store_bytes": 1_000_000_000,
-        "used_bytes": 999_999_000,
-        "size_bytes": 193_886_766,
-    },
-}).encode("utf-8")
+_STORE_REFUSAL_BODY = json.dumps(
+    {
+        "code": "quota_exceeded",
+        "message": "the robot's asset store is full",
+        "details": {
+            "store_bytes": 1_000_000_000,
+            "used_bytes": 999_999_000,
+            "size_bytes": 193_886_766,
+        },
+    }
+).encode("utf-8")
 
-_FILE_REFUSAL_BODY = json.dumps({
-    "code": "file_too_large",
-    "details": {"max_bytes": 1_000_000_000, "size_bytes": 1_005_000_000},
-}).encode("utf-8")
+_FILE_REFUSAL_BODY = json.dumps(
+    {
+        "code": "file_too_large",
+        "details": {"max_bytes": 1_000_000_000, "size_bytes": 1_005_000_000},
+    }
+).encode("utf-8")
 
 
 @pytest.mark.parametrize("refused_name", [URDF_ASSET_NAME, _RESOLVABLE_MESH_URI])
@@ -9163,10 +9442,14 @@ def test_file_refusal_preserves_the_urdf_or_mesh_reference_in_terminal_progress(
 
     updates = run(body)
     assert updates[-1].state == "finished"
-    assert updates[-1].failed == ((
-        refused_name, "refused", None,
-        {"max_bytes": 1_000_000_000, "size_bytes": 1_005_000_000},
-    ),)
+    assert updates[-1].failed == (
+        (
+            refused_name,
+            "refused",
+            None,
+            {"max_bytes": 1_000_000_000, "size_bytes": 1_005_000_000},
+        ),
+    )
 
 
 def test_a_store_refusal_becomes_a_refused_entry_carrying_the_three_numbers():
@@ -9199,16 +9482,22 @@ def test_a_store_refusal_becomes_a_refused_entry_carrying_the_three_numbers():
     received, updates = run(body)
     assert updates[-1].state == "finished"
     assert updates[-1].failed == (
-        (_RESOLVABLE_MESH_URI, "refused", {
-            "store_bytes": 1_000_000_000,
-            "used_bytes": 999_999_000,
-            "size_bytes": 193_886_766,
-        }, None),
+        (
+            _RESOLVABLE_MESH_URI,
+            "refused",
+            {
+                "store_bytes": 1_000_000_000,
+                "used_bytes": 999_999_000,
+                "size_bytes": 193_886_766,
+            },
+            None,
+        ),
     )
     # It was attempted, unlike under the old ceiling: both names reached
     # the wire, and only the cloud decided which one it had room for.
     assert {r["headers"]["X-Fleetless-Asset-Name"] for r in received} == {
-        URDF_ASSET_NAME, _RESOLVABLE_MESH_URI,
+        URDF_ASSET_NAME,
+        _RESOLVABLE_MESH_URI,
     }
 
 
@@ -9290,9 +9579,12 @@ def test_a_mesh_is_streamed_in_chunks_not_one_read():
             await _publish_urdf_and_wait(rt, text=urdf)
             server, url, stop = _start_asset_upload_server()
             try:
-                with mock.patch(
-                    "fleetless_bridge.ros_runtime.open", side_effect=spy_open, create=True
-                ), mock.patch.object(RosRuntime, "_resolve_package_uri", return_value=mesh_path):
+                with (
+                    mock.patch(
+                        "fleetless_bridge.ros_runtime.open", side_effect=spy_open, create=True
+                    ),
+                    mock.patch.object(RosRuntime, "_resolve_package_uri", return_value=mesh_path),
+                ):
                     await rt.sync_assets("sync-1", url, "upload-tok", (dae_uri,))
                     updates = await _drain_asset_progress_until(rt, {"finished"})
                 return server.received, updates
@@ -9308,7 +9600,9 @@ def test_a_mesh_is_streamed_in_chunks_not_one_read():
     # never the whole (or even half the) file in one call — the older
     # code's `handle.read()` with no argument would show up here as one
     # read of size -1 (or file_size), immediately falsifying this.
-    assert read_sizes, "the spy never saw a read() call at all — test is broken, not proving anything"
+    assert read_sizes, (
+        "the spy never saw a read() call at all — test is broken, not proving anything"
+    )
     assert all(0 < n <= 65536 for n in read_sizes), (
         "at least one read() asked for more than a bounded chunk: {}".format(read_sizes)
     )
@@ -9410,8 +9704,13 @@ def test_a_connection_failure_is_not_retried_as_a_rate_limit():
         side_effect=urllib.error.URLError("connection refused"),
     ) as mocked:
         result = RosRuntime._upload_asset_bytes(
-            "http://127.0.0.1:1/api/bridge/assets", "tok", "sync-1", "mesh",
-            _RESOLVABLE_MESH_URI, "application/octet-stream", b"data",
+            "http://127.0.0.1:1/api/bridge/assets",
+            "tok",
+            "sync-1",
+            "mesh",
+            _RESOLVABLE_MESH_URI,
+            "application/octet-stream",
+            b"data",
         )
     assert result.ok is False
     assert mocked.call_count == 1  # exactly one attempt — no retry on this path
@@ -9429,7 +9728,9 @@ def test_upload_asset_bytes_sends_both_headers_and_a_cjk_name_now_succeeds():
     def body():
         server, url, stop = _start_asset_upload_server()
         try:
-            result = RosRuntime._upload_asset_bytes(url, "tok", "sync-1", "texture", name, "image/png", b"data")
+            result = RosRuntime._upload_asset_bytes(
+                url, "tok", "sync-1", "texture", name, "image/png", b"data"
+            )
             return result, server.received
         finally:
             stop()
@@ -9466,7 +9767,9 @@ def test_upload_asset_bytes_sends_the_original_name_verbatim_when_it_is_latin1_s
     def body():
         server, url, stop = _start_asset_upload_server()
         try:
-            result = RosRuntime._upload_asset_bytes(url, "tok", "sync-1", "texture", name, "image/png", b"data")
+            result = RosRuntime._upload_asset_bytes(
+                url, "tok", "sync-1", "texture", name, "image/png", b"data"
+            )
             return result, server.received
         finally:
             stop()
@@ -9491,8 +9794,13 @@ def test_upload_asset_bytes_unicode_error_guard_still_returns_false_not_raise():
         side_effect=UnicodeEncodeError("latin-1", "x", 0, 1, "ordinal not in range(256)"),
     ) as mocked:
         result = RosRuntime._upload_asset_bytes(
-            "http://127.0.0.1:1/api/bridge/assets", "tok", "sync-1", "texture",
-            "textures/skin.png", "image/png", b"data",
+            "http://127.0.0.1:1/api/bridge/assets",
+            "tok",
+            "sync-1",
+            "texture",
+            "textures/skin.png",
+            "image/png",
+            b"data",
         )
     assert result.ok is False
     assert mocked.call_count == 1  # not retried — the same name fails the same way every time
@@ -9593,7 +9901,9 @@ def test_run_asset_sync_uploads_a_dae_internal_texture_and_totals_it_upfront():
 def test_dae_internal_texture_file_refusal_retains_its_reference():
     dae_uri = "package://{}/meshes/arm.dae".format(_DAE_PACKAGE)
     texture_name = "package://{}/meshes/textures/skin.png".format(_DAE_PACKAGE)
-    urdf = '<robot name="test"><link name="base"><visual><geometry><mesh filename="{}"/></geometry></visual></link></robot>'.format(dae_uri)
+    urdf = '<robot name="test"><link name="base"><visual><geometry><mesh filename="{}"/></geometry></visual></link></robot>'.format(
+        dae_uri
+    )
 
     with tempfile.TemporaryDirectory() as tmp_path:
         os.makedirs(os.path.join(tmp_path, "meshes", "textures"))
@@ -9621,10 +9931,14 @@ def test_dae_internal_texture_file_refusal_retains_its_reference():
         updates = run(body)
 
     assert updates[-1].state == "finished"
-    assert updates[-1].failed == ((
-        texture_name, "refused", None,
-        {"max_bytes": 1_000_000_000, "size_bytes": 1_005_000_000},
-    ),)
+    assert updates[-1].failed == (
+        (
+            texture_name,
+            "refused",
+            None,
+            {"max_bytes": 1_000_000_000, "size_bytes": 1_005_000_000},
+        ),
+    )
 
 
 # --- the contained-but-not-normal case -----------
@@ -9798,7 +10112,9 @@ def test_run_asset_sync_refuses_a_dae_internal_traversal():
     # escaping reference is named in `failed` below, never requested.
     assert {r["headers"]["X-Fleetless-Asset-Name"] for r in received} == {URDF_ASSET_NAME, dae_uri}
     assert not any(b"root:" in r["body"] for r in received)
-    assert updates[-1].total == 3  # urdf + mesh + the (failed) reference — no longer silently dropped
+    assert (
+        updates[-1].total == 3
+    )  # urdf + mesh + the (failed) reference — no longer silently dropped
     assert updates[-1].done == 3
     assert updates[-1].failed == ((expected_failed_name, "unresolvable", None, None),)
 
@@ -10047,7 +10363,10 @@ def test_run_asset_sync_uploads_a_cjk_dae_texture_name_through_the_real_encoding
     # carries only a lossy Latin-1 substitute, never the real string —
     # `nameEncoded` is what actually recovers it, and did.
     assert cjk_record["headers"]["X-Fleetless-Asset-Name-Raw"] != cjk_texture_name
-    assert urllib.parse.unquote(cjk_record["headers"]["X-Fleetless-Asset-Name-Encoded-Raw"]) == cjk_texture_name
+    assert (
+        urllib.parse.unquote(cjk_record["headers"]["X-Fleetless-Asset-Name-Encoded-Raw"])
+        == cjk_texture_name
+    )
     assert cjk_record["body"] == cjk_texture_bytes
 
 
@@ -10085,8 +10404,11 @@ def test_run_asset_sync_refuses_a_dae_with_too_many_internal_references():
             await _publish_urdf_and_wait(rt, text=urdf_with_dae)
             server, url, stop = _start_asset_upload_server()
             try:
-                with _fake_share_dir_for(tmp_path), mock.patch(
-                    "fleetless_bridge.ros_runtime.DAE_MAX_INTERNAL_REFERENCES_PER_FILE", 3
+                with (
+                    _fake_share_dir_for(tmp_path),
+                    mock.patch(
+                        "fleetless_bridge.ros_runtime.DAE_MAX_INTERNAL_REFERENCES_PER_FILE", 3
+                    ),
                 ):
                     await rt.sync_assets("sync-1", url, "upload-tok", (dae_uri,))
                     updates = await _drain_asset_progress_until(rt, {"finished"})
@@ -10151,10 +10473,14 @@ def test_run_asset_sync_caps_dae_references_across_the_whole_sync():
             await _publish_urdf_and_wait(rt, text=urdf_with_three_daes)
             server, url, stop = _start_asset_upload_server()
             try:
-                with _fake_share_dir_for(tmp_path), mock.patch(
-                    "fleetless_bridge.ros_runtime.DAE_MAX_INTERNAL_REFERENCES_PER_SYNC", 2
-                ), mock.patch(
-                    "fleetless_bridge.ros_runtime.DAE_MAX_INTERNAL_REFERENCES_PER_FILE", 10
+                with (
+                    _fake_share_dir_for(tmp_path),
+                    mock.patch(
+                        "fleetless_bridge.ros_runtime.DAE_MAX_INTERNAL_REFERENCES_PER_SYNC", 2
+                    ),
+                    mock.patch(
+                        "fleetless_bridge.ros_runtime.DAE_MAX_INTERNAL_REFERENCES_PER_FILE", 10
+                    ),
                 ):
                     await rt.sync_assets(
                         "sync-1", url, "upload-tok", (dae_uri_1, dae_uri_2, dae_uri_3)
@@ -10177,7 +10503,12 @@ def test_run_asset_sync_caps_dae_references_across_the_whole_sync():
 
     uploaded_names = {r["headers"]["X-Fleetless-Asset-Name"] for r in received}
     assert uploaded_names == {
-        URDF_ASSET_NAME, dae_uri_1, dae_uri_2, dae_uri_3, texture_1, texture_2,
+        URDF_ASSET_NAME,
+        dae_uri_1,
+        dae_uri_2,
+        dae_uri_3,
+        texture_1,
+        texture_2,
     }
 
 
@@ -10261,10 +10592,11 @@ def test_run_asset_sync_exception_guard_shares_the_mesh_failure_budget():
         await _publish_urdf_and_wait(rt)
         server, url, stop = _start_asset_upload_server()
         try:
-            with mock.patch(
-                "fleetless_bridge.ros_runtime.MESH_MAX_FAILED_PER_SYNC", 3
-            ), mock.patch.object(
-                RosRuntime, "_upload_mesh_file", side_effect=RuntimeError("boom")
+            with (
+                mock.patch("fleetless_bridge.ros_runtime.MESH_MAX_FAILED_PER_SYNC", 3),
+                mock.patch.object(
+                    RosRuntime, "_upload_mesh_file", side_effect=RuntimeError("boom")
+                ),
             ):
                 await rt.sync_assets(
                     "sync-1", url, "upload-tok", tuple(unresolvable_uris + resolvable_uris)
@@ -10328,8 +10660,9 @@ def test_dae_per_file_sentinels_share_the_sync_wide_reference_ceiling():
                 f.write(_dae_with_init_from(*refs_per_file))
 
         links = "".join(
-            '<link name="l{}"><visual><geometry><mesh filename="{}"/></geometry></visual></link>'
-            .format(i, uri)
+            '<link name="l{}"><visual><geometry><mesh filename="{}"/></geometry></visual></link>'.format(
+                i, uri
+            )
             for i, uri in enumerate(dae_uris)
         )
         urdf = '<?xml version="1.0"?><robot name="test_robot">{}</robot>'.format(links)
@@ -10338,10 +10671,14 @@ def test_dae_per_file_sentinels_share_the_sync_wide_reference_ceiling():
             await _publish_urdf_and_wait(rt, text=urdf)
             server, url, stop = _start_asset_upload_server()
             try:
-                with _fake_share_dir_for(tmp_path), mock.patch(
-                    "fleetless_bridge.ros_runtime.DAE_MAX_INTERNAL_REFERENCES_PER_FILE", 3
-                ), mock.patch(
-                    "fleetless_bridge.ros_runtime.DAE_MAX_INTERNAL_REFERENCES_PER_SYNC", 2
+                with (
+                    _fake_share_dir_for(tmp_path),
+                    mock.patch(
+                        "fleetless_bridge.ros_runtime.DAE_MAX_INTERNAL_REFERENCES_PER_FILE", 3
+                    ),
+                    mock.patch(
+                        "fleetless_bridge.ros_runtime.DAE_MAX_INTERNAL_REFERENCES_PER_SYNC", 2
+                    ),
                 ):
                     await rt.sync_assets("sync-1", url, "upload-tok", tuple(dae_uris))
                     updates = await _drain_asset_progress_until(rt, {"finished"})
@@ -10368,7 +10705,8 @@ def test_dae_per_file_sentinels_share_the_sync_wide_reference_ceiling():
     # Every mesh itself still uploaded -- only the internal-reference scan
     # was refused, never the mesh file the scan runs against.
     assert {r["headers"]["X-Fleetless-Asset-Name"] for r in received} == {
-        URDF_ASSET_NAME, *dae_uris,
+        URDF_ASSET_NAME,
+        *dae_uris,
     }
 
 
@@ -10394,26 +10732,31 @@ def test_terminal_frame_stays_schema_valid_at_the_combined_ceiling():
         ("package://pkg/mesh-{}.stl".format(i), "unresolvable", None, None)
         for i in range(MESH_MAX_FAILED_PER_SYNC)
     )
-    failed.append((
-        "more than {} mesh-level references failed to resolve or upload "
-        "in this sync — additional failures are not listed individually"
-        .format(MESH_MAX_FAILED_PER_SYNC),
-        "refused",
-        None,
-        None,
-    ))
+    failed.append(
+        (
+            "more than {} mesh-level references failed to resolve or upload "
+            "in this sync — additional failures are not listed individually".format(
+                MESH_MAX_FAILED_PER_SYNC
+            ),
+            "refused",
+            None,
+            None,
+        )
+    )
     failed.extend(
         ("package://pkg/part-{}.dae#texture-{}.png".format(i // 10, i), "unresolvable", None, None)
         for i in range(DAE_MAX_INTERNAL_REFERENCES_PER_SYNC)
     )
-    failed.append((
-        "this sync's .dae-internal image references exceeded the {}-entry "
-        "sync limit at package://pkg/part-last.dae — the rest were not "
-        "enumerated".format(DAE_MAX_INTERNAL_REFERENCES_PER_SYNC),
-        "refused",
-        None,
-        None,
-    ))
+    failed.append(
+        (
+            "this sync's .dae-internal image references exceeded the {}-entry "
+            "sync limit at package://pkg/part-last.dae — the rest were not "
+            "enumerated".format(DAE_MAX_INTERNAL_REFERENCES_PER_SYNC),
+            "refused",
+            None,
+            None,
+        )
+    )
     total = len(failed)
 
     # The arithmetic the constant's own comment states, checked here
@@ -10457,7 +10800,9 @@ def test_sync_assets_reports_an_unresolvable_mesh_as_failed_without_uploading_it
         server, url, stop = _start_asset_upload_server()
         try:
             await rt.sync_assets(
-                "sync-1", url, "upload-tok",
+                "sync-1",
+                url,
+                "upload-tok",
                 ("package://this_package_does_not_exist_xyz/foo.stl",),
             )
             updates = await _drain_asset_progress_until(rt, {"finished"})
@@ -10483,7 +10828,9 @@ def test_sync_assets_reports_a_resolved_but_missing_file_as_failed():
         server, url, stop = _start_asset_upload_server()
         try:
             await rt.sync_assets(
-                "sync-1", url, "upload-tok",
+                "sync-1",
+                url,
+                "upload-tok",
                 ("package://example_interfaces/no_such_file.stl",),
             )
             return await _drain_asset_progress_until(rt, {"finished"})
@@ -10491,7 +10838,9 @@ def test_sync_assets_reports_a_resolved_but_missing_file_as_failed():
             stop()
 
     updates = run(body)
-    assert updates[-1].failed == (("package://example_interfaces/no_such_file.stl", "unresolvable", None, None),)
+    assert updates[-1].failed == (
+        ("package://example_interfaces/no_such_file.stl", "unresolvable", None, None),
+    )
 
 
 # --- Security: package:// path traversal ---------------------
@@ -10804,7 +11153,8 @@ def test_an_exception_before_any_item_is_attempted_still_reports_every_item_fail
     assert updates[-1].state == "finished"
     assert updates[-1].done == updates[-1].total == 2
     assert set(updates[-1].failed) == {
-        (URDF_ASSET_NAME, "refused", None, None), (_RESOLVABLE_MESH_URI, "refused", None, None),
+        (URDF_ASSET_NAME, "refused", None, None),
+        (_RESOLVABLE_MESH_URI, "refused", None, None),
     }
 
 
@@ -10916,9 +11266,9 @@ def test_a_dae_over_the_scan_cap_is_uploaded_without_being_read():
             RosRuntime, "_file_size_or_none", return_value=DAE_SCAN_MAX_BYTES + 1
         ):
             with mock.patch.object(
-                RosRuntime, "_extract_dae_texture_references", side_effect=AssertionError(
-                    "a .dae over the scan cap must not be read"
-                )
+                RosRuntime,
+                "_extract_dae_texture_references",
+                side_effect=AssertionError("a .dae over the scan cap must not be read"),
             ) as extract_mock:
                 with mock.patch.object(
                     RosRuntime, "_upload_mesh_file", return_value=UploadResult(True)
@@ -10929,7 +11279,9 @@ def test_a_dae_over_the_scan_cap_is_uploaded_without_being_read():
                         server, url, stop = _start_asset_upload_server()
                         try:
                             with mock.patch.object(
-                                RosRuntime, "_resolve_package_uri", return_value=dae_file.name,
+                                RosRuntime,
+                                "_resolve_package_uri",
+                                return_value=dae_file.name,
                             ):
                                 await rt.sync_assets("sync-1", url, "upload-tok", (dae_uri,))
                                 return await _drain_asset_progress_until(rt, {"finished"})
@@ -10959,8 +11311,7 @@ def test_a_dae_over_the_scan_cap_is_uploaded_without_being_read():
                     # The operator's only trace of a texture set nobody
                     # looked for: once for the file, naming it and the cap.
                     skipped = [
-                        m for m in handler.messages
-                        if m.startswith("Not scanning") and dae_uri in m
+                        m for m in handler.messages if m.startswith("Not scanning") and dae_uri in m
                     ]
                     assert len(skipped) == 1
                     assert str(DAE_SCAN_MAX_BYTES) in skipped[0]
@@ -10980,9 +11331,7 @@ def test_a_dae_just_under_the_scan_cap_is_still_scanned():
         dae_file.write(b"x" * 200)
         dae_file.flush()
 
-        with mock.patch.object(
-            RosRuntime, "_file_size_or_none", return_value=DAE_SCAN_MAX_BYTES
-        ):
+        with mock.patch.object(RosRuntime, "_file_size_or_none", return_value=DAE_SCAN_MAX_BYTES):
             with mock.patch.object(
                 RosRuntime, "_extract_dae_texture_references", return_value=[]
             ) as extract_mock:
@@ -10995,7 +11344,9 @@ def test_a_dae_just_under_the_scan_cap_is_still_scanned():
                         server, url, stop = _start_asset_upload_server()
                         try:
                             with mock.patch.object(
-                                RosRuntime, "_resolve_package_uri", return_value=dae_file.name,
+                                RosRuntime,
+                                "_resolve_package_uri",
+                                return_value=dae_file.name,
                             ):
                                 await rt.sync_assets("sync-1", url, "upload-tok", (dae_uri,))
                                 return await _drain_asset_progress_until(rt, {"finished"})

@@ -7,6 +7,7 @@ small `FakeSource` stand-ins for the duck-typed `WriterSource` contract
 (`try_next`/`on_sent`/`on_send_failure`). `test_client_writer_wiring.py`
 covers `BridgeClient` building and driving a real one.
 """
+
 import asyncio
 import re
 
@@ -146,9 +147,7 @@ def test_a_mix_of_small_sends_never_sets_the_rate_estimate():
         return writer.rate_estimate(), writer.snapshot_max_bytes(), len(ws.sent)
 
     rate, max_bytes, sent_count = asyncio.run(scenario())
-    assert sent_count == 12, "the writer did not actually send the frames: {}".format(
-        sent_count
-    )
+    assert sent_count == 12, "the writer did not actually send the frames: {}".format(sent_count)
     assert rate is None, rate
     assert max_bytes == SNAPSHOT_MAX_BYTES
 

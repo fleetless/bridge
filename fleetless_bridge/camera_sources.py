@@ -42,6 +42,7 @@ limitation, not a gap: implementing Digest just to answer a yes/no
 classification question is more than this needs). ffmpeg
 still gets to attempt the real handshake either way.
 """
+
 from __future__ import annotations
 
 import base64
@@ -438,7 +439,8 @@ class _ThreadedSourceAdapter(CameraSourceAdapter):
             # chain at all.
             log.error(
                 "Error reporting a camera source error (code=%s): %s (message redacted)",
-                code, type(exc).__name__,
+                code,
+                type(exc).__name__,
             )
 
     def _emit_frame(self, bgr: "np.ndarray", timestamp_ms: int) -> None:
@@ -446,7 +448,9 @@ class _ThreadedSourceAdapter(CameraSourceAdapter):
             self._on_frame(bgr, timestamp_ms)
         except Exception as exc:  # noqa: BLE001 - one bad frame must not kill the adapter
             # Same module-wide rule as `_report_once` above.
-            log.error("Error handling a captured camera frame: %s (message redacted)", type(exc).__name__)
+            log.error(
+                "Error handling a captured camera frame: %s (message redacted)", type(exc).__name__
+            )
 
 
 class _CvCaptureAdapter(_ThreadedSourceAdapter):
@@ -590,14 +594,21 @@ def _rtsp_preflight(
 ) -> _PreflightResult:
     parts = urlsplit(url)
     if not parts.hostname:
-        return _PreflightResult(False, None, _SourceError("source_unreachable", "camera url has no host"))
+        return _PreflightResult(
+            False, None, _SourceError("source_unreachable", "camera url has no host")
+        )
     host = parts.hostname
     port = parts.port or _RTSP_DEFAULT_PORT
     request_uri = redact_url(url)
 
     try:
         status, www_authenticate = _rtsp_describe(
-            host, port, request_uri, auth_header=None, timeout_s=timeout_s, socket_factory=socket_factory
+            host,
+            port,
+            request_uri,
+            auth_header=None,
+            timeout_s=timeout_s,
+            socket_factory=socket_factory,
         )
     except _SourceError as exc:
         return _PreflightResult(False, None, exc)
@@ -631,7 +642,12 @@ def _rtsp_preflight(
     ).decode("ascii")
     try:
         status2, _ = _rtsp_describe(
-            host, port, request_uri, auth_header=auth_header, timeout_s=timeout_s, socket_factory=socket_factory
+            host,
+            port,
+            request_uri,
+            auth_header=auth_header,
+            timeout_s=timeout_s,
+            socket_factory=socket_factory,
         )
     except _SourceError as exc:
         return _PreflightResult(False, "basic", exc)
@@ -639,7 +655,9 @@ def _rtsp_preflight(
     if 200 <= status2 < 300:
         return _PreflightResult(True, "basic", None)
     return _PreflightResult(
-        False, "basic", _SourceError("source_auth_failed", "the camera rejected the configured credentials")
+        False,
+        "basic",
+        _SourceError("source_auth_failed", "the camera rejected the configured credentials"),
     )
 
 
@@ -808,7 +826,9 @@ class RtspSourceAdapter(_CvCaptureAdapter):
         self._socket_factory = socket_factory
 
     def _open(self):
-        preflight = _rtsp_preflight(self._url, self._credentials, socket_factory=self._socket_factory)
+        preflight = _rtsp_preflight(
+            self._url, self._credentials, socket_factory=self._socket_factory
+        )
         if not preflight.ok:
             raise preflight.error
 
@@ -908,7 +928,9 @@ class MjpegSourceAdapter(_ThreadedSourceAdapter):
         request = urllib.request.Request(redact_url(self._url))
         if self._credentials is not None:
             token = base64.b64encode(
-                "{}:{}".format(self._credentials.username, self._credentials.password).encode("utf-8")
+                "{}:{}".format(self._credentials.username, self._credentials.password).encode(
+                    "utf-8"
+                )
             ).decode("ascii")
             request.add_header("Authorization", "Basic {}".format(token))
 
@@ -919,10 +941,13 @@ class MjpegSourceAdapter(_ThreadedSourceAdapter):
                 raise _SourceError(
                     "source_auth_failed", "the camera rejected the configured credentials"
                 ) from None
-            raise _SourceError("source_error", "the camera answered HTTP {}".format(exc.code)) from None
+            raise _SourceError(
+                "source_error", "the camera answered HTTP {}".format(exc.code)
+            ) from None
         except urllib.error.URLError as exc:
             raise _SourceError(
-                "source_unreachable", "could not reach the camera: {}".format(type(exc.reason).__name__)
+                "source_unreachable",
+                "could not reach the camera: {}".format(type(exc.reason).__name__),
             ) from None
 
         with self._response_lock:
@@ -942,7 +967,9 @@ class MjpegSourceAdapter(_ThreadedSourceAdapter):
                 raise _SourceError("source_unavailable", "the MJPEG stream ended")
             buf += chunk
             if len(buf) > self._MAX_BUFFERED_BYTES:
-                raise _SourceError("source_unavailable", "no JPEG frame boundary found in the stream")
+                raise _SourceError(
+                    "source_unavailable", "no JPEG frame boundary found in the stream"
+                )
 
             # Drain every complete frame already sitting in `buf` before
             # asking for more bytes — one `read()` can easily return more
@@ -956,7 +983,9 @@ class MjpegSourceAdapter(_ThreadedSourceAdapter):
                 end = buf.find(self._JPEG_EOI, start + 2)
                 if end == -1:
                     if start > 0:
-                        buf = buf[start:]  # drop leading multipart-boundary text, keep the SOI onward
+                        buf = buf[
+                            start:
+                        ]  # drop leading multipart-boundary text, keep the SOI onward
                     break
 
                 timestamp_ms = sampling.capture_timestamp_ms()
@@ -988,7 +1017,9 @@ class MjpegSourceAdapter(_ThreadedSourceAdapter):
             self._on_jpeg(data, timestamp_ms, decoded_here)
         except Exception as exc:  # noqa: BLE001 - one bad frame must not kill the adapter
             # Same module-wide rule as `_report_once`: the type name only.
-            log.error("Error handling a camera frame's bytes: %s (message redacted)", type(exc).__name__)
+            log.error(
+                "Error handling a camera frame's bytes: %s (message redacted)", type(exc).__name__
+            )
 
     def _close(self) -> None:
         with self._response_lock:
@@ -1266,7 +1297,8 @@ class V4l2SourceAdapter(_ThreadedSourceAdapter):
                 "keeping up with the camera's own rate, not a source "
                 "failure (a stale frame is discarded in favour of a fresh "
                 "one, by design).",
-                self._device, dropped_total,
+                self._device,
+                dropped_total,
             )
             self._dropped_frames_logged_at = now
 
@@ -1356,7 +1388,14 @@ _RTSP_ANALYZE_DURATION_US = 200_000
 _RTSP_STABLE_AFTER_S = 10.0
 
 # What ffmpeg calls the codecs a camera is likely to send instead.
-_CODEC_DISPLAY_NAMES = {"hevc": "H.265", "mjpeg": "MJPEG", "mpeg4": "MPEG-4", "vp8": "VP8", "vp9": "VP9", "av1": "AV1"}
+_CODEC_DISPLAY_NAMES = {
+    "hevc": "H.265",
+    "mjpeg": "MJPEG",
+    "mpeg4": "MPEG-4",
+    "vp8": "VP8",
+    "vp9": "VP9",
+    "av1": "AV1",
+}
 
 
 def _default_rtsp_demux_factory(url: str, transport: str, timeout_s: float = _RTSP_DEMUX_TIMEOUT_S):
@@ -1438,7 +1477,9 @@ class RtspPassthroughSourceAdapter(_ThreadedSourceAdapter):
         self._refusal_reported: Optional[str] = None
 
     def _connect_and_read(self) -> None:
-        preflight = _rtsp_preflight(self._url, self._credentials, socket_factory=self._socket_factory)
+        preflight = _rtsp_preflight(
+            self._url, self._credentials, socket_factory=self._socket_factory
+        )
         if not preflight.ok:
             raise preflight.error
 
@@ -1560,7 +1601,9 @@ class RtspPassthroughSourceAdapter(_ThreadedSourceAdapter):
         try:
             self._on_healthy(timestamp_ms)
         except Exception as exc:  # noqa: BLE001 - same module-wide rule as `_report_once`
-            log.error("Error reporting a healthy camera source: %s (message redacted)", type(exc).__name__)
+            log.error(
+                "Error reporting a healthy camera source: %s (message redacted)", type(exc).__name__
+            )
 
 
 def _no_frames(bgr: "np.ndarray", timestamp_ms: int) -> None:

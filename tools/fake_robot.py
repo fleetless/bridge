@@ -53,6 +53,7 @@ Run via `./run-fake-robot.sh`, or directly in a sourced ROS2 Humble session:
 
     python3 tools/fake_robot.py
 """
+
 from __future__ import annotations
 
 import math
@@ -213,9 +214,7 @@ class FakeRobot(Node):
                 result = Fibonacci.Result()
                 result.sequence = feedback.sequence
                 return result
-            feedback.sequence.append(
-                feedback.sequence[-1] + feedback.sequence[-2]
-            )
+            feedback.sequence.append(feedback.sequence[-1] + feedback.sequence[-2])
             goal_handle.publish_feedback(feedback)
             time.sleep(FIBONACCI_STEP_DELAY_S)
         goal_handle.succeed()
@@ -281,8 +280,7 @@ class FakeRobot(Node):
         msg = JointState()
         msg.name = list(JOINT_NAMES)
         msg.position = [
-            math.sin(2 * math.pi * elapsed / JOINT_PERIOD_S + phase)
-            for phase in (0.0, math.pi / 2)
+            math.sin(2 * math.pi * elapsed / JOINT_PERIOD_S + phase) for phase in (0.0, math.pi / 2)
         ]
         msg.velocity = [0.0 for _ in JOINT_NAMES]
         msg.effort = [0.0 for _ in JOINT_NAMES]
@@ -302,9 +300,7 @@ class FakeRobot(Node):
         self._image_pub.publish(msg)
 
     def _publish_pattern(self) -> None:
-        msg = self._cv_bridge.cv2_to_imgmsg(
-            pattern_frame(self._pattern_index), encoding="bgr8"
-        )
+        msg = self._cv_bridge.cv2_to_imgmsg(pattern_frame(self._pattern_index), encoding="bgr8")
         msg.header.frame_id = "camera"
         self._image_pub.publish(msg)
         self._pattern_index += 1

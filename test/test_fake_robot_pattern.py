@@ -2,6 +2,7 @@
 """`tools/camera_pattern.py`: the fake robot's opt-in test picture, and the
 switch that chooses it. Off unless asked for; a typo is refused, not read as
 the webcam."""
+
 import importlib.util
 import os
 import pathlib

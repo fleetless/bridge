@@ -20,6 +20,7 @@ and a stress run holds every job to that bound.
 The log is read by a handler on the module logger: `caplog` does not see
 this module's records in this test container (see `test_ros_runtime.py`).
 """
+
 import asyncio
 import concurrent.futures
 import contextlib
@@ -46,7 +47,9 @@ from fleetless_bridge.ros_runtime import (
 )
 from test_ros_runtime import _dp, run
 
-_LINE = re.compile(r"^work queue: job (?P<kind>\S+) waited (?P<waited>[0-9.]+) s: (?P<cause>H[1-4]) \((?P<reason>.*)\)$")
+_LINE = re.compile(
+    r"^work queue: job (?P<kind>\S+) waited (?P<waited>[0-9.]+) s: (?P<cause>H[1-4]) \((?P<reason>.*)\)$"
+)
 
 
 class _Records(logging.Handler):
@@ -61,7 +64,11 @@ class _Records(logging.Handler):
         return [r.getMessage() for r in self.records if r.levelno == level]
 
     def stalls(self):
-        return [_LINE.match(m) for m in self.messages(logging.WARNING) if m.startswith("work queue: job ")]
+        return [
+            _LINE.match(m)
+            for m in self.messages(logging.WARNING)
+            if m.startswith("work queue: job ")
+        ]
 
     def summaries(self):
         return [m for m in self.messages(logging.INFO) if m.startswith("work queue, last ")]

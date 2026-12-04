@@ -47,6 +47,7 @@ print(t.to_jwt())" > /tmp/livekit-token.txt
     FLEETLESS_TOKEN=frt_capture FLEETLESS_CLOUD_URL=ws://127.0.0.1:8099/bridge \
         ROS_DOMAIN_ID=5 ./run-bridge.sh
 """
+
 import argparse
 import asyncio
 import json
@@ -104,7 +105,9 @@ async def _handle(ws, live_token, live_room, live_url, captured):
     # Scenario A + the background half of B: both cameras configured.
     # bad_mjpeg's adapter starts failing in the background immediately —
     # no camera_start needed, that is the whole point.
-    await send(_config(1, {"bad_mjpeg": _BASE_CAMERAS["bad_mjpeg"], "ros_cam": _BASE_CAMERAS["ros_cam"]}))
+    await send(
+        _config(1, {"bad_mjpeg": _BASE_CAMERAS["bad_mjpeg"], "ros_cam": _BASE_CAMERAS["ros_cam"]})
+    )
 
     live_started = False
     retargeted = False

@@ -39,6 +39,7 @@ number*, not a demonstration that a read is actually bounded by it.
    property still gets asked for, still worth knowing whether a given
    backend build honours it), not the mechanism the bound relies on.
 """
+
 import sys
 import time
 
@@ -70,9 +71,11 @@ def check_backend_and_property():
         print("  -> {}".format("PASS: backend is V4L2" if is_v4l2 else "FAIL or inconclusive"))
         print()
         print("--- Q2a: does the backend ACCEPT the read timeout property? ---")
-        print("  cap.set(CAP_PROP_READ_TIMEOUT_MSEC, {}) returned: {}".format(
-            _V4L2_READ_TIMEOUT_MS, set_ok
-        ))
+        print(
+            "  cap.set(CAP_PROP_READ_TIMEOUT_MSEC, {}) returned: {}".format(
+                _V4L2_READ_TIMEOUT_MS, set_ok
+            )
+        )
         print("  cap.get(CAP_PROP_READ_TIMEOUT_MSEC) afterwards: {}".format(get_value))
         print(
             "  NOTE: this proves the backend agreed to store the number, "
@@ -117,10 +120,12 @@ def main():
     print("Verifying V4L2 against {}\n".format(DEVICE))
     opened, is_v4l2, set_ok = check_backend_and_property()
     if not opened:
-        print("Could not open the device — nothing further to check. Is it "
-              "already held by another process (run-fake-robot.sh, another "
-              "container)? See camera_sources.py's own note: the webcam "
-              "cannot be shared.")
+        print(
+            "Could not open the device — nothing further to check. Is it "
+            "already held by another process (run-fake-robot.sh, another "
+            "container)? See camera_sources.py's own note: the webcam "
+            "cannot be shared."
+        )
         sys.exit(1)
     got_frames = capture_real_frames()
 
@@ -136,13 +141,19 @@ def main():
     )
     print()
     print("=== Summary ===")
-    print("Q1 (real V4L2 backend, not GStreamer/other):           {}".format(
-        "verified" if is_v4l2 else "FAILED — backend was not V4L2"
-    ))
-    print("Q2 (real frames, property accepted by a real backend): {}".format(
-        "verified" if (got_frames and set_ok) else "FAILED"
-    ))
-    print("Q3 (a stalled read has a bound):                       verified elsewhere (process-level) — not by this script, and no longer needs to be")
+    print(
+        "Q1 (real V4L2 backend, not GStreamer/other):           {}".format(
+            "verified" if is_v4l2 else "FAILED — backend was not V4L2"
+        )
+    )
+    print(
+        "Q2 (real frames, property accepted by a real backend): {}".format(
+            "verified" if (got_frames and set_ok) else "FAILED"
+        )
+    )
+    print(
+        "Q3 (a stalled read has a bound):                       verified elsewhere (process-level) — not by this script, and no longer needs to be"
+    )
 
 
 if __name__ == "__main__":

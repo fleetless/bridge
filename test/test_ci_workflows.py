@@ -7,6 +7,7 @@ matrix would build and publish a package whose suite never ran on it -- so
 the matrix is held against the table here, in the same shape
 test_apt_suites.py holds reprepro's stanzas against it.
 """
+
 import pathlib
 import re
 import subprocess
@@ -20,7 +21,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 def _table_distros():
     return subprocess.run(
         ["bash", "-c", '. tools/distros.sh; printf "%s" "$FLEETLESS_DISTROS"'],
-        cwd=str(ROOT), capture_output=True, text=True, check=True,
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout.split()
 
 
@@ -48,7 +52,9 @@ RUN_BLOCKS = list(_run_blocks())
 
 
 def test_the_workflows_have_run_blocks_to_check():
-    assert len(RUN_BLOCKS) >= 6, "found {} run blocks; the workflows moved or the walk broke".format(len(RUN_BLOCKS))
+    assert len(RUN_BLOCKS) >= 6, (
+        "found {} run blocks; the workflows moved or the walk broke".format(len(RUN_BLOCKS))
+    )
 
 
 @pytest.mark.parametrize("where, script", RUN_BLOCKS, ids=[w for w, _ in RUN_BLOCKS])
@@ -87,7 +93,11 @@ def test_the_workflows_have_runners_to_check():
     # Anti-vacuity: a glob matching nothing -- an emptied directory, a
     # renamed folder -- would otherwise pass every assertion below it by
     # never running one.
-    assert len(RUNS_ON) >= 2, "found {} jobs with a runner of their own; the workflows moved or the walk broke".format(len(RUNS_ON))
+    assert len(RUNS_ON) >= 2, (
+        "found {} jobs with a runner of their own; the workflows moved or the walk broke".format(
+            len(RUNS_ON)
+        )
+    )
 
 
 @pytest.mark.parametrize("where, runner", RUNS_ON, ids=[w for w, _ in RUNS_ON])
@@ -130,8 +140,12 @@ def _self_hosted_offenders():
             if not is_comment:
                 yield "{}:{}".format(path.name, lineno), "live configuration", line.strip()
                 continue
-            if re.match(r"\s*runs-on\b", line[hash_at + 1:]):
-                yield "{}:{}".format(path.name, lineno), "commented-out runs-on, one keystroke from live", line.strip()
+            if re.match(r"\s*runs-on\b", line[hash_at + 1 :]):
+                yield (
+                    "{}:{}".format(path.name, lineno),
+                    "commented-out runs-on, one keystroke from live",
+                    line.strip(),
+                )
 
 
 def test_no_workflow_has_self_hosted_config():

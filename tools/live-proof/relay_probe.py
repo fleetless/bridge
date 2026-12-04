@@ -39,6 +39,7 @@ underscore -- assigned directly off `gatherer._connection` in aiortc's own
 per ICE component. `local_candidate.type` on the nominated pair is what
 answers the question this proof exists to ask.
 """
+
 import argparse
 import asyncio
 import base64
@@ -73,12 +74,22 @@ def _b64(raw):
 def make_token(api_key, api_secret, room, identity):
     now = int(time.time())
     head = _b64({"alg": "HS256", "typ": "JWT"})
-    body = _b64({
-        "iss": api_key, "sub": identity, "name": identity,
-        "nbf": now - 10, "exp": now + 3600,
-        "video": {"room": room, "roomJoin": True, "canPublish": True,
-                  "canSubscribe": False, "canPublishData": False},
-    })
+    body = _b64(
+        {
+            "iss": api_key,
+            "sub": identity,
+            "name": identity,
+            "nbf": now - 10,
+            "exp": now + 3600,
+            "video": {
+                "room": room,
+                "roomJoin": True,
+                "canPublish": True,
+                "canSubscribe": False,
+                "canPublishData": False,
+            },
+        }
+    )
     signing_input = "{}.{}".format(head, body).encode()
     signature = hmac.new(api_secret.encode(), signing_input, hashlib.sha256).digest()
     return "{}.{}.{}".format(head, body, _b64(signature))
@@ -123,18 +134,19 @@ def relay_only_connection_factory(coturn_host, coturn_port, username, password):
             c for c in connection._local_candidates if c.type == "relay"
         ]
         connection._protocols[:] = [
-            p for p in connection._protocols
-            if getattr(p.local_candidate, "type", None) == "relay"
+            p for p in connection._protocols if getattr(p.local_candidate, "type", None) == "relay"
         ]
-        log("pruned to {} relay-only local candidate(s)".format(
-            len(connection._local_candidates)))
+        log("pruned to {} relay-only local candidate(s)".format(len(connection._local_candidates)))
 
     RTCIceGatherer.getLocalCandidates = relay_only
     RTCIceGatherer.gather = gather_relay_only
 
     def factory(ice_servers):
-        log("ignoring join's {} ICE server(s); using our own coturn at {}:{}".format(
-            len(ice_servers), coturn_host, coturn_port))
+        log(
+            "ignoring join's {} ICE server(s); using our own coturn at {}:{}".format(
+                len(ice_servers), coturn_host, coturn_port
+            )
+        )
         turn = RTCIceServer(
             urls=["turn:{}:{}".format(coturn_host, coturn_port)],
             username=username,
@@ -172,7 +184,10 @@ async def run(args):
         fps=args.fps,
         bitrate_kbps=args.bitrate_kbps,
         connection_factory=relay_only_connection_factory(
-            args.coturn_host, args.coturn_port, args.coturn_user, args.coturn_pass,
+            args.coturn_host,
+            args.coturn_port,
+            args.coturn_user,
+            args.coturn_pass,
         ),
         on_lost=lambda reason: log("LOST", reason),
         # Names this run in the publisher's own "ready in N ms" line.

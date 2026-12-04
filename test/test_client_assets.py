@@ -5,6 +5,7 @@
 duck-typed `FakeRos` double as test_client_datapoints.py (real ROS URDF
 detection and mesh resolution/upload are ros_runtime.py's own test suite;
 this file is wire protocol and session plumbing)."""
+
 import asyncio
 
 from fake_cloud import FakeCloud, accepts, sequence

@@ -28,6 +28,7 @@ Two shapes of test, deliberately:
   hand-assembled one, so the wiring under test is the production wiring and
   not a second copy of it.
 """
+
 import asyncio
 import concurrent.futures
 import json
@@ -123,8 +124,9 @@ def test_a_ping_during_a_backfill_drain_is_answered_before_the_drain_ends():
     # arrived yet), and most of it is still owed afterwards.
     assert position >= 1
     assert len(kinds) - position - 1 >= _BACKFILL_ITEMS // 2, (
-        "only {} of {} backfill items were still owed when the pong went "
-        "out".format(len(kinds) - position - 1, _BACKFILL_ITEMS)
+        "only {} of {} backfill items were still owed when the pong went out".format(
+            len(kinds) - position - 1, _BACKFILL_ITEMS
+        )
     )
 
 
@@ -168,10 +170,7 @@ def test_backfill_drains_only_when_no_live_sample_is_ready():
             await run_until(client, lambda: len(received) == 6)
 
     asyncio.run(scenario())
-    kinds = [
-        frame["type"] if frame["type"] != "datapoint" else frame["slug"]
-        for frame in received
-    ]
+    kinds = [frame["type"] if frame["type"] != "datapoint" else frame["slug"] for frame in received]
     assert kinds == ["live", "live", "assets_available", "old", "old", "old"], kinds
 
 
@@ -212,19 +211,28 @@ def test_camera_states_keep_only_the_latest_per_slug():
         # would let a keep-*first* queue pass this test as easily as a
         # keep-latest one — the exact shape of check that cannot fail.
         for observed_at_ms, publishing in (
-            (1786400000000, True), (1786400000001, False), (1786400000002, True)
+            (1786400000000, True),
+            (1786400000001, False),
+            (1786400000002, True),
         ):
             fake_ros.camera_states.put(
                 CameraStateUpdate(
-                    "front", publishing, None, cause="source",
+                    "front",
+                    publishing,
+                    None,
+                    cause="source",
                     observed_at_ms=observed_at_ms,
                     request_id=None,
                 )
             )
         fake_ros.camera_states.put(
             CameraStateUpdate(
-                "back", False, None, cause="command",
-                observed_at_ms=1786400000009, request_id="req-9",
+                "back",
+                False,
+                None,
+                cause="command",
+                observed_at_ms=1786400000009,
+                request_id="req-9",
             )
         )
         await session.accept()
@@ -270,31 +278,33 @@ def test_nothing_ros_fed_leaves_before_hello_ok():
     async def behavior(session):
         await session.recv_hello()
         loop = asyncio.get_event_loop()
-        fake_ros.samples.put_threadsafe(
-            loop, Sample(slug="live", value=1, timestamp_ms=1)
-        )
+        fake_ros.samples.put_threadsafe(loop, Sample(slug="live", value=1, timestamp_ms=1))
         fake_ros.jobs.updates.put_threadsafe(
             loop,
             JobUpdate(
                 job_id="3f1e9a2c-6d4b-4f0a-9c8e-1b2a3c4d5e6f",
-                slug="drive_to", state="succeeded", timestamp_ms=2,
+                slug="drive_to",
+                state="succeeded",
+                timestamp_ms=2,
                 result={"ok": True},
             ),
         )
         fake_ros.snapshots.put_threadsafe(
             loop,
             snapshot_frame(
-                slug="front", mime="image/jpeg", width=1, height=1,
-                timestamp_ms=3, image_bytes=b"\x00",
+                slug="front",
+                mime="image/jpeg",
+                width=1,
+                height=1,
+                timestamp_ms=3,
+                image_bytes=b"\x00",
             ),
         )
         try:
             # `recv_raw`, not `recv`: the question is whether *anything*
             # left, and a leaked snapshot is a binary frame that `recv`
             # would fail to JSON-decode before this could report it.
-            box["before_hello_ok"] = await asyncio.wait_for(
-                session.recv_raw(), timeout=1.0
-            )
+            box["before_hello_ok"] = await asyncio.wait_for(session.recv_raw(), timeout=1.0)
         except asyncio.TimeoutError:
             box["before_hello_ok"] = None
         # Direct, not timing-dependent: tier 5 is pulled, so a gate that
@@ -311,8 +321,9 @@ def test_nothing_ros_fed_leaves_before_hello_ok():
         try:
             for _ in range(3):
                 raw = await asyncio.wait_for(session.recv_raw(), timeout=2.0)
-                after.append("snapshot" if isinstance(raw, (bytes, bytearray))
-                             else json.loads(raw)["type"])
+                after.append(
+                    "snapshot" if isinstance(raw, (bytes, bytearray)) else json.loads(raw)["type"]
+                )
         except asyncio.TimeoutError:
             pass
         box["after"] = set(after)
@@ -527,12 +538,10 @@ def test_a_snapshot_pull_stall_is_logged_once_per_streak(monkeypatch):
         return snapshots.calls
 
     calls = asyncio.run(scenario())
-    assert calls >= 6, "only {} pulls — not enough ticks to tell once from per-tick".format(
-        calls
-    )
+    assert calls >= 6, "only {} pulls — not enough ticks to tell once from per-tick".format(calls)
     stall_lines = [w for w in recording_log.warnings if "ROS work queue is stalled" in w]
-    assert len(stall_lines) == 2, (
-        "{} stall warnings for two streaks over {} pulls".format(len(stall_lines), calls)
+    assert len(stall_lines) == 2, "{} stall warnings for two streaks over {} pulls".format(
+        len(stall_lines), calls
     )
 
 

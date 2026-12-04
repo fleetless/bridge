@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Small utilities the client tests share."""
+
 import asyncio
 import time
 

@@ -14,6 +14,7 @@ frame.
     FLEETLESS_TOKEN=frt_capture FLEETLESS_CLOUD_URL=ws://127.0.0.1:8100/bridge \
         ROS_DOMAIN_ID=5 ./run-bridge.sh
 """
+
 import argparse
 import asyncio
 import json
@@ -82,7 +83,9 @@ async def _handle(ws, done):
             continue
 
         if msg.get("type") == "config_applied":
-            print("    (config_applied: version={} ok={})".format(msg.get("version"), msg.get("ok")))
+            print(
+                "    (config_applied: version={} ok={})".format(msg.get("version"), msg.get("ok"))
+            )
             continue
         if msg.get("type") != "camera_state":
             continue
@@ -103,7 +106,9 @@ async def _handle(ws, done):
 
         if cause == "source" and error is None and fix_sent:
             elapsed = asyncio.get_event_loop().time() - fix_sent_at
-            print("\n*** RECOVERY FRAME ARRIVED, {:.1f}s after the fix was sent ***".format(elapsed))
+            print(
+                "\n*** RECOVERY FRAME ARRIVED, {:.1f}s after the fix was sent ***".format(elapsed)
+            )
             print("*** {} ***\n".format(json.dumps(msg)))
             done.set_result(("recovered", msg))
             return

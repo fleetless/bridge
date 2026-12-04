@@ -38,6 +38,7 @@ loop, which acts on it between messages: a handler that raised could land
 between a client's publish and the line that makes its failsafe owed, and the
 topic would end on the command. SIGINT is the bridge's to hear.
 """
+
 from __future__ import annotations
 
 import os
@@ -180,8 +181,14 @@ class FailsafeProcess:
     """The loop. Constructed with a node and a connection, so a test can run
     it in-process; `main` is what the spawned process runs."""
 
-    def __init__(self, node, conn, options: Optional[Dict[str, Any]] = None,
-                 clock=time.monotonic, wakeup_fd: Optional[int] = None) -> None:
+    def __init__(
+        self,
+        node,
+        conn,
+        options: Optional[Dict[str, Any]] = None,
+        clock=time.monotonic,
+        wakeup_fd: Optional[int] = None,
+    ) -> None:
         self._node = node
         self._conn = conn
         self._fd = conn.fileno()
@@ -306,8 +313,11 @@ class FailsafeProcess:
             if message_class is None:
                 # Every publisher whose owed failsafe is lost with the type,
                 # by name.
-                lost = [(slug, self._pending_arms[slug]) for slug in waiting
-                        if self._pending_arms[slug][4]]
+                lost = [
+                    (slug, self._pending_arms[slug])
+                    for slug in waiting
+                    if self._pending_arms[slug][4]
+                ]
                 lost += parting
                 for slug in waiting:
                     del self._pending_arms[slug]
@@ -351,8 +361,11 @@ class FailsafeProcess:
         self._load_requests.put(type_name)
 
     def _next_deadline(self) -> Optional[float]:
-        deadlines = [w.touched_at + w.timeout_s for w in self._writers.values()
-                     if w.touched_at is not None and not w.fired and w.publisher is not None]
+        deadlines = [
+            w.touched_at + w.timeout_s
+            for w in self._writers.values()
+            if w.touched_at is not None and not w.fired and w.publisher is not None
+        ]
         if self._self_test_at is not None:
             deadlines.append(self._self_test_at)
         return min(deadlines) if deadlines else None
@@ -488,8 +501,11 @@ class FailsafeProcess:
         for writer in self._writers.values():
             if writer.touched_at is not None and not writer.fired:
                 wake = min(wake, writer.touched_at + writer.timeout_s)
-            if (writer.owed_since is not None or writer.resend_until is not None
-                    or writer.publisher is None):
+            if (
+                writer.owed_since is not None
+                or writer.resend_until is not None
+                or writer.publisher is None
+            ):
                 wake = min(wake, now + RETIRING_CHECK_INTERVAL_S)
         if self._retiring or self._load_queue:
             wake = min(wake, now + RETIRING_CHECK_INTERVAL_S)
@@ -510,8 +526,14 @@ class FailsafeProcess:
                 continue
             writer.fired = True
             lateness_ms = (self._clock() - deadline) * 1000.0
-            self._report("fired", writer.slug, int(writer.timeout_s * 1000), lateness_ms, writer.topic,
-                         writer.last_seq)
+            self._report(
+                "fired",
+                writer.slug,
+                int(writer.timeout_s * 1000),
+                lateness_ms,
+                writer.topic,
+                writer.last_seq,
+            )
             if self._replacement_until is not None and now < self._replacement_until:
                 # A replacement's first seconds: the robot's subscriber may
                 # still be rediscovering this process, and only a recorder
@@ -540,8 +562,9 @@ class FailsafeProcess:
             # leaves while another joins within those 50 ms hides the join.
             matched = writer.publisher.get_subscription_count()
             if matched > writer.resend_matched:
-                self._publish_parting(writer, report="resent" if writer.resend_own else "owed",
-                                      matched=True)
+                self._publish_parting(
+                    writer, report="resent" if writer.resend_own else "owed", matched=True
+                )
             writer.resend_matched = matched
 
     # --- messages from the bridge ---------------------------------------------
@@ -637,8 +660,12 @@ class FailsafeProcess:
             return
         self._pending_arms.pop(slug, None)
         writer = _Writer(
-            slug=slug, topic=topic, type_name=type_name, message_class=message_class,
-            failsafe=params.build_message(message_class, body), timeout_s=timeout_ms / 1000.0,
+            slug=slug,
+            topic=topic,
+            type_name=type_name,
+            message_class=message_class,
+            failsafe=params.build_message(message_class, body),
+            timeout_s=timeout_ms / 1000.0,
             last_seq=seq,
         )
         now = self._clock()
@@ -653,8 +680,11 @@ class FailsafeProcess:
         for writer in self._writers.values():
             if writer.publisher is not None:
                 continue
-            blocking = [r for r in self._retiring
-                        if r.topic == writer.topic and r.type_name != writer.type_name]
+            blocking = [
+                r
+                for r in self._retiring
+                if r.topic == writer.topic and r.type_name != writer.type_name
+            ]
             if any(r.keep_until is not None for r in blocking):
                 # Kept for a reader of the old type that may still match in
                 # a replacement's first seconds: the new type waits until the
@@ -694,9 +724,14 @@ class FailsafeProcess:
             # With how many readers it reached: none, and a stop waits for
             # one and says it if none came (`_leave`).
             retiring = _Retiring(
-                slug=slug, topic=writer.topic, type_name=writer.type_name,
-                publisher=writer.publisher, deadline=now + PARTING_FAILSAFE_ACK_TIMEOUT_S,
-                failsafe=writer.failsafe, last_seq=writer.last_seq, matched_floor=matched,
+                slug=slug,
+                topic=writer.topic,
+                type_name=writer.type_name,
+                publisher=writer.publisher,
+                deadline=now + PARTING_FAILSAFE_ACK_TIMEOUT_S,
+                failsafe=writer.failsafe,
+                last_seq=writer.last_seq,
+                matched_floor=matched,
                 sent_to=matched if sent else None,
             )
             if self._in_window(now):
@@ -707,8 +742,14 @@ class FailsafeProcess:
             return
         elif parting and inherited:
             retiring = self._owed_retiring(
-                slug, writer.topic, writer.type_name, writer.publisher, writer.failsafe, now,
-                writer.last_seq)
+                slug,
+                writer.topic,
+                writer.type_name,
+                writer.publisher,
+                writer.failsafe,
+                now,
+                writer.last_seq,
+            )
             if writer.owed_since is None:
                 # Sent already, to the readers matched then: again only for
                 # one that matched since, as the resend does.
@@ -718,23 +759,35 @@ class FailsafeProcess:
         if writer.touched_at is None and not inherited:
             self._node.destroy_publisher(writer.publisher)
             return
-        self._retiring.append(_Retiring(
-            slug=slug, topic=writer.topic, type_name=writer.type_name,
-            publisher=writer.publisher, deadline=now + PARTING_FAILSAFE_ACK_TIMEOUT_S,
-        ))
+        self._retiring.append(
+            _Retiring(
+                slug=slug,
+                topic=writer.topic,
+                type_name=writer.type_name,
+                publisher=writer.publisher,
+                deadline=now + PARTING_FAILSAFE_ACK_TIMEOUT_S,
+            )
+        )
 
     def _in_window(self, now: float) -> bool:
         """Whether this process is a replacement in its first seconds."""
         return self._replacement_until is not None and now < self._replacement_until
 
-    def _owed_retiring(self, slug, topic, type_name, publisher, failsafe, now, last_seq) -> "_Retiring":
+    def _owed_retiring(
+        self, slug, topic, type_name, publisher, failsafe, now, last_seq
+    ) -> "_Retiring":
         """A retiring writer that still owes its failsafe: sent once a reader
         matched or after `OWED_MATCH_WAIT_S`, then acknowledged; in a
         replacement's first seconds kept until they end."""
         send_by = now + OWED_MATCH_WAIT_S
         return _Retiring(
-            slug=slug, topic=topic, type_name=type_name, publisher=publisher,
-            deadline=send_by + PARTING_FAILSAFE_ACK_TIMEOUT_S, failsafe=failsafe, send_by=send_by,
+            slug=slug,
+            topic=topic,
+            type_name=type_name,
+            publisher=publisher,
+            deadline=send_by + PARTING_FAILSAFE_ACK_TIMEOUT_S,
+            failsafe=failsafe,
+            send_by=send_by,
             last_seq=last_seq,
             keep_until=self._replacement_until if self._in_window(now) else None,
         )
@@ -752,8 +805,9 @@ class FailsafeProcess:
         except Exception:  # noqa: BLE001 - said loudly; the next one still has to go
             self._report("owed_failed", slug, topic, seq, traceback.format_exc())
             return
-        self._retiring.append(self._owed_retiring(
-            slug, topic, type_name, publisher, failsafe, self._clock(), seq))
+        self._retiring.append(
+            self._owed_retiring(slug, topic, type_name, publisher, failsafe, self._clock(), seq)
+        )
 
     def _await_loader(self, type_name: str) -> None:
         """When the loader is importing `type_name` right now, its result,
@@ -793,9 +847,15 @@ class FailsafeProcess:
                 # The loader is stuck inside this type's import and holds
                 # its module lock: an import here would wait on it too. Said,
                 # and the other types go on.
-                self._report("owed_failed", slug, arm[0], arm[5],
-                             "the loader thread still imports {} after {:.0f} s".format(
-                                 arm[1], IMPORT_CAP_S))
+                self._report(
+                    "owed_failed",
+                    slug,
+                    arm[0],
+                    arm[5],
+                    "the loader thread still imports {} after {:.0f} s".format(
+                        arm[1], IMPORT_CAP_S
+                    ),
+                )
                 continue
             try:
                 if arm[1] not in self._loaded:
@@ -805,8 +865,9 @@ class FailsafeProcess:
                 continue
             self._retire_owed(slug, arm)
 
-    def _publish_parting(self, writer: _Writer, report: str = "parting",
-                         matched: bool = True) -> bool:
+    def _publish_parting(
+        self, writer: _Writer, report: str = "parting", matched: bool = True
+    ) -> bool:
         """A failsafe now, outside its deadline: `parting` for a writer that
         goes (removed, or the bridge gone), `owed` for one a previous
         process owed, with whether a reader was matched to receive it, and
@@ -817,8 +878,13 @@ class FailsafeProcess:
         except Exception:  # noqa: BLE001 - said loudly; nothing else to do
             writer.fired = True
             if report == "parting":
-                self._report("owed_failed", writer.slug, writer.topic, writer.last_seq,
-                             traceback.format_exc())
+                self._report(
+                    "owed_failed",
+                    writer.slug,
+                    writer.topic,
+                    writer.last_seq,
+                    traceback.format_exc(),
+                )
             else:
                 self._report("fire_failed", writer.slug, traceback.format_exc())
             return False
@@ -872,7 +938,8 @@ class FailsafeProcess:
             if writer.slug == by_slug or writer.topic != topic:
                 continue
             inherited = writer.owed_since is not None or (
-                writer.resend_until is not None and not writer.resend_own)
+                writer.resend_until is not None and not writer.resend_own
+            )
             # A resend of its own last fire goes too: this command's own
             # failsafe reaches late readers now.
             writer.resend_until = None
@@ -920,8 +987,13 @@ class FailsafeProcess:
         try:
             retiring.publisher.publish(retiring.failsafe)
         except Exception:  # noqa: BLE001 - said loudly; nothing else to do
-            self._report("owed_failed", retiring.slug, retiring.topic, retiring.last_seq,
-                         traceback.format_exc())
+            self._report(
+                "owed_failed",
+                retiring.slug,
+                retiring.topic,
+                retiring.last_seq,
+                traceback.format_exc(),
+            )
             return False
         retiring.sent_to = matched
         self._report("parting", retiring.slug, retiring.topic, retiring.last_seq)
@@ -1073,6 +1145,7 @@ def main(conn, node_name: str, options: Optional[Dict[str, Any]] = None) -> None
             rclpy.shutdown()
         except Exception:  # noqa: BLE001 - exiting anyway
             pass
+
 
 if __name__ == "__main__":
     # `python3 -m fleetless_bridge.failsafe_process <fd> <node name> <options>`,

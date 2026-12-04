@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The handshake: how the bridge introduces itself and what it does when the
 cloud says no."""
+
 import asyncio
 
 import fleetless_bridge.client as client_module
@@ -147,9 +148,7 @@ def test_a_current_protocol_says_nothing_about_a_sunset(monkeypatch):
     monkeypatch.setattr(client_module, "log", recording_log)
 
     async def scenario():
-        async with FakeCloud(
-            accepts(protocol={"status": "current", "sunset_at": None})
-        ) as cloud:
+        async with FakeCloud(accepts(protocol={"status": "current", "sunset_at": None})) as cloud:
             client = make_client(cloud)
             await run_until(client, lambda: client.robot_id is not None)
 

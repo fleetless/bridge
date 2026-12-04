@@ -11,6 +11,7 @@ writer guard drops anything else without closing the connection.
 The module-level `log` is monkeypatched rather than read through `caplog`,
 for the reason `test_client_writer.py` records.
 """
+
 import asyncio
 import json
 from collections import deque
@@ -147,7 +148,12 @@ def test_a_live_oversized_value_is_not_sent_and_the_next_one_is_in_the_same_call
 
     payload = source.try_next()
 
-    assert json.loads(payload) == {"type": "datapoint", "slug": "map", "value": 1, "timestamp_ms": 2}
+    assert json.loads(payload) == {
+        "type": "datapoint",
+        "slug": "map",
+        "value": 1,
+        "timestamp_ms": 2,
+    }
     assert source.try_next() is None
 
 
@@ -186,7 +192,10 @@ def test_a_minute_later_the_same_slug_logs_and_reports_again(recording_log):
     clock.now += 1.0
     guard.dropped("map", 3_000_000, 3)
     assert len(recording_log.warnings) == 2
-    stamps = [json.loads(reports.try_next())["timestamp_ms"], json.loads(reports.try_next())["timestamp_ms"]]
+    stamps = [
+        json.loads(reports.try_next())["timestamp_ms"],
+        json.loads(reports.try_next())["timestamp_ms"],
+    ]
     assert stamps == [1, 3]
     assert reports.try_next() is None
 
@@ -253,7 +262,9 @@ def _reports(reports):
         stamps.append(json.loads(payload)["timestamp_ms"])
 
 
-def test_a_buffered_drop_within_a_minute_of_a_live_report_is_reported_too_and_the_other_way_round(recording_log):
+def test_a_buffered_drop_within_a_minute_of_a_live_report_is_reported_too_and_the_other_way_round(
+    recording_log,
+):
     guard = DatapointDropGuard(now=Clock())
     reports = _DropReportSource(guard)
     guard.dropped("map", 3_000_000, 10)
@@ -303,7 +314,9 @@ def test_a_fit_ends_both_sources_report_windows(recording_log):
     assert _reports(reports) == []
 
 
-def test_the_buffered_log_line_says_buffered_value_and_logs_stay_once_a_minute_per_source(recording_log):
+def test_the_buffered_log_line_says_buffered_value_and_logs_stay_once_a_minute_per_source(
+    recording_log,
+):
     clock = Clock()
     guard = DatapointDropGuard(now=clock)
     guard.dropped("map", 3_000_000, 1, buffered=True)
@@ -338,7 +351,9 @@ def test_a_config_apply_prunes_both_sources_windows(recording_log):
     assert len(recording_log.warnings) == 4
 
 
-def test_a_new_session_ends_both_report_windows_and_keeps_the_log_windows_and_waiting_reports(recording_log):
+def test_a_new_session_ends_both_report_windows_and_keeps_the_log_windows_and_waiting_reports(
+    recording_log,
+):
     guard = DatapointDropGuard(now=Clock())
     reports = _DropReportSource(guard)
     guard.dropped("map", 3_000_000, 1)
@@ -423,13 +438,19 @@ def test_the_backfill_source_calls_dropped_and_fitted_as_buffered(recording_log)
 def test_through_the_sources_a_drop_after_a_fit_is_reported_at_once(recording_log):
     guard = DatapointDropGuard(now=Clock())
     reports = _DropReportSource(guard)
-    live = _SampleSource(FakeRos(samples=[_oversized("map", 100), _small("map", 101), _oversized("map", 102)]), 2, drops=guard)
+    live = _SampleSource(
+        FakeRos(samples=[_oversized("map", 100), _small("map", 101), _oversized("map", 102)]),
+        2,
+        drops=guard,
+    )
     assert live.try_next() is not None  # drops 100, sends 101
     assert live.try_next() is None  # drops 102: news after the fit at 101
     assert _reports(reports) == [100, 102]
 
 
-def test_through_the_sources_a_buffered_fit_after_a_live_drop_reopens_the_live_window(recording_log):
+def test_through_the_sources_a_buffered_fit_after_a_live_drop_reopens_the_live_window(
+    recording_log,
+):
     # Review pass A's case: a live drop is reported, the link goes down,
     # the values buffered meanwhile fit and end the cloud's mark, and the
     # live values are too large again. That next live drop is news.
@@ -442,12 +463,16 @@ def test_through_the_sources_a_buffered_fit_after_a_live_drop_reopens_the_live_w
     backfill = _BackfillSource(FakeRos(backlog=[_small("map", 101), _small("map", 102)]), guard)
     assert backfill.try_next() is not None
     assert backfill.try_next() is not None
-    live = _SampleSource(FakeRos(samples=[_oversized("map", 103), _oversized("map", 104)]), 2, drops=guard)
+    live = _SampleSource(
+        FakeRos(samples=[_oversized("map", 103), _oversized("map", 104)]), 2, drops=guard
+    )
     assert live.try_next() is None
     assert _reports(reports) == [103]  # at once, then once a minute again
 
 
-def test_through_the_sources_a_live_fit_after_a_buffered_drop_reopens_the_buffered_window(recording_log):
+def test_through_the_sources_a_live_fit_after_a_buffered_drop_reopens_the_buffered_window(
+    recording_log,
+):
     # The mirror: in low-bandwidth mode live values are buffered, so a
     # buffered drop can be newer than the live value that fit before it.
     guard = DatapointDropGuard(now=Clock())
@@ -458,13 +483,18 @@ def test_through_the_sources_a_live_fit_after_a_buffered_drop_reopens_the_buffer
 
     live = _SampleSource(FakeRos(samples=[_small("map", 20)]), 2, drops=guard)
     assert live.try_next() is not None
-    backfill = _BackfillSource(FakeRos(backlog=[_oversized("map", 30), _oversized("map", 31)]), guard)
+    backfill = _BackfillSource(
+        FakeRos(backlog=[_oversized("map", 30), _oversized("map", 31)]), guard
+    )
     assert backfill.try_next() is None
     assert _reports(reports) == [30]
 
 
 def test_datapoint_dropped_matches_the_outgoing_schema():
-    validate_frame("bridge-datapoint-dropped", json.loads(datapoint_dropped_message("map", 3_000_000, BRIDGE_FRAME_MAX_BYTES, 7)))
+    validate_frame(
+        "bridge-datapoint-dropped",
+        json.loads(datapoint_dropped_message("map", 3_000_000, BRIDGE_FRAME_MAX_BYTES, 7)),
+    )
 
 
 # --- job frames -----------------------------------------------------------
@@ -487,7 +517,9 @@ def test_a_job_update_with_a_3_mb_feedback_goes_out_without_it():
     assert shrink.feedback_dropped and shrink.result_omitted is None
 
 
-@pytest.mark.parametrize("state, error", [("succeeded", None), ("failed", ("goal_aborted", "Aborted."))])
+@pytest.mark.parametrize(
+    "state, error", [("succeeded", None), ("failed", ("goal_aborted", "Aborted."))]
+)
 def test_a_job_update_with_a_3_mb_result_keeps_its_state_and_says_what_it_left_out(state, error):
     result = {"map": BIG}
     payload, shrink = _update(state=state, result=result, error=error)
@@ -509,8 +541,14 @@ def test_a_job_update_with_a_3_mb_result_keeps_its_state_and_says_what_it_left_o
 def test_a_job_update_that_fits_is_unchanged():
     payload, shrink = _update(state="succeeded", result={"ok": True}, feedback={"step": 1})
     assert payload == job_update_message(
-        JOB, "build_map", "succeeded", timestamp_ms=1, origin="fleetless", goal_id="g1",
-        result={"ok": True}, feedback={"step": 1},
+        JOB,
+        "build_map",
+        "succeeded",
+        timestamp_ms=1,
+        origin="fleetless",
+        goal_id="g1",
+        result={"ok": True},
+        feedback={"step": 1},
     )
     assert "result_omitted" not in json.loads(payload)
     assert not shrink.shrunk
@@ -519,7 +557,9 @@ def test_a_job_update_that_fits_is_unchanged():
 def test_job_status_shrinks_only_the_entry_that_is_too_large():
     jobs = [
         JobStatusEntry(job_id=JOB, state="succeeded", result={"map": BIG}),
-        JobStatusEntry(job_id=OTHER_JOB, state="succeeded", result={"ok": True}, feedback={"step": 3}),
+        JobStatusEntry(
+            job_id=OTHER_JOB, state="succeeded", result={"ok": True}, feedback={"step": 3}
+        ),
     ]
     payload, shrinks = fit_job_status("q1", jobs, [])
     frame = json.loads(payload)
@@ -529,14 +569,20 @@ def test_job_status_shrinks_only_the_entry_that_is_too_large():
     assert big["result"] is None and big["result_omitted"]["reason"] == "too_large"
     assert big["state"] == "succeeded"
     assert small == {
-        "job_id": OTHER_JOB, "state": "succeeded", "feedback": {"step": 3},
-        "progress": None, "result": {"ok": True}, "error": None,
+        "job_id": OTHER_JOB,
+        "state": "succeeded",
+        "feedback": {"step": 3},
+        "progress": None,
+        "result": {"ok": True},
+        "error": None,
     }
     assert [job_id for job_id, _ in shrinks] == [JOB]
 
 
 def test_job_status_that_fits_carries_no_omission():
-    payload, shrinks = fit_job_status("q1", [JobStatusEntry(job_id=JOB, state="running")], [OTHER_JOB])
+    payload, shrinks = fit_job_status(
+        "q1", [JobStatusEntry(job_id=JOB, state="running")], [OTHER_JOB]
+    )
     assert shrinks == []
     assert "result_omitted" not in json.loads(payload)["jobs"][0]
 
@@ -551,7 +597,14 @@ def test_the_job_source_logs_an_omitted_result_once_per_job(recording_log):
             self.delivered.append(update)
 
     class Update:
-        job_id, slug, state, timestamp_ms, origin, goal_id = JOB, "build_map", "succeeded", 1, "fleetless", "g1"
+        job_id, slug, state, timestamp_ms, origin, goal_id = (
+            JOB,
+            "build_map",
+            "succeeded",
+            1,
+            "fleetless",
+            "g1",
+        )
         feedback, progress, result, error, details = None, None, {"map": BIG}, None, None
 
     ros = type("Ros", (), {})()
@@ -573,7 +626,10 @@ def test_the_job_source_logs_an_omitted_result_once_per_job(recording_log):
 
 def _graph(topic_count):
     return {
-        "topics": [{"name": "/t{:06d}/with/a/rather/long/name".format(i), "types": ["std_msgs/msg/String"]} for i in range(topic_count)],
+        "topics": [
+            {"name": "/t{:06d}/with/a/rather/long/name".format(i), "types": ["std_msgs/msg/String"]}
+            for i in range(topic_count)
+        ],
         "services": [{"name": "/svc", "types": ["std_srvs/srv/Trigger"]}],
         "actions": [{"name": "/act", "types": ["nav2_msgs/action/NavigateToPose"]}],
         "captured_at_ms": 5,
@@ -665,7 +721,9 @@ class RecordingWs:
 
 
 def test_the_writer_drops_a_2_mb_type_definitions_frame_and_keeps_the_connection(recording_log):
-    oversized = type_definitions_message("r1", [{"name": "x/msg/Y", "kind": "msg", "fields": []}] * 40_000, [])
+    oversized = type_definitions_message(
+        "r1", [{"name": "x/msg/Y", "kind": "msg", "fields": []}] * 40_000, []
+    )
     assert frame_bytes(oversized) > 2_000_000
 
     async def scenario():
@@ -752,7 +810,14 @@ def test_the_guard_never_fires_for_the_three_shaped_frames(recording_log):
             pass
 
     class Update:
-        job_id, slug, state, timestamp_ms, origin, goal_id = JOB, "build_map", "succeeded", 1, "fleetless", "g1"
+        job_id, slug, state, timestamp_ms, origin, goal_id = (
+            JOB,
+            "build_map",
+            "succeeded",
+            1,
+            "fleetless",
+            "g1",
+        )
         feedback, progress, result, error, details = {"cells": BIG}, None, {"map": BIG}, None, None
 
     ros = FakeRos(samples=[_oversized("map", 1), _small("map", 2)])
@@ -760,7 +825,9 @@ def test_the_guard_never_fires_for_the_three_shaped_frames(recording_log):
     ros.jobs.updates.put(Update())
     guard = DatapointDropGuard(now=Clock())
     introspect, _ = fit_introspect_message("r1", _graph(60_000), {})
-    status, _ = fit_job_status("q1", [JobStatusEntry(job_id=JOB, state="succeeded", result={"map": BIG})], [])
+    status, _ = fit_job_status(
+        "q1", [JobStatusEntry(job_id=JOB, state="succeeded", result={"map": BIG})], []
+    )
 
     async def scenario():
         ws = RecordingWs()

@@ -2,6 +2,7 @@
 """The failsafe process's loop and its supervisor, in this process, on a
 fake clock and a fake node: the paths no real process reaches on cue
 (fleetless/fleetless#1124)."""
+
 import logging
 import multiprocessing
 import os
@@ -53,7 +54,6 @@ class _Node:
 
     def destroy_publisher(self, publisher):
         self.destroyed.append(publisher)
-
 
 
 class _Clock:
@@ -375,7 +375,9 @@ def test_a_type_that_fails_to_load_names_each_publisher_whose_failsafe_is_lost(p
     assert ("owed_failed", "steer", "/unit/steer", 0, "Traceback: no such type") in reports
 
 
-def test_a_stop_skips_a_type_the_loader_is_stuck_importing_and_sends_the_others(process, monkeypatch):
+def test_a_stop_skips_a_type_the_loader_is_stuck_importing_and_sends_the_others(
+    process, monkeypatch
+):
     """A loader stuck inside an import holds its module lock: the loop would
     wait on it too. Said for each of its publishers; the other types go on."""
     import fleetless_bridge.failsafe_process as fp
@@ -449,12 +451,15 @@ def test_the_bridge_keeps_a_disarmed_owed_failsafe_until_a_process_sent_it():
     assert watchdog._parting == {}
 
 
-@pytest.mark.parametrize("report", [
-    ("owed_failed", "drive", TOPIC, 0, "Traceback"),
-    ("superseded", "drive", TOPIC, 1),
-    ("parting", "drive", TOPIC, 0),
-    ("fired", "drive", 100, 0.5, TOPIC, 0),
-])
+@pytest.mark.parametrize(
+    "report",
+    [
+        ("owed_failed", "drive", TOPIC, 0, "Traceback"),
+        ("superseded", "drive", TOPIC, 1),
+        ("parting", "drive", TOPIC, 0),
+        ("fired", "drive", 100, 0.5, TOPIC, 0),
+    ],
+)
 def test_the_bridge_forgets_a_removed_owed_failsafe_dealt_with_on_its_topic(report):
     watchdog = _watchdog()
     watchdog.disarm("drive")
@@ -462,13 +467,16 @@ def test_the_bridge_forgets_a_removed_owed_failsafe_dealt_with_on_its_topic(repo
     assert watchdog._parting == {}
 
 
-@pytest.mark.parametrize("report", [
-    ("owed_failed", "drive", "/unit/other", 0, "Traceback"),
-    ("superseded", "drive", "/unit/other", 1),
-    ("parting", "drive", "/unit/other", 0),
-    ("fired", "drive", 100, 0.5, "/unit/other", 0),
-    ("fire_failed", "drive", "Traceback"),
-])
+@pytest.mark.parametrize(
+    "report",
+    [
+        ("owed_failed", "drive", "/unit/other", 0, "Traceback"),
+        ("superseded", "drive", "/unit/other", 1),
+        ("parting", "drive", "/unit/other", 0),
+        ("fired", "drive", 100, 0.5, "/unit/other", 0),
+        ("fire_failed", "drive", "Traceback"),
+    ],
+)
 def test_the_bridge_keeps_a_removed_owed_failsafe_for_a_report_about_another_topic(report):
     """The slug's writer on another topic, or its live writer's own fire."""
     watchdog = _watchdog()
@@ -488,11 +496,14 @@ def test_a_command_of_the_slug_on_another_topic_keeps_its_removed_owed_failsafe(
     assert watchdog._parting["drive"][0] == TOPIC
 
 
-@pytest.mark.parametrize("answer", [
-    lambda seq: ("fired", "drive", 100, 0.5, TOPIC, seq),
-    lambda seq: ("parting", "drive", TOPIC, seq),
-    lambda seq: ("owed", "drive", True, seq),
-])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        lambda seq: ("fired", "drive", 100, 0.5, TOPIC, seq),
+        lambda seq: ("parting", "drive", TOPIC, seq),
+        lambda seq: ("owed", "drive", True, seq),
+    ],
+)
 def test_a_newer_publish_in_flight_when_the_failsafe_is_reported_keeps_the_owed_mark(answer):
     """The failsafe answers publish 1; publish 2 is already on its way to
     the process when the report arrives. A crash now must still find
@@ -737,7 +748,8 @@ def test_the_new_type_s_writer_is_created_once_the_window_ends(process):
 
 
 def test_a_kept_writer_not_acknowledged_at_the_window_s_end_leaves_after_the_type_change_wait(
-        process, monkeypatch):
+    process, monkeypatch
+):
     old = _retargeted_in_the_window(process)
     monkeypatch.setattr(process, "_acked", lambda publisher: False)
     process.clock.now = process._replacement_until + 0.01
@@ -833,8 +845,10 @@ def test_a_stop_waits_for_a_reader_as_long_as_its_shared_deadline_allows(process
         real_retire(slug, arm)
         publisher = process._retiring[-1].publisher
         original = publisher.publish
-        publisher.publish = lambda msg: (sent_at.append((process.clock.now, publisher.readers)),
-                                         original(msg))
+        publisher.publish = lambda msg: (
+            sent_at.append((process.clock.now, publisher.readers)),
+            original(msg),
+        )
 
     process._retire_owed = retire
     assert process._handle(("stop",)) is False
@@ -870,8 +884,10 @@ def _recording_sends(proc):
     def created(message_class, topic, depth):
         publisher = create(message_class, topic, depth)
         original = publisher.publish
-        publisher.publish = lambda msg: (sent.append((proc.clock.now, publisher.readers)),
-                                         original(msg))
+        publisher.publish = lambda msg: (
+            sent.append((proc.clock.now, publisher.readers)),
+            original(msg),
+        )
         return publisher
 
     proc._node.create_publisher = created
@@ -886,8 +902,9 @@ def test_a_stop_s_deadline_holds_through_a_slow_type_load(process, load_s):
     sent = _recording_sends(process)
     _pending_owed(process)
     start = _advancing(process)
-    process._await_loader = lambda type_name: setattr(process.clock, "now",
-                                                      process.clock.now + load_s)
+    process._await_loader = lambda type_name: setattr(
+        process.clock, "now", process.clock.now + load_s
+    )
     assert process._handle(("stop",)) is False
     assert len(sent) == 1
     assert sent[0][0] - start <= STOP_WAIT_S + 0.2
@@ -1028,8 +1045,9 @@ def test_a_late_writer_s_acknowledgement_keeps_its_reserve(process, load_s):
     process._node.destroy_publisher = lambda p: (destroyed_at.append(process.clock.now), destroy(p))
     sent = _recording_sends(process)
     start = _advancing(process)
-    process._await_loader = lambda type_name: setattr(process.clock, "now",
-                                                      process.clock.now + load_s)
+    process._await_loader = lambda type_name: setattr(
+        process.clock, "now", process.clock.now + load_s
+    )
     process._acked = lambda publisher: False
     assert process._handle(("stop",)) is False
     assert len(sent) == 1 and sent[0][0] - start >= load_s
@@ -1081,10 +1099,13 @@ def _in_replacement_window(watchdog, clock):
     watchdog._replacement_until = clock() + OWED_RESEND_WINDOW_S
 
 
-@pytest.mark.parametrize("report", [
-    ("owed", "drive", True, 1),
-    ("fired", "drive", 100, 0.5, TOPIC, 1),
-])
+@pytest.mark.parametrize(
+    "report",
+    [
+        ("owed", "drive", True, 1),
+        ("fired", "drive", 100, 0.5, TOPIC, 1),
+    ],
+)
 def test_in_a_replacement_s_window_a_send_keeps_the_owed_mark_until_the_window_ends(report):
     """The send may have reached only a recorder; if this process fails
     too, the next one must send it again."""

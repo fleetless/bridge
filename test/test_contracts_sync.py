@@ -16,6 +16,7 @@ pass. A path test cannot tell the source of truth from a same-named
 directory, so it is named. `run-tests.sh` passes the variable through and
 says when it is unset, so a skip is read, not missed.
 """
+
 import json
 import os
 import pathlib
@@ -88,9 +89,7 @@ def test_the_vendored_schemas_still_match_the_contracts():
             stale.append(vendored.name)
     assert not stale, (
         "vendored schemas are out of date: {}. Copy them again from "
-        "contracts/artifacts/schema and update test/contracts/SOURCE.md.".format(
-            ", ".join(stale)
-        )
+        "contracts/artifacts/schema and update test/contracts/SOURCE.md.".format(", ".join(stale))
     )
 
 
@@ -139,9 +138,7 @@ def test_every_vendored_outgoing_schema_actually_rejects_unknown_properties():
             unguarded.append(path.name)
     assert not unguarded, (
         "these vendored outgoing schemas do not reject unknown properties, "
-        "which defeats the entire point of a second, stricter copy: {}".format(
-            ", ".join(unguarded)
-        )
+        "which defeats the entire point of a second, stricter copy: {}".format(", ".join(unguarded))
     )
 
 
@@ -151,11 +148,21 @@ def test_every_vendored_outgoing_schema_actually_rejects_unknown_properties():
 #: the keyword" for the fallback `schemas.py` takes on Humble (apt's
 #: jsonschema there is 3.2.0, with no `Draft202012Validator`; see that
 #: module's own comment).
-_POST_DRAFT7_KEYWORDS = frozenset({
-    "unevaluatedProperties", "unevaluatedItems", "dependentRequired",
-    "dependentSchemas", "prefixItems", "minContains", "maxContains",
-    "$dynamicRef", "$dynamicAnchor", "$recursiveRef", "$recursiveAnchor",
-})
+_POST_DRAFT7_KEYWORDS = frozenset(
+    {
+        "unevaluatedProperties",
+        "unevaluatedItems",
+        "dependentRequired",
+        "dependentSchemas",
+        "prefixItems",
+        "minContains",
+        "maxContains",
+        "$dynamicRef",
+        "$dynamicAnchor",
+        "$recursiveRef",
+        "$recursiveAnchor",
+    }
+)
 
 
 def _post_draft7_keywords(node):
@@ -267,5 +274,7 @@ def test_the_contracts_being_compared_against_are_the_version_source_md_pins():
     assert package_json.get("version") == pinned.group(1), (
         "the vendored copies are recorded as coming from @fleetless/contracts@{}, "
         "but {} points at {}. Re-vendor and update SOURCE.md, or point the "
-        "variable at the pinned version.".format(pinned.group(1), _ENV_VAR, package_json.get("version"))
+        "variable at the pinned version.".format(
+            pinned.group(1), _ENV_VAR, package_json.get("version")
+        )
     )

@@ -9,6 +9,7 @@ copy of the script and a one-line fleetless_bridge/__init__.py. MAIN_REF is
 version comparison that reads anything but `__version__`, or an ancestry check
 that is skipped when the tag is not on main.
 """
+
 import os
 import pathlib
 import shutil
@@ -18,20 +19,31 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 IDENTITY = {
-    "GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
-    "GIT_COMMITTER_NAME": "test", "GIT_COMMITTER_EMAIL": "test@example.invalid",
+    "GIT_AUTHOR_NAME": "test",
+    "GIT_AUTHOR_EMAIL": "test@example.invalid",
+    "GIT_COMMITTER_NAME": "test",
+    "GIT_COMMITTER_EMAIL": "test@example.invalid",
 }
 
 
 def _git(repo, *args):
-    subprocess.run(["git", *args], cwd=str(repo), check=True, capture_output=True,
-                   env={**os.environ, **IDENTITY})
+    subprocess.run(
+        ["git", *args],
+        cwd=str(repo),
+        check=True,
+        capture_output=True,
+        env={**os.environ, **IDENTITY},
+    )
 
 
 def _check(repo, tag):
-    return subprocess.run(["bash", str(repo / "ci" / "release-check.sh"), tag],
-                          cwd=str(repo), capture_output=True, text=True,
-                          env={**os.environ, "MAIN_REF": "main"})
+    return subprocess.run(
+        ["bash", str(repo / "ci" / "release-check.sh"), tag],
+        cwd=str(repo),
+        capture_output=True,
+        text=True,
+        env={**os.environ, "MAIN_REF": "main"},
+    )
 
 
 @pytest.fixture

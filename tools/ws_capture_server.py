@@ -11,6 +11,7 @@ the three: no routing, no state, no lifetime beyond `close()`.
 Not part of the installed package (`setup.py` ships `fleetless_bridge/` only,
 and `tools/` is a development fixture — see the comment in `setup.py`).
 """
+
 import asyncio
 
 from aiohttp import WSMsgType, web

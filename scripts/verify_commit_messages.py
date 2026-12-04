@@ -29,6 +29,7 @@ by `test/test_published_prose.py`, which drives every branch of
 `default_range`, both exit codes, the empty-range answer, the anti-vacuity
 floor, and one message per marker class built from that class's own fixture.
 """
+
 import os
 import subprocess
 import sys
@@ -47,9 +48,11 @@ ZERO = "0" * 40
 
 
 def git(*args):
-    return subprocess.run(
-        ["git"] + list(args), cwd=str(ROOT), check=True, stdout=subprocess.PIPE
-    ).stdout.decode().rstrip("\n")
+    return (
+        subprocess.run(["git"] + list(args), cwd=str(ROOT), check=True, stdout=subprocess.PIPE)
+        .stdout.decode()
+        .rstrip("\n")
+    )
 
 
 def default_range():
@@ -101,8 +104,10 @@ def main():
     # were checked. Say which of the two happened; the exit code is still 0,
     # because a range with no commits in it is not a failure.
     if not shas:
-        print("  no commits in {} -- nothing was checked, and nothing is claimed "
-              "about the history".format(rng))
+        print(
+            "  no commits in {} -- nothing was checked, and nothing is claimed "
+            "about the history".format(rng)
+        )
         return 0
 
     active = [d for d in detectors() if not d.stance or d.name in COMMIT_EXTRA_STANCE]
@@ -117,8 +122,10 @@ def main():
     # and `test/test_published_prose.py` asserts the resulting *names* rather
     # than the arithmetic.
     if len(active) < COMMIT_DETECTOR_FLOOR:
-        print("x only {} detector(s) are active; the filter has stopped matching".format(len(active)),
-              file=sys.stderr)
+        print(
+            "x only {} detector(s) are active; the filter has stopped matching".format(len(active)),
+            file=sys.stderr,
+        )
         return 1
 
     hits = []
@@ -128,15 +135,18 @@ def main():
             hits.extend(hits_in(d, "{} [{}]".format(sha[:9], d.name), message))
 
     if hits:
-        print("x {} internal reference(s) in the commit messages of {}:".format(len(hits), rng),
-              file=sys.stderr)
+        print(
+            "x {} internal reference(s) in the commit messages of {}:".format(len(hits), rng),
+            file=sys.stderr,
+        )
         for h in hits:
             print("    " + h, file=sys.stderr)
         print("", file=sys.stderr)
-        print("  A commit message is treated as public the moment it is pushed.",
-              file=sys.stderr)
-        print("  Reword the message (git rebase -i / git commit --amend) before pushing.",
-              file=sys.stderr)
+        print("  A commit message is treated as public the moment it is pushed.", file=sys.stderr)
+        print(
+            "  Reword the message (git rebase -i / git commit --amend) before pushing.",
+            file=sys.stderr,
+        )
         return 1
 
     print("  {} message(s) clean against {} detectors".format(len(shas), len(active)))

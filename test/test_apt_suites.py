@@ -13,6 +13,7 @@ throwaway reprepro repository from this config, serves it, and runs
 `apt-get install` in each distribution's own container. Needs Docker and
 three built `.deb`s, so it's not a pytest.
 """
+
 import pathlib
 import re
 import shutil
@@ -24,20 +25,27 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CONF = ROOT / "apt" / "reprepro" / "conf" / "distributions"
 
+
 #: Derived from tools/distros.sh, not retyped here: a fourth distribution
 #: added to the table and forgotten here used to pass silently, because
 #: SUPPORTED and CODENAMES were their own copies of the table.
 def _table_distros():
     return subprocess.run(
         ["bash", "-c", '. tools/distros.sh; printf "%s" "$FLEETLESS_DISTROS"'],
-        cwd=str(ROOT), capture_output=True, text=True, check=True,
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout.split()
 
 
 def _table_codename(distro):
     return subprocess.run(
         ["bash", "-c", ". tools/distros.sh; fleetless_distro_field {} codename".format(distro)],
-        cwd=str(ROOT), capture_output=True, text=True, check=True,
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
 
 
@@ -50,7 +58,8 @@ CODENAMES = {d: _table_codename(d) for d in SUPPORTED}
 #: silently drift onto two different "correct" versions.
 _CHANGELOG_VERSION = re.search(
     r"^ros-@ROS_DISTRO@-fleetless-bridge \((.*)\) @DEB_CODENAME@;",
-    (ROOT / "debian" / "changelog.in").read_text(), re.M,
+    (ROOT / "debian" / "changelog.in").read_text(),
+    re.M,
 ).group(1)
 
 
@@ -137,6 +146,7 @@ def test_each_description_names_its_own_distribution_and_nobody_else_s():
 # publish-deb.sh: the suite is derived from the package, never typed
 # ---------------------------------------------------------------------------
 
+
 def _fake_deb(directory, package, version):
     """A .deb with nothing in it but a control file.
 
@@ -150,8 +160,7 @@ def _fake_deb(directory, package, version):
         "Description: fixture\n".format(package, version)
     )
     out = directory / "{}_{}_all.deb".format(package, version)
-    subprocess.run(["dpkg-deb", "--build", str(root), str(out)],
-                   capture_output=True, check=True)
+    subprocess.run(["dpkg-deb", "--build", str(root), str(out)], capture_output=True, check=True)
     return out
 
 
@@ -178,7 +187,9 @@ def publish_env():
 def run_publish(publish_env, deb):
     return subprocess.run(
         ["./apt/publish-deb.sh", str(publish_env / "base"), str(deb)],
-        cwd=str(ROOT), capture_output=True, text=True,
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
     )
 
 
@@ -260,8 +271,9 @@ import socketserver
 import threading
 
 
-def _write_suite(root, suite, packages, *, arches=("amd64", "arm64"), release=True,
-                  version=None, empty=False):
+def _write_suite(
+    root, suite, packages, *, arches=("amd64", "arm64"), release=True, version=None, empty=False
+):
     """One suite's served tree. `packages` is the list of Package: names.
 
     `version` defaults to what THIS suite would correctly serve
@@ -276,9 +288,15 @@ def _write_suite(root, suite, packages, *, arches=("amd64", "arm64"), release=Tr
     for arch in arches:
         d = root / "dists" / suite / "main" / ("binary-" + arch)
         d.mkdir(parents=True, exist_ok=True)
-        text = "" if empty else "".join(
-            "Package: {}\nVersion: {}\nArchitecture: all\nFilename: pool/x.deb\n\n".format(p, version)
-            for p in packages
+        text = (
+            ""
+            if empty
+            else "".join(
+                "Package: {}\nVersion: {}\nArchitecture: all\nFilename: pool/x.deb\n\n".format(
+                    p, version
+                )
+                for p in packages
+            )
         )
         (d / "Packages").write_text(text)
     if release:
@@ -304,7 +322,9 @@ def _served(root):
 def run_check(base, *args):
     return subprocess.run(
         ["./apt/check-suites.sh", base, *args],
-        cwd=str(ROOT), capture_output=True, text=True,
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
     )
 
 
@@ -359,8 +379,9 @@ def test_the_same_state_is_an_error_when_publishing_is_the_task(served_root):
 
 def test_a_suite_carrying_another_distributions_package_is_an_error(served_root):
     _publish_all(served_root)
-    _write_suite(served_root, "humble",
-                 ["ros-humble-fleetless-bridge", "ros-jazzy-fleetless-bridge"])
+    _write_suite(
+        served_root, "humble", ["ros-humble-fleetless-bridge", "ros-jazzy-fleetless-bridge"]
+    )
     with _served(served_root) as base:
         result = run_check(base)
     assert result.returncode == 1, result.stderr
@@ -483,9 +504,7 @@ def test_an_exported_but_empty_suite_is_not_published_rather_than_broken(served_
         result = run_check(base)
     assert result.returncode == 2, result.stderr
     assert "jazzy" in result.stderr and "NOT PUBLISHED" in result.stderr
-    assert "jazzy" not in " ".join(
-        line for line in result.stderr.splitlines() if "BROKEN" in line
-    )
+    assert "jazzy" not in " ".join(line for line in result.stderr.splitlines() if "BROKEN" in line)
 
 
 def test_a_single_redirect_is_followed(served_root):
@@ -519,7 +538,7 @@ class _RedirectOnceHandler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/straight/"):
             self.send_response(308)
-            self.send_header("Location", self.path[len("/straight"):])
+            self.send_header("Location", self.path[len("/straight") :])
             self.end_headers()
             return
         return super().do_GET()
@@ -527,7 +546,7 @@ class _RedirectOnceHandler(http.server.SimpleHTTPRequestHandler):
     def do_HEAD(self):
         if self.path.startswith("/straight/"):
             self.send_response(308)
-            self.send_header("Location", self.path[len("/straight"):])
+            self.send_header("Location", self.path[len("/straight") :])
             self.end_headers()
             return
         return super().do_HEAD()
@@ -536,8 +555,9 @@ class _RedirectOnceHandler(http.server.SimpleHTTPRequestHandler):
 def test_broken_outranks_unpublished(served_root):
     # Both conditions at once must exit 1, not 2: an error that is reported as
     # an outstanding item is an error nobody acts on.
-    _write_suite(served_root, "humble",
-                 ["ros-humble-fleetless-bridge", "ros-lyrical-fleetless-bridge"])
+    _write_suite(
+        served_root, "humble", ["ros-humble-fleetless-bridge", "ros-lyrical-fleetless-bridge"]
+    )
     _write_suite(served_root, "jazzy", ["ros-jazzy-fleetless-bridge"])
     with _served(served_root) as base:
         result = run_check(base)
@@ -566,9 +586,19 @@ def test_expected_version_lets_check_suites_run_with_no_debian_directory_at_all(
         (basedir / "conf").mkdir(parents=True)
         shutil.copy(str(CONF), str(basedir / "conf" / "distributions"))
         result = subprocess.run(
-            ["./apt/check-suites.sh", "--local", str(basedir), "--distro", "humble",
-             "--expected-version", "3.1.0-0jammy", "--require-published"],
-            cwd=str(tmp), capture_output=True, text=True,
+            [
+                "./apt/check-suites.sh",
+                "--local",
+                str(basedir),
+                "--distro",
+                "humble",
+                "--expected-version",
+                "3.1.0-0jammy",
+                "--require-published",
+            ],
+            cwd=str(tmp),
+            capture_output=True,
+            text=True,
         )
         # Nothing was actually filed into this basedir, so the real answer is
         # NOT PUBLISHED -- the point here is that it gets that far at all,
@@ -592,9 +622,17 @@ def test_without_expected_version_the_same_missing_debian_directory_is_the_old_f
         (basedir / "conf").mkdir(parents=True)
         shutil.copy(str(CONF), str(basedir / "conf" / "distributions"))
         result = subprocess.run(
-            ["./apt/check-suites.sh", "--local", str(basedir), "--distro", "humble",
-             "--require-published"],
-            cwd=str(tmp), capture_output=True, text=True,
+            [
+                "./apt/check-suites.sh",
+                "--local",
+                str(basedir),
+                "--distro",
+                "humble",
+                "--require-published",
+            ],
+            cwd=str(tmp),
+            capture_output=True,
+            text=True,
         )
         assert result.returncode == 1, result.stderr
         assert "could not read a version out of debian/changelog.in" in result.stderr, result.stderr

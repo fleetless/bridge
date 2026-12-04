@@ -17,6 +17,7 @@ Deliberately rclpy-free, like sampling.py: it needs message *types* to
 recognise a shape, never a node or executor — so it can be tested without
 any ROS graph.
 """
+
 from __future__ import annotations
 
 import threading

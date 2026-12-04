@@ -50,6 +50,7 @@ nothing owed, gives the bridge's stop `GROUP_STOP_GRACE_S` to arrive
 supervisor logs one INFO line and ends, and starts no replacement; if not,
 the process crashed.
 """
+
 from __future__ import annotations
 
 import json
@@ -119,8 +120,9 @@ RETIRING_WAIT_S = OWED_MATCH_WAIT_S + PARTING_FAILSAFE_ACK_TIMEOUT_S + 1.0
 
 #: The process's reports a stop reads while it waits for the process: the
 #: ones that only log.
-_SAID_AT_STOP = frozenset({"unheard", "parting", "owed_failed", "fire_failed", "unsent_owed",
-                           "resent", "unacked"})
+_SAID_AT_STOP = frozenset(
+    {"unheard", "parting", "owed_failed", "fire_failed", "unsent_owed", "resent", "unacked"}
+)
 
 #: How long a stop waits for a replacement process to take the failsafes
 #: its crashed predecessor owed: one start and its self-test.
@@ -350,8 +352,11 @@ class FailsafeWatchdog:
         with self._lock:
             old = self._armed.get(slug)
             seq = self._published_seq.get(slug, 0)
-            if (old is not None and (old[0] != topic or old[1] != type_name)
-                    and self._owed.get(slug, False)):
+            if (
+                old is not None
+                and (old[0] != topic or old[1] != type_name)
+                and self._owed.get(slug, False)
+            ):
                 # Retargeted while owed: the process parts the old writer, as
                 # a removal; recorded the same way, for a replacement.
                 self._parting[slug] = old + (seq,)
@@ -485,13 +490,19 @@ class FailsafeWatchdog:
         supervisor = self._supervisor
         if not owed or self._rearmed.is_set() or supervisor is None or not supervisor.is_alive():
             return
-        log.warning("Failsafe watchdog: stopping while its process is replaced; waiting up to "
-                    "%.0f s to publish the failsafes owed for %s", OWED_REPLACEMENT_WAIT_S,
-                    ", ".join(owed))
+        log.warning(
+            "Failsafe watchdog: stopping while its process is replaced; waiting up to "
+            "%.0f s to publish the failsafes owed for %s",
+            OWED_REPLACEMENT_WAIT_S,
+            ", ".join(owed),
+        )
         if not self._rearmed.wait(OWED_REPLACEMENT_WAIT_S):
-            log.error("Failsafe watchdog: no failsafe process took the failsafes owed within "
-                      "%.0f s; publishers %s may be left on their last command",
-                      OWED_REPLACEMENT_WAIT_S, ", ".join(owed))
+            log.error(
+                "Failsafe watchdog: no failsafe process took the failsafes owed within "
+                "%.0f s; publishers %s may be left on their last command",
+                OWED_REPLACEMENT_WAIT_S,
+                ", ".join(owed),
+            )
 
     # --- the process -------------------------------------------------------------
 
@@ -540,14 +551,22 @@ class FailsafeWatchdog:
             env = child_environment(os.environ)
             if env.get(TRANSPORTS_VARIABLE) != CHILD_TRANSPORTS:
                 self._warn_transports_once(env.get(TRANSPORTS_VARIABLE))
-            process = _Process(subprocess.Popen(
-                [sys.executable, "-m", "fleetless_bridge.failsafe_process",
-                 str(child_fd), self._node_name + "_failsafe", json.dumps(options)],
-                pass_fds=(child_fd,),
-                stdin=subprocess.DEVNULL,
-                cwd="/",
-                env=env,
-            ))
+            process = _Process(
+                subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-m",
+                        "fleetless_bridge.failsafe_process",
+                        str(child_fd),
+                        self._node_name + "_failsafe",
+                        json.dumps(options),
+                    ],
+                    pass_fds=(child_fd,),
+                    stdin=subprocess.DEVNULL,
+                    cwd="/",
+                    env=env,
+                )
+            )
             self._process = process
         finally:
             self._lock.release()
@@ -563,7 +582,9 @@ class FailsafeWatchdog:
         with self._send_lock:
             with self._lock:
                 parting = list(self._parting.items())
-                arms = [(slug, arm, self._owed.get(slug, False)) for slug, arm in self._armed.items()]
+                arms = [
+                    (slug, arm, self._owed.get(slug, False)) for slug, arm in self._armed.items()
+                ]
                 seqs = dict(self._published_seq)
             # Disarmed while owed, first: an arm and its disarm, so the
             # process sends that failsafe; a slug armed again since follows.
@@ -571,8 +592,9 @@ class FailsafeWatchdog:
                 self._send_locked(("arm", slug, topic, type_name, body, timeout_ms, True, seq))
                 self._send_locked(("disarm", slug))
             for slug, (topic, type_name, body, timeout_ms), owed in arms:
-                self._send_locked(("arm", slug, topic, type_name, body, timeout_ms, owed,
-                                   seqs.get(slug, 0)))
+                self._send_locked(
+                    ("arm", slug, topic, type_name, body, timeout_ms, owed, seqs.get(slug, 0))
+                )
             self._send_locked(("self_test",))
             self._rearmed.set()
         lateness_ms = float(self._await(parent_conn, "self_test", SELF_TEST_TIMEOUT_S)[1])
@@ -593,7 +615,10 @@ class FailsafeWatchdog:
             "Failsafe watchdog: %s=%s is kept for the failsafe process, which otherwise uses "
             "%s. With shared memory, a failsafe right after the process is restarted can go "
             "out up to 333 ms late (Fast DDS port health check); the watchdog then reports "
-            "late_fire.", TRANSPORTS_VARIABLE, value, CHILD_TRANSPORTS,
+            "late_fire.",
+            TRANSPORTS_VARIABLE,
+            value,
+            CHILD_TRANSPORTS,
         )
 
     def _await(self, conn, kind: str, timeout_s: float):
@@ -603,7 +628,9 @@ class FailsafeWatchdog:
             if self._stopping:
                 raise _Gone("the bridge is stopping")
             if deadline - self._clock() <= 0:
-                raise _Gone("no {!r} from the failsafe process within {:.0f} s".format(kind, timeout_s))
+                raise _Gone(
+                    "no {!r} from the failsafe process within {:.0f} s".format(kind, timeout_s)
+                )
             try:
                 if not conn.poll(remaining):
                     continue
@@ -702,16 +729,22 @@ class FailsafeWatchdog:
             except (OSError, EOFError):
                 if self._stopping or self._ended_with_the_bridge():
                     return
-                log.error("Failsafe watchdog: the failsafe process ended (exit code %s)",
-                          self._process.exitcode if self._process is not None else None)
+                log.error(
+                    "Failsafe watchdog: the failsafe process ended (exit code %s)",
+                    self._process.exitcode if self._process is not None else None,
+                )
                 self._fail(REASON_CRASHED, None)
                 continue
-            if (self._state == STATE_OK
-                    and self._clock() - self._last_word_at > ALIVE_TIMEOUT_S
-                    and not self._leaving()
-                    and not self._word_waiting(conn)):
-                log.error("Failsafe watchdog: no word from the failsafe process for %.1f s",
-                          self._clock() - self._last_word_at)
+            if (
+                self._state == STATE_OK
+                and self._clock() - self._last_word_at > ALIVE_TIMEOUT_S
+                and not self._leaving()
+                and not self._word_waiting(conn)
+            ):
+                log.error(
+                    "Failsafe watchdog: no word from the failsafe process for %.1f s",
+                    self._clock() - self._last_word_at,
+                )
                 self._fail(REASON_NOT_ALIVE, None)
             if self._state == STATE_OK:
                 with self._lock:
@@ -723,8 +756,7 @@ class FailsafeWatchdog:
         acknowledgements, `RETIRING_WAIT_S` at most. Its end is judged at
         EOF (`_ended_with_the_bridge`); one still there after that is
         stuck, and the alive check applies again."""
-        return (self._term_unasked
-                and self._clock() - self._term_unasked_at <= RETIRING_WAIT_S)
+        return self._term_unasked and self._clock() - self._term_unasked_at <= RETIRING_WAIT_S
 
     def _word_waiting(self, conn) -> bool:
         """Whether the process has said something this thread has not read
@@ -746,40 +778,59 @@ class FailsafeWatchdog:
                 self._sent(slug, seq, topic)
             log.warning(
                 "Publisher slug %r: no publish for %d ms — the bridge published its failsafe "
-                "(%.1f ms after timeout)", slug, timeout_ms, lateness_ms,
+                "(%.1f ms after timeout)",
+                slug,
+                timeout_ms,
+                lateness_ms,
             )
             if lateness_ms > LATENESS_BOUND_MS:
                 log.error(
                     "Publisher slug %r: the failsafe went out %.1f ms after its timeout, over "
-                    "the %.0f ms bound", slug, lateness_ms, LATENESS_BOUND_MS,
+                    "the %.0f ms bound",
+                    slug,
+                    lateness_ms,
+                    LATENESS_BOUND_MS,
                 )
                 self._fail(REASON_LATE_FIRE, lateness_ms)
         elif kind == "parting":
             with self._lock:
                 self._sent(message[1], message[3], message[2])
-            log.warning("Publisher slug %r: removed while driven — the bridge published its failsafe",
-                        message[1])
+            log.warning(
+                "Publisher slug %r: removed while driven — the bridge published its failsafe",
+                message[1],
+            )
         elif kind == "owed":
             _, slug, matched, seq = message
             if not matched:
                 # Sent to nobody: still owed, so a process that replaces
                 # this one before a reader matched sends it too.
-                log.warning("Publisher slug %r: its failsafe was owed when the failsafe process was "
-                            "replaced — the bridge published it with no reader matched yet, and "
-                            "publishes it again as readers match", slug)
+                log.warning(
+                    "Publisher slug %r: its failsafe was owed when the failsafe process was "
+                    "replaced — the bridge published it with no reader matched yet, and "
+                    "publishes it again as readers match",
+                    slug,
+                )
                 return
             with self._lock:
                 self._sent(slug, seq, None)
-            log.warning("Publisher slug %r: its failsafe was owed when the failsafe process was "
-                        "replaced — the bridge published it", slug)
+            log.warning(
+                "Publisher slug %r: its failsafe was owed when the failsafe process was "
+                "replaced — the bridge published it",
+                slug,
+            )
         elif kind == "resent":
-            log.info("Publisher slug %r: its last failsafe went out again on %s, for a reader that "
-                     "matched the replaced failsafe process late", message[1], message[2])
+            log.info(
+                "Publisher slug %r: its last failsafe went out again on %s, for a reader that "
+                "matched the replaced failsafe process late",
+                message[1],
+                message[2],
+            )
         elif kind == "fire_failed":
             log.error(
                 "Publisher slug %r: its failsafe could not be published — nothing was sent, "
                 "which is worse than a stale value, so this is logged loudly:\n%s",
-                message[1], message[2],
+                message[1],
+                message[2],
             )
         elif kind == "owed_failed":
             _, slug, topic, seq, error = message
@@ -790,7 +841,9 @@ class FailsafeWatchdog:
             log.error(
                 "Publisher slug %r: the failsafe it owed on %s could not be published — nothing "
                 "was sent, which is worse than a stale value, so this is logged loudly:\n%s",
-                slug, topic, error,
+                slug,
+                topic,
+                error,
             )
         elif kind == "superseded":
             _, slug, topic, seq = message
@@ -800,32 +853,58 @@ class FailsafeWatchdog:
                 self._forget_parting(slug, topic, seq - 1)
                 if self._held_parting.get((slug, topic), seq) < seq:
                     del self._held_parting[(slug, topic)]
-            log.info("Publisher slug %r: the failsafe its removed writer owed on %s is not sent; a "
-                     "newer command there reached a reader first", slug, topic)
+            log.info(
+                "Publisher slug %r: the failsafe its removed writer owed on %s is not sent; a "
+                "newer command there reached a reader first",
+                slug,
+                topic,
+            )
         elif kind == "superseded_owed":
             _, slug, topic, seq = message
             with self._lock:
                 armed = self._armed.get(slug)
-                if (armed is not None and armed[0] == topic and slug in self._owed
-                        and self._published_seq.get(slug, 0) < seq):
+                if (
+                    armed is not None
+                    and armed[0] == topic
+                    and slug in self._owed
+                    and self._published_seq.get(slug, 0) < seq
+                ):
                     self._owed[slug] = False
                     self._held_owed.pop(slug, None)
-            log.info("Publisher slug %r: the failsafe owed from the previous failsafe process is "
-                     "not sent; a newer command on %s reached a reader first", slug, topic)
+            log.info(
+                "Publisher slug %r: the failsafe owed from the previous failsafe process is "
+                "not sent; a newer command on %s reached a reader first",
+                slug,
+                topic,
+            )
         elif kind == "unheard":
-            log.warning("Publisher slug %r: its failsafe on %s went out at the stop with no reader "
-                        "matched; the robot may keep its last command", message[1], message[2])
+            log.warning(
+                "Publisher slug %r: its failsafe on %s went out at the stop with no reader "
+                "matched; the robot may keep its last command",
+                message[1],
+                message[2],
+            )
         elif kind == "unsent_owed":
-            log.warning("Publisher slug %r: the failsafe owed on %s from the previous failsafe "
-                        "process was dropped with its writer, which was not created yet",
-                        message[1], message[2])
+            log.warning(
+                "Publisher slug %r: the failsafe owed on %s from the previous failsafe "
+                "process was dropped with its writer, which was not created yet",
+                message[1],
+                message[2],
+            )
         elif kind == "dropped":
-            self._limited(message[1], "dropped", logging.WARNING,
-                          "Publisher slug %r: publish dropped — its writer is not created yet", message[1])
+            self._limited(
+                message[1],
+                "dropped",
+                logging.WARNING,
+                "Publisher slug %r: publish dropped — its writer is not created yet",
+                message[1],
+            )
         elif kind == "unacked":
             log.warning(
                 "Publisher slug %r: its last failsafe was not acknowledged within %.1f s; "
-                "destroying the publisher anyway", message[1], message[2],
+                "destroying the publisher anyway",
+                message[1],
+                message[2],
             )
         elif kind == "error":
             now = self._clock()
@@ -913,7 +992,9 @@ class FailsafeWatchdog:
         if lateness_ms > LATENESS_BOUND_MS:
             log.error(
                 "Failsafe watchdog: the self-test was %.1f ms late, over the %.0f ms bound; "
-                "publishers take no publishes", lateness_ms, LATENESS_BOUND_MS,
+                "publishers take no publishes",
+                lateness_ms,
+                LATENESS_BOUND_MS,
             )
             self._set_failed(REASON_SELF_TEST, lateness_ms)
             return
@@ -936,8 +1017,9 @@ class FailsafeWatchdog:
         # A process that crashed or froze sent nothing it owed: a stop
         # from here on waits for the replacement that sends it.
         self._rearmed.clear()
-        log.error("Failsafe watchdog failed (%s); publishers take no publishes until it is back",
-                  reason)
+        log.error(
+            "Failsafe watchdog failed (%s); publishers take no publishes until it is back", reason
+        )
         self._set_failed(reason, lateness_ms)
 
     def _restart(self) -> None:
@@ -967,8 +1049,10 @@ class FailsafeWatchdog:
             time.sleep(RETRY_INTERVAL_S)
             return
         if lateness_ms > LATENESS_BOUND_MS:
-            log.error("Failsafe watchdog: the new process's self-test was %.1f ms late; retrying",
-                      lateness_ms)
+            log.error(
+                "Failsafe watchdog: the new process's self-test was %.1f ms late; retrying",
+                lateness_ms,
+            )
             time.sleep(RETRY_INTERVAL_S)
             return
         log.info("Failsafe watchdog: back after a restart; self-test late by %.1f ms", lateness_ms)

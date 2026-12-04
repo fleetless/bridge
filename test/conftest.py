@@ -5,6 +5,7 @@ ROS-backed tests a spinning node to work against.
 `python3 -m pytest` puts the working directory on sys.path; a plain `pytest`
 does not.
 """
+
 import itertools
 import pathlib
 import sys
@@ -27,8 +28,10 @@ def pytest_configure(config):
     # that file's docstring. Registered here so `-m slow` works and
     # collection prints no "unknown marker" warning.
     config.addinivalue_line(
-        "markers", "slow: drives real containers/network from the host; "
-        "select with -m slow (see test_live_relay.py)")
+        "markers",
+        "slow: drives real containers/network from the host; "
+        "select with -m slow (see test_live_relay.py)",
+    )
 
 
 @pytest.fixture
@@ -77,5 +80,7 @@ def wait_until(condition, timeout: float = 5.0, interval: float = 0.02, message=
     deadline = time.monotonic() + timeout
     while not condition():
         if time.monotonic() > deadline:
-            raise AssertionError(message or "condition never became true within {}s".format(timeout))
+            raise AssertionError(
+                message or "condition never became true within {}s".format(timeout)
+            )
         time.sleep(interval)

@@ -12,6 +12,7 @@ encoder has motion to work on and a frozen stream is visible as one.
 
 Only numpy here, so a test can load this without ROS or a camera.
 """
+
 from __future__ import annotations
 
 import numpy as np
@@ -47,9 +48,7 @@ def camera_source(value: str | None) -> str:
         return "device"
     if value not in CAMERA_SOURCES:
         raise ValueError(
-            "FAKE_CAMERA_SOURCE={!r}: expected one of {}".format(
-                value, ", ".join(CAMERA_SOURCES)
-            )
+            "FAKE_CAMERA_SOURCE={!r}: expected one of {}".format(value, ", ".join(CAMERA_SOURCES))
         )
     return value
 
@@ -60,6 +59,6 @@ def pattern_frame(index: int, width: int = WIDTH, height: int = HEIGHT) -> np.nd
     columns = (np.arange(width) * len(_BARS) // width + index) % len(_BARS)
     frame = np.repeat(_BARS[columns][np.newaxis, :, :], height, axis=0)
     block_x = (index * 8) % max(width - _BLOCK, 1)
-    frame[height - _BLOCK:, :, :] = 32
-    frame[height - _BLOCK:, block_x:block_x + _BLOCK, :] = 255
+    frame[height - _BLOCK :, :, :] = 32
+    frame[height - _BLOCK :, block_x : block_x + _BLOCK, :] = 255
     return np.ascontiguousarray(frame)

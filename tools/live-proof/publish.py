@@ -35,6 +35,7 @@ The token is minted with `hmac`/`hashlib` rather than a JWT library so that
 nothing in the proof can be mistaken for a dependency of the package. The
 publisher itself imports nothing this harness added.
 """
+
 import argparse
 import asyncio
 import base64
@@ -76,12 +77,22 @@ def _b64(raw):
 def make_token(api_key, api_secret, room, identity):
     now = int(time.time())
     head = _b64({"alg": "HS256", "typ": "JWT"})
-    body = _b64({
-        "iss": api_key, "sub": identity, "name": identity,
-        "nbf": now - 10, "exp": now + 3600,
-        "video": {"room": room, "roomJoin": True, "canPublish": True,
-                  "canSubscribe": False, "canPublishData": False},
-    })
+    body = _b64(
+        {
+            "iss": api_key,
+            "sub": identity,
+            "name": identity,
+            "nbf": now - 10,
+            "exp": now + 3600,
+            "video": {
+                "room": room,
+                "roomJoin": True,
+                "canPublish": True,
+                "canSubscribe": False,
+                "canPublishData": False,
+            },
+        }
+    )
     signing_input = "{}.{}".format(head, body).encode()
     signature = hmac.new(api_secret.encode(), signing_input, hashlib.sha256).digest()
     return "{}.{}.{}".format(head, body, _b64(signature))
@@ -101,10 +112,10 @@ def pattern(width, height, n):
     frame[:, :, 1] = np.linspace(0, 255, height, dtype=np.uint8)[:, None]
     frame[:, :, 2] = 128
     x = (n * 13) % max(1, width - 40)
-    frame[:, x:x + 40, :] = 255
+    frame[:, x : x + 40, :] = 255
     frame[20:120, 20:120, :] = 255 if n % 2 == 0 else 0
     y = (n * 7) % max(1, height - 30)
-    frame[y:y + 30, :, 0] = 255 - (n % 256)
+    frame[y : y + 30, :, 0] = 255 - (n % 256)
     # The holder and the publisher work in BGR; this is built in RGB order
     # above, so the channel swap the publisher performs is visible in the
     # result rather than cancelled out by building it backwards here.
@@ -128,13 +139,19 @@ def h264_camera(width, height, fps, seconds, still):
     context.pix_fmt = "yuv420p"
     context.time_base = fractions.Fraction(1, fps)
     context.options = {
-        "preset": "veryfast", "tune": "zerolatency", "profile": "high",
-        "x264-params": "keyint={g}:min-keyint={g}:scenecut=0:bframes=0:repeat-headers=1".format(g=fps),
+        "preset": "veryfast",
+        "tune": "zerolatency",
+        "profile": "high",
+        "x264-params": "keyint={g}:min-keyint={g}:scenecut=0:bframes=0:repeat-headers=1".format(
+            g=fps
+        ),
     }
     units = []
     for n in range(fps * seconds):
         # `pattern` returns BGR, which is what the bridge works in.
-        frame = av.VideoFrame.from_ndarray(pattern(width, height, 0 if still else n), format="bgr24")
+        frame = av.VideoFrame.from_ndarray(
+            pattern(width, height, 0 if still else n), format="bgr24"
+        )
         frame = frame.reformat(format="yuv420p")
         frame.pts = n
         units.extend(bytes(packet) for packet in context.encode(frame))
@@ -144,8 +161,10 @@ def h264_camera(width, height, fps, seconds, still):
 
 async def run_passthrough(args):
     units = h264_camera(args.width, args.height, args.fps, 4, args.still)
-    log("the camera: %d access units of H.264, %d bytes, a keyframe every %d"
-        % (len(units), sum(len(unit) for unit in units), args.fps))
+    log(
+        "the camera: %d access units of H.264, %d bytes, a keyframe every %d"
+        % (len(units), sum(len(unit) for unit in units), args.fps)
+    )
     stream = PassthroughStream(width=args.width, height=args.height, slug="proof")
     publisher = live_passthrough.PassthroughPublisher(
         passthrough=stream,
@@ -158,8 +177,7 @@ async def run_passthrough(args):
         slug="proof",
     )
     token = make_token(args.api_key, args.api_secret, args.room, args.identity)
-    log("publishing into", args.url, "room", args.room, "codec passthrough",
-        "still", args.still)
+    log("publishing into", args.url, "room", args.room, "codec passthrough", "still", args.still)
     try:
         await publisher.start(args.url, args.room, token)
     except live.LiveStartError as exc:
@@ -188,13 +206,20 @@ async def run_passthrough(args):
             log("FAILED: the session was torn down")
             break
         if n % (args.fps * 5) == 0:
-            log("t+%ds state=%s units handed to the sender=%s forwarded=%s"
-                % (n // args.fps, pc.connectionState, track.frames_sent,
-                   encoder.units_forwarded))
+            log(
+                "t+%ds state=%s units handed to the sender=%s forwarded=%s"
+                % (n // args.fps, pc.connectionState, track.frames_sent, encoder.units_forwarded)
+            )
         await asyncio.sleep(interval)
 
-    log("units pushed:", n, "handed to the sender:", track.frames_sent,
-        "forwarded by the encoder:", encoder.units_forwarded)
+    log(
+        "units pushed:",
+        n,
+        "handed to the sender:",
+        track.frames_sent,
+        "forwarded by the encoder:",
+        encoder.units_forwarded,
+    )
     # aiortc's H.264 encoder opens libx264 on its first frame and keeps the
     # context in `codec`. The passthrough encoder replaces the one method
     # that would; `None` here means nothing was encoded on the bridge's side.
@@ -228,8 +253,7 @@ def codec_pinning_factory(codec):
 
         async def pinned_create_offer():
             capabilities = RTCRtpSender.getCapabilities("video").codecs
-            keep = [c for c in capabilities
-                    if c.mimeType.lower() in (wanted.lower(), "video/rtx")]
+            keep = [c for c in capabilities if c.mimeType.lower() in (wanted.lower(), "video/rtx")]
             for transceiver in pc.getTransceivers():
                 if transceiver.kind == "video":
                     transceiver.setCodecPreferences(keep)
@@ -262,8 +286,7 @@ async def run(args):
         encoder=encoder,
     )
     token = make_token(args.api_key, args.api_secret, args.room, args.identity)
-    log("publishing into", args.url, "room", args.room, "codec", args.codec,
-        "still", args.still)
+    log("publishing into", args.url, "room", args.room, "codec", args.codec, "still", args.still)
 
     try:
         await publisher.start(args.url, args.room, token)
@@ -281,8 +304,10 @@ async def run(args):
     n = 0
     interval = 1.0 / args.fps
     while time.monotonic() < deadline:
-        holder.set(pattern(args.width, args.height, 0 if args.still else n),
-                   timestamp_ms=int(time.time() * 1000))
+        holder.set(
+            pattern(args.width, args.height, 0 if args.still else n),
+            timestamp_ms=int(time.time() * 1000),
+        )
         n += 1
         pc = publisher._pc
         if pc is not None:
@@ -296,14 +321,19 @@ async def run(args):
             log("FAILED: the session was torn down")
             break
         if n % (args.fps * 5) == 0:
-            log("t+%ds state=%s frames handed to the encoder=%s"
-                % (n // args.fps, pc.connectionState,
-                   getattr(publisher._track, "frames_sent", "?")))
+            log(
+                "t+%ds state=%s frames handed to the encoder=%s"
+                % (n // args.fps, pc.connectionState, getattr(publisher._track, "frames_sent", "?"))
+            )
         await asyncio.sleep(interval)
 
     track = publisher._track
-    log("frames handed to the encoder:",
-        getattr(track, "frames_sent", "unknown"), "frames painted:", n)
+    log(
+        "frames handed to the encoder:",
+        getattr(track, "frames_sent", "unknown"),
+        "frames painted:",
+        n,
+    )
     # Read before the stop, which closes the encoder and its pipeline.
     chain = encoder.chain if encoder is not None else None
     fell_back = encoder.software if encoder is not None else False
@@ -312,8 +342,12 @@ async def run(args):
         log("FAILED: never reached connected")
         return 3
     if encoder is not None:
-        log("encoder:", chain.name if chain is not None else "none",
-            "| fell back to software:", fell_back)
+        log(
+            "encoder:",
+            chain.name if chain is not None else "none",
+            "| fell back to software:",
+            fell_back,
+        )
         if chain is None or fell_back:
             log("FAILED: the bridge's own encoder did not carry the session")
             return 4
@@ -333,15 +367,20 @@ def main():
     parser.add_argument("--fps", type=int, default=15)
     parser.add_argument("--bitrate-kbps", type=int, default=800)
     parser.add_argument("--codec", default="vp8", choices=["vp8", "h264", "all", "passthrough"])
-    parser.add_argument("--encoder", default="aiortc", choices=["aiortc", "stand-in"],
-                        help="aiortc: its own software encoder for --codec (the default). "
-                             "stand-in: the bridge's own encoder over the software "
-                             "stand-in chain, H.264 only")
-    parser.add_argument("--still", action="store_true",
-                        help="freeze the pattern (a break test for the viewer's "
-                             "movement assertion)")
-    parser.add_argument("--quiet", action="store_true",
-                        help="drop the package's own log output")
+    parser.add_argument(
+        "--encoder",
+        default="aiortc",
+        choices=["aiortc", "stand-in"],
+        help="aiortc: its own software encoder for --codec (the default). "
+        "stand-in: the bridge's own encoder over the software "
+        "stand-in chain, H.264 only",
+    )
+    parser.add_argument(
+        "--still",
+        action="store_true",
+        help="freeze the pattern (a break test for the viewer's movement assertion)",
+    )
+    parser.add_argument("--quiet", action="store_true", help="drop the package's own log output")
     args = parser.parse_args()
     if args.encoder == "stand-in" and args.codec == "vp8":
         parser.error("--encoder stand-in is H.264; give --codec h264")

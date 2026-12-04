@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The wire protocol in isolation: what we send, and how we read what arrives."""
+
 import json
 import pathlib
 import re
@@ -77,7 +78,11 @@ def test_the_protocol_version_comes_from_the_vendored_constants():
     of the wire and `test_contracts_sync.py` was the only thing between them
     and drift; now there is one value, read from the vendored artifact."""
     constants = json.loads(
-        (pathlib.Path(__file__).resolve().parents[1] / "fleetless_bridge" / "contracts_constants.json").read_text()
+        (
+            pathlib.Path(__file__).resolve().parents[1]
+            / "fleetless_bridge"
+            / "contracts_constants.json"
+        ).read_text()
     )
     assert PROTOCOL_VERSION == constants["PROTOCOL_VERSION"]
     assert PROTOCOL_VERSIONS == constants["PROTOCOL_VERSIONS"]
@@ -93,7 +98,11 @@ def test_the_terminal_close_codes_come_from_the_vendored_constants():
     4000 is not among them: contracts exports no constant for supersede, so
     that one stays a literal and says so where it is defined."""
     constants = json.loads(
-        (pathlib.Path(__file__).resolve().parents[1] / "fleetless_bridge" / "contracts_constants.json").read_text()
+        (
+            pathlib.Path(__file__).resolve().parents[1]
+            / "fleetless_bridge"
+            / "contracts_constants.json"
+        ).read_text()
     )
     assert CLOSE_CODE_ROBOT_DELETED == constants["CLOSE_ROBOT_DELETED"]
     assert CLOSE_CODE_TOKEN_ROTATED == constants["CLOSE_TOKEN_ROTATED"]
@@ -204,11 +213,16 @@ def test_hello_ok_parses_the_window_fields_and_tolerates_their_absence():
     object, and nothing about a missing window is an error."""
     bare = parse_cloud_message(json.dumps({"type": "hello_ok", "robot_id": "r"}))
     assert isinstance(bare, HelloOk) and bare.protocol_status is None
-    full = parse_cloud_message(json.dumps({
-        "type": "hello_ok", "robot_id": "r",
-        "protocol": {"status": "deprecated", "sunset_at": "2026-12-20"},
-        "bridge": {"latest_version": "3.9.0"},
-    }))
+    full = parse_cloud_message(
+        json.dumps(
+            {
+                "type": "hello_ok",
+                "robot_id": "r",
+                "protocol": {"status": "deprecated", "sunset_at": "2026-12-20"},
+                "bridge": {"latest_version": "3.9.0"},
+            }
+        )
+    )
     assert full.protocol_status == "deprecated"
     assert full.sunset_at == "2026-12-20"
     assert full.latest_bridge_version == "3.9.0"
@@ -531,8 +545,15 @@ def test_a_section_key_that_is_not_a_slug_taints_the_whole_frame():
     """The key is the entry's name — the thing a role grant, an invoke and a
     datapoint frame all address it by — so a name the rest of the system
     cannot express is not a document to half-apply."""
-    for bad_key in ("Battery", "b", "battery percentage", "battery__level", "1st_battery",
-                    "battery_", "b" * 64):
+    for bad_key in (
+        "Battery",
+        "b",
+        "battery percentage",
+        "battery__level",
+        "1st_battery",
+        "battery_",
+        "b" * 64,
+    ):
         message = _parse_config(datapoints={bad_key: _RAW_DATAPOINT})
         assert isinstance(message, Unknown), bad_key
 
@@ -670,9 +691,7 @@ def test_a_message_may_be_a_reference_to_a_shared_template():
     What it resolves to is decided at invoke time against a real ROS
     type — the parser just carries it."""
     raw = dict(_RAW_ACTION, message="${stop_body}")
-    message = _parse_config(
-        messages={"stop_body": {"linear": {"x": 0}}}, actions={"drive_to": raw}
-    )
+    message = _parse_config(messages={"stop_body": {"linear": {"x": 0}}}, actions={"drive_to": raw})
     assert message.actions["drive_to"].message == "${stop_body}"
     assert message.messages == {"stop_body": {"linear": {"x": 0}}}
 
@@ -897,12 +916,20 @@ def test_an_rtsp_camera_source_with_a_passthrough_that_is_no_boolean_is_malforme
     assert isinstance(_parse_config(cameras={"yard": raw}), Unknown)
 
 
-@pytest.mark.parametrize("source", [
-    {"kind": "ros", "topic": "/image_raw", "type": "sensor_msgs/msg/Image", "passthrough": True},
-    {"kind": "mjpeg", "url": "http://cam.local/s.mjpg", "passthrough": True},
-    {"kind": "v4l2", "device": "/dev/video0", "passthrough": True},
-    {"kind": "rtsp", "url": "rtsp://cam.local/stream", "passthrough": "yes"},
-])
+@pytest.mark.parametrize(
+    "source",
+    [
+        {
+            "kind": "ros",
+            "topic": "/image_raw",
+            "type": "sensor_msgs/msg/Image",
+            "passthrough": True,
+        },
+        {"kind": "mjpeg", "url": "http://cam.local/s.mjpg", "passthrough": True},
+        {"kind": "v4l2", "device": "/dev/video0", "passthrough": True},
+        {"kind": "rtsp", "url": "rtsp://cam.local/stream", "passthrough": "yes"},
+    ],
+)
 def test_the_wire_schema_refuses_passthrough_where_it_does_not_belong(source):
     """RTSP is the one source that carries the switch, and it is a boolean.
     The cloud refuses the rest before a frame is sent; shown here on the
@@ -910,13 +937,19 @@ def test_the_wire_schema_refuses_passthrough_where_it_does_not_belong(source):
     import jsonschema
 
     with pytest.raises(jsonschema.ValidationError):
-        validate_frame("cloud-config", _config_frame(cameras={"yard": dict(_RAW_CAMERA, source=source)}))
+        validate_frame(
+            "cloud-config", _config_frame(cameras={"yard": dict(_RAW_CAMERA, source=source)})
+        )
 
 
 def test_a_compressed_video_camera_is_a_valid_config_frame():
     raw = dict(
         _RAW_CAMERA,
-        source={"kind": "ros", "topic": "/camera/h264", "type": "foxglove_msgs/msg/CompressedVideo"},
+        source={
+            "kind": "ros",
+            "topic": "/camera/h264",
+            "type": "foxglove_msgs/msg/CompressedVideo",
+        },
     )
     frame = _config_frame(cameras={"front_cam": raw})
     validate_frame("cloud-config", frame)
@@ -1004,97 +1037,85 @@ def test_a_config_has_no_credentials_member_at_all():
 # break asserted against a document someone really published, not one
 # written to fail.
 _REAL_PRE_FL_002_CONFIG_DOC = {
-        'actions': [
-            {
-                'slug': 'count-up',
-                'type': 'example_interfaces/action/Fibonacci',
-                'ros_name': '/count',
-                'parameters': [
-                    {
-                        'name': 'order',
-                        'rule': {
-                            'max': 25,
-                            'min': 1,
-                            'required': True
-                        },
-                        'type': 'int32'
-                    }
-                ]
-            }
-        ],
-        'cameras': [
-            {
-                'fps': 5,
-                'slug': 'front',
-                'width': 640,
-                'height': 480,
-                'source': {
-                    'kind': 'ros',
-                    'type': 'sensor_msgs/msg/Image',
-                    'topic': '/image_raw'
-                },
-                'bitrate_kbps': 1500,
-                'snapshot_interval_ms': 3000
+    "actions": [
+        {
+            "slug": "count-up",
+            "type": "example_interfaces/action/Fibonacci",
+            "ros_name": "/count",
+            "parameters": [
+                {"name": "order", "rule": {"max": 25, "min": 1, "required": True}, "type": "int32"}
+            ],
+        }
+    ],
+    "cameras": [
+        {
+            "fps": 5,
+            "slug": "front",
+            "width": 640,
+            "height": 480,
+            "source": {"kind": "ros", "type": "sensor_msgs/msg/Image", "topic": "/image_raw"},
+            "bitrate_kbps": 1500,
+            "snapshot_interval_ms": 3000,
+        },
+        {
+            "fps": 5,
+            "slug": "yard",
+            "width": 640,
+            "height": 480,
+            "source": {
+                "url": "rtsp://camera.example.test:8554/test",
+                "kind": "rtsp",
+                "transport": "tcp",
+                "credentials_ref": "site-cams",
             },
-            {
-                'fps': 5,
-                'slug': 'yard',
-                'width': 640,
-                'height': 480,
-                'source': {
-                    'url': 'rtsp://camera.example.test:8554/test',
-                    'kind': 'rtsp',
-                    'transport': 'tcp',
-                    'credentials_ref': 'site-cams'
-                },
-                'bitrate_kbps': 1500,
-                'snapshot_interval_ms': 3000
-            }
-        ],
-        'services': [
-            {
-                'slug': 'add-slowly',
-                'type': 'example_interfaces/srv/AddTwoInts',
-                'ros_name': '/add_two_ints',
-                'parameters': [
-                    {'name': 'a', 'rule': {'required': True}, 'type': 'int64'},
-                    {'name': 'b', 'rule': {'required': True}, 'type': 'int64'}
-                ]
-            }
-        ],
-        'datapoints': [
-            {
-                'rate': {'hz': 5, 'mode': 'max_hz'},
-                'slug': 'tick-buffered',
-                'type': 'sensor_msgs/msg/BatteryState',
-                'unit': '%',
-                'field': 'percentage',
-                'range': {'max': 100, 'min': 0},
-                'scale': 100,
-                'topic': '/battery',
-                'buffer': {'enabled': True, 'max_values': 500},
-                'offset': None,
-                'retention': True
-            }
-        ],
-        'publishers': [
-            {
-                'slug': 'drive',
-                'type': 'geometry_msgs/msg/Twist',
-                'topic': '/cmd_vel',
-                'failsafe': {'linear': {'x': 0}, 'angular': {'z': 0}},
-                'parameters': [
-                    {
-                        'name': 'linear.x',
-                        'rule': {'max': 1, 'min': -1, 'required': True},
-                        'type': 'float64'
-                    }
-                ],
-                'timeout_ms': 1000,
-                'quiet_timeout_ms': 3000
-            }
-        ]
-    }
+            "bitrate_kbps": 1500,
+            "snapshot_interval_ms": 3000,
+        },
+    ],
+    "services": [
+        {
+            "slug": "add-slowly",
+            "type": "example_interfaces/srv/AddTwoInts",
+            "ros_name": "/add_two_ints",
+            "parameters": [
+                {"name": "a", "rule": {"required": True}, "type": "int64"},
+                {"name": "b", "rule": {"required": True}, "type": "int64"},
+            ],
+        }
+    ],
+    "datapoints": [
+        {
+            "rate": {"hz": 5, "mode": "max_hz"},
+            "slug": "tick-buffered",
+            "type": "sensor_msgs/msg/BatteryState",
+            "unit": "%",
+            "field": "percentage",
+            "range": {"max": 100, "min": 0},
+            "scale": 100,
+            "topic": "/battery",
+            "buffer": {"enabled": True, "max_values": 500},
+            "offset": None,
+            "retention": True,
+        }
+    ],
+    "publishers": [
+        {
+            "slug": "drive",
+            "type": "geometry_msgs/msg/Twist",
+            "topic": "/cmd_vel",
+            "failsafe": {"linear": {"x": 0}, "angular": {"z": 0}},
+            "parameters": [
+                {
+                    "name": "linear.x",
+                    "rule": {"max": 1, "min": -1, "required": True},
+                    "type": "float64",
+                }
+            ],
+            "timeout_ms": 1000,
+            "quiet_timeout_ms": 3000,
+        }
+    ],
+}
 
 
 def test_a_pre_fl_002_config_document_is_refused_by_the_vendored_schema():
@@ -1114,9 +1135,7 @@ def test_a_pre_fl_002_config_document_no_longer_parses_at_runtime():
     (`test/schemas.py`). What decides whether a robot keeps running
     is `parse_cloud_message`, so the break is asserted there too, not
     inferred from the schema agreeing."""
-    payload = json.dumps(
-        {"type": "config", "version": 18, "doc": _REAL_PRE_FL_002_CONFIG_DOC}
-    )
+    payload = json.dumps({"type": "config", "version": 18, "doc": _REAL_PRE_FL_002_CONFIG_DOC})
     assert isinstance(parse_cloud_message(payload), Unknown)
 
 
@@ -1219,7 +1238,10 @@ def test_a_whole_fl_002_document_validates_and_parses():
     assert set(message.cameras) == {"front", "yard", "gate", "dock"}
     assert set(message.messages) == {"stop_body"}
     assert {type(c.source).__name__ for c in message.cameras.values()} == {
-        "RosSource", "RtspSource", "MjpegSource", "V4l2Source",
+        "RosSource",
+        "RtspSource",
+        "MjpegSource",
+        "V4l2Source",
     }
     # The failsafe body is a reference; resolving it is the runtime's job.
     assert message.publishers["drive"].failsafe.message == "${stop_body}"
@@ -1272,7 +1294,9 @@ def test_a_role_on_an_entry_of_every_section_validates_and_parses_unchanged():
     }
     with_roles = _config_frame(
         **{
-            section: {slug: dict(raw, role=["operate", "maintenance"]) for slug, raw in entries.items()}
+            section: {
+                slug: dict(raw, role=["operate", "maintenance"]) for slug, raw in entries.items()
+            }
             for section, entries in sections.items()
         }
     )
@@ -1353,9 +1377,7 @@ def test_invoke_with_a_non_positive_patience_ms_is_unknown():
 
 
 def test_invoke_without_a_job_id_is_unknown():
-    payload = json.dumps(
-        {"type": "invoke", "slug": "drive_to", "params": {}, "patience_ms": 5000}
-    )
+    payload = json.dumps({"type": "invoke", "slug": "drive_to", "params": {}, "patience_ms": 5000})
     assert isinstance(parse_cloud_message(payload), Unknown)
 
 
@@ -1457,10 +1479,16 @@ def test_cancel_with_a_non_boolean_own_only_is_unknown(own_only):
 
 
 def test_an_own_only_cancel_without_a_job_id_is_unknown():
-    """"Whatever runs" cannot be limited to own jobs without guessing;
+    """ "Whatever runs" cannot be limited to own jobs without guessing;
     the cloud never sends it."""
     payload = json.dumps(
-        {"type": "cancel", "request_id": "cancel-1", "slug": "drive_to", "job_id": None, "own_only": True}
+        {
+            "type": "cancel",
+            "request_id": "cancel-1",
+            "slug": "drive_to",
+            "job_id": None,
+            "own_only": True,
+        }
     )
     assert isinstance(parse_cloud_message(payload), Unknown)
 
@@ -1542,12 +1570,8 @@ def test_camera_start_without_a_request_id_is_unknown():
 
 
 def test_camera_stop_carries_the_slug_and_request_id():
-    payload = json.dumps(
-        {"type": "camera_stop", "slug": "front_cam", "request_id": "req-2"}
-    )
-    assert parse_cloud_message(payload) == CloudCameraStop(
-        slug="front_cam", request_id="req-2"
-    )
+    payload = json.dumps({"type": "camera_stop", "slug": "front_cam", "request_id": "req-2"})
+    assert parse_cloud_message(payload) == CloudCameraStop(slug="front_cam", request_id="req-2")
 
 
 def test_camera_stop_without_a_request_id_is_unknown():
@@ -1558,7 +1582,10 @@ def test_camera_stop_without_a_request_id_is_unknown():
 def test_bridge_camera_state_reports_publishing_true_with_no_error():
     payload = json.loads(
         bridge_camera_state_message(
-            "front_cam", True, cause="command", observed_at_ms=1786400000000,
+            "front_cam",
+            True,
+            cause="command",
+            observed_at_ms=1786400000000,
             request_id="req-1",
         )
     )
@@ -1601,7 +1628,10 @@ def test_bridge_camera_state_cause_says_why_the_frame_was_sent():
     # recovered source) — cause is what tells them apart now.
     payload = json.loads(
         bridge_camera_state_message(
-            "front_cam", False, cause="config_change", observed_at_ms=1786400000000,
+            "front_cam",
+            False,
+            cause="config_change",
+            observed_at_ms=1786400000000,
             request_id=None,
         )
     )
@@ -1657,7 +1687,10 @@ def test_the_schema_does_not_enforce_the_request_id_cause_pairing():
     # the schema accepts it anyway.
     wrong_but_valid = json.loads(
         bridge_camera_state_message(
-            "front_cam", False, cause="source", observed_at_ms=1786400000000,
+            "front_cam",
+            False,
+            cause="source",
+            observed_at_ms=1786400000000,
             request_id="should-not-be-here",
         )
     )
@@ -1703,11 +1736,16 @@ def test_a_type_request_without_any_type_names_is_unknown():
 def test_config_applied_reports_ok_and_per_slug_errors():
     payload = json.loads(
         config_applied_message(
-            3, False,
-            [ApplyError(
-                slug="bad_slug", kind=APPLY_ERROR_KIND_DATAPOINT,
-                code=APPLY_ERROR_CODE_UNKNOWN, message="unknown type",
-            )],
+            3,
+            False,
+            [
+                ApplyError(
+                    slug="bad_slug",
+                    kind=APPLY_ERROR_KIND_DATAPOINT,
+                    code=APPLY_ERROR_CODE_UNKNOWN,
+                    message="unknown type",
+                )
+            ],
         )
     )
     validate_frame("bridge-config-applied", payload)
@@ -1744,14 +1782,10 @@ def test_type_definitions_carries_resolved_and_unresolved_names():
         {
             "name": "sensor_msgs/msg/BatteryState",
             "kind": "msg",
-            "fields": [
-                {"name": "percentage", "type": "float32", "array": False, "fields": None}
-            ],
+            "fields": [{"name": "percentage", "type": "float32", "array": False, "fields": None}],
         }
     ]
-    payload = json.loads(
-        type_definitions_message("req-2", definitions, ["unknown_pkg/msg/Ghost"])
-    )
+    payload = json.loads(type_definitions_message("req-2", definitions, ["unknown_pkg/msg/Ghost"]))
     validate_frame("bridge-type-definitions", payload)
     assert payload["definitions"] == definitions
     assert payload["unresolved"] == ["unknown_pkg/msg/Ghost"]
@@ -1778,9 +1812,7 @@ def test_type_definitions_accepts_an_action_definition():
             "kind": "action",
             "goal": [{"name": "speed", "type": "float32", "array": False, "fields": None}],
             "result": [],
-            "feedback": [
-                {"name": "distance", "type": "float32", "array": False, "fields": None}
-            ],
+            "feedback": [{"name": "distance", "type": "float32", "array": False, "fields": None}],
         }
     ]
     payload = json.loads(type_definitions_message("req-4", definitions, []))
@@ -1880,7 +1912,9 @@ def test_job_update_carries_a_code_and_message_on_failure():
 
 
 def test_job_update_carries_job_lost_after_terminal_result_unavailable():
-    message = "a terminal status was observed, but its result was unavailable within the bounded wait"
+    message = (
+        "a terminal status was observed, but its result was unavailable within the bounded wait"
+    )
     payload = json.loads(
         job_update_message(
             "3f1e9a2c-6d4b-4f0a-9c8e-1b2a3c4d5e6f",
@@ -1934,9 +1968,7 @@ def test_job_update_error_without_details_omits_the_key_entirely():
 
 
 def test_job_lost_carries_the_ids_of_jobs_no_longer_accounted_for():
-    payload = json.loads(
-        job_lost_message(["3f1e9a2c-6d4b-4f0a-9c8e-1b2a3c4d5e6f"])
-    )
+    payload = json.loads(job_lost_message(["3f1e9a2c-6d4b-4f0a-9c8e-1b2a3c4d5e6f"]))
     validate_frame("bridge-job-lost", payload)
     assert payload == {
         "type": "job_lost",
@@ -1991,8 +2023,12 @@ def test_snapshot_frame_is_self_contained_with_no_image_bytes():
     # trailer — self-contained is the point (no correlation with a
     # preceding or following frame, unlike a JSON-then-binary pair).
     wire = snapshot_frame(
-        slug="front_cam", mime="image/jpeg", width=1, height=1,
-        timestamp_ms=0, image_bytes=b"",
+        slug="front_cam",
+        mime="image/jpeg",
+        width=1,
+        height=1,
+        timestamp_ms=0,
+        image_bytes=b"",
     )
     header, trailing_bytes = _split_snapshot_frame(wire)
     validate_frame("snapshot-header", header)
@@ -2006,7 +2042,9 @@ def test_asset_progress_message_carries_structured_failed_entries():
     shows up here, not only in a real sync."""
     payload = json.loads(
         bridge_asset_progress_message(
-            "3f1e9a2c-6d4b-4f0a-9c8e-1b2a3c4d5e6f", 2, 3,
+            "3f1e9a2c-6d4b-4f0a-9c8e-1b2a3c4d5e6f",
+            2,
+            3,
             [
                 ("package://pkg/gone.stl", "unresolvable", None, None),
                 ("package://pkg/here.stl", "upload_failed", None, None),
@@ -2038,10 +2076,13 @@ def test_asset_progress_message_carries_the_store_numbers_on_a_refusal():
     together once `details` is present at all."""
     payload = json.loads(
         bridge_asset_progress_message(
-            "3f1e9a2c-6d4b-4f0a-9c8e-1b2a3c4d5e6f", 1, 2,
+            "3f1e9a2c-6d4b-4f0a-9c8e-1b2a3c4d5e6f",
+            1,
+            2,
             [
                 (
-                    "package://pkg/huge.dae", "refused",
+                    "package://pkg/huge.dae",
+                    "refused",
                     {
                         "store_bytes": 1000000000,
                         "used_bytes": 900000000,
@@ -2068,19 +2109,31 @@ def test_asset_progress_message_carries_the_store_numbers_on_a_refusal():
 
 
 def test_asset_progress_message_carries_file_limit_on_only_the_matching_refusal():
-    payload = json.loads(bridge_asset_progress_message(
-        "3f1e9a2c-6d4b-4f0a-9c8e-1b2a3c4d5e6f", 2, 2,
-        [
-            ("package://pkg/huge.stl", "refused", None,
-             {"max_bytes": 1000000000, "size_bytes": None}),
-            ("package://pkg/other.stl", "refused", None, None),
-        ],
-        "finished",
-    ))
+    payload = json.loads(
+        bridge_asset_progress_message(
+            "3f1e9a2c-6d4b-4f0a-9c8e-1b2a3c4d5e6f",
+            2,
+            2,
+            [
+                (
+                    "package://pkg/huge.stl",
+                    "refused",
+                    None,
+                    {"max_bytes": 1000000000, "size_bytes": None},
+                ),
+                ("package://pkg/other.stl", "refused", None, None),
+            ],
+            "finished",
+        )
+    )
     validate_frame("bridge-asset-progress", payload)
     assert payload["failed"] == [
-        {"reference": "package://pkg/huge.stl", "kind": "refused", "details": None,
-         "file_limit": {"max_bytes": 1000000000, "size_bytes": None}},
+        {
+            "reference": "package://pkg/huge.stl",
+            "kind": "refused",
+            "details": None,
+            "file_limit": {"max_bytes": 1000000000, "size_bytes": None},
+        },
         {"reference": "package://pkg/other.stl", "kind": "refused", "details": None},
     ]
 
@@ -2111,9 +2164,7 @@ def test_asset_failure_kind_constants_match_the_vendored_enum_exactly():
     assert bridge_kinds == vendored_kinds, (
         "protocol.py's ASSET_FAILURE_KIND_* constants and the vendored "
         "schema's failed[].kind enum have drifted apart: bridge has {}, "
-        "contract has {}".format(
-            bridge_kinds - vendored_kinds, vendored_kinds - bridge_kinds
-        )
+        "contract has {}".format(bridge_kinds - vendored_kinds, vendored_kinds - bridge_kinds)
     )
 
 
@@ -2143,8 +2194,6 @@ def test_a_datapoint_frame_says_backfill_only_when_it_is_one():
     assert "backfill" not in live
     validate_frame("datapoint-frame", live)
 
-    replayed = json.loads(
-        datapoint_message("speed", 1.5, 1754800000000, backfill=True)
-    )
+    replayed = json.loads(datapoint_message("speed", 1.5, 1754800000000, backfill=True))
     assert replayed["backfill"] is True
     validate_frame("datapoint-frame", replayed)

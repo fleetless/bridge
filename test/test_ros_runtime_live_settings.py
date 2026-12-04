@@ -7,6 +7,7 @@ answers: that each parameter is declared, that `ros2 param set` reaches the
 validator, and that a refused value stays unset. `live.max_packet_bytes`
 first, then `live.encoder` and what a live start does with it.
 """
+
 import asyncio
 
 import pytest
@@ -127,6 +128,7 @@ def test_unsetting_the_parameter_is_refused_too():
     """A parameter that takes any type so it can refuse a fraction in its own
     words would also take "no value", which in rclpy deletes it. The bridge
     reads it at every greeting, so it stays declared."""
+
     async def body(rt):
         result = rt._node.set_parameters([Parameter(_NAME, Parameter.Type.NOT_SET, None)])
         return result, rt.live_params()
@@ -170,20 +172,26 @@ def test_one_atomic_set_across_both_groups_is_refused_whole_if_either_is_bad():
     async def body(rt):
         rt.on_live_params(live.append)
         rt.on_low_bandwidth_params(mode.append)
-        bad_live = rt._node.set_parameters_atomically([
-            Parameter("low_bandwidth.mode", Parameter.Type.STRING, "on"),
-            Parameter(_NAME, Parameter.Type.INTEGER, 1401),
-        ])
-        bad_mode = rt._node.set_parameters_atomically([
-            Parameter("low_bandwidth.enter_lag_ms", Parameter.Type.INTEGER, 50),
-            Parameter(_NAME, Parameter.Type.INTEGER, 900),
-        ])
+        bad_live = rt._node.set_parameters_atomically(
+            [
+                Parameter("low_bandwidth.mode", Parameter.Type.STRING, "on"),
+                Parameter(_NAME, Parameter.Type.INTEGER, 1401),
+            ]
+        )
+        bad_mode = rt._node.set_parameters_atomically(
+            [
+                Parameter("low_bandwidth.enter_lag_ms", Parameter.Type.INTEGER, 50),
+                Parameter(_NAME, Parameter.Type.INTEGER, 900),
+            ]
+        )
         await asyncio.sleep(0.1)
         refused = (list(live), list(mode), rt.live_params(), rt.low_bandwidth_params()["mode"])
-        good = rt._node.set_parameters_atomically([
-            Parameter("low_bandwidth.mode", Parameter.Type.STRING, "on"),
-            Parameter(_NAME, Parameter.Type.INTEGER, 900),
-        ])
+        good = rt._node.set_parameters_atomically(
+            [
+                Parameter("low_bandwidth.mode", Parameter.Type.STRING, "on"),
+                Parameter(_NAME, Parameter.Type.INTEGER, 900),
+            ]
+        )
         await asyncio.sleep(0.1)
         return bad_live, bad_mode, refused, good
 
@@ -264,14 +272,18 @@ def test_both_live_parameters_in_one_set_are_judged_each_by_its_own_rule():
 
     async def body(rt):
         rt.on_live_params(seen.append)
-        bad = rt._node.set_parameters_atomically([
-            Parameter(_NAME, Parameter.Type.INTEGER, 900),
-            Parameter(_ENCODER, Parameter.Type.STRING, "h264"),
-        ])
-        good = rt._node.set_parameters_atomically([
-            Parameter(_NAME, Parameter.Type.INTEGER, 900),
-            Parameter(_ENCODER, Parameter.Type.STRING, "auto"),
-        ])
+        bad = rt._node.set_parameters_atomically(
+            [
+                Parameter(_NAME, Parameter.Type.INTEGER, 900),
+                Parameter(_ENCODER, Parameter.Type.STRING, "h264"),
+            ]
+        )
+        good = rt._node.set_parameters_atomically(
+            [
+                Parameter(_NAME, Parameter.Type.INTEGER, 900),
+                Parameter(_ENCODER, Parameter.Type.STRING, "auto"),
+            ]
+        )
         await asyncio.sleep(0.1)
         return bad, good, rt.live_params()
 

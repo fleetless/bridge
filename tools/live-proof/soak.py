@@ -37,6 +37,7 @@ tears it down mid-run -- this soak samples ZERO create/destroy cycles, not
 merely fewer than 880 of them. A flat line from this run is evidence against
 the first kind of leak and says nothing about the second.
 """
+
 import argparse
 import asyncio
 import base64
@@ -77,12 +78,22 @@ def _b64(raw):
 def make_token(api_key, api_secret, room, identity):
     now = int(time.time())
     head = _b64({"alg": "HS256", "typ": "JWT"})
-    body = _b64({
-        "iss": api_key, "sub": identity, "name": identity,
-        "nbf": now - 10, "exp": now + 3600 * 3,
-        "video": {"room": room, "roomJoin": True, "canPublish": True,
-                  "canSubscribe": False, "canPublishData": False},
-    })
+    body = _b64(
+        {
+            "iss": api_key,
+            "sub": identity,
+            "name": identity,
+            "nbf": now - 10,
+            "exp": now + 3600 * 3,
+            "video": {
+                "room": room,
+                "roomJoin": True,
+                "canPublish": True,
+                "canSubscribe": False,
+                "canPublishData": False,
+            },
+        }
+    )
     signing_input = "{}.{}".format(head, body).encode()
     signature = hmac.new(api_secret.encode(), signing_input, hashlib.sha256).digest()
     return "{}.{}.{}".format(head, body, _b64(signature))
@@ -119,22 +130,34 @@ def pattern(width, height, n):
     frame[:, :, 1] = np.linspace(0, 255, height, dtype=np.uint8)[:, None]
     frame[:, :, 2] = 128
     x = (n * 13) % max(1, width - 40)
-    frame[:, x:x + 40, :] = 255
+    frame[:, x : x + 40, :] = 255
     return frame
 
 
 async def run(args):
     holder = LatestFrameHolder()
     publisher = live.LivePublisher(
-        holder=holder, width=args.width, height=args.height, fps=args.fps,
+        holder=holder,
+        width=args.width,
+        height=args.height,
+        fps=args.fps,
         bitrate_kbps=args.bitrate_kbps,
         on_lost=lambda reason: log("LOST", reason),
         # Names this run in the publisher's own "ready in N ms" line.
         slug="soak",
     )
     token = make_token(args.api_key, args.api_secret, args.room, args.identity)
-    log("publishing into", args.url, "room", args.room, "for", args.minutes,
-        "minute(s), sampling every", args.sample_interval_s, "s")
+    log(
+        "publishing into",
+        args.url,
+        "room",
+        args.room,
+        "for",
+        args.minutes,
+        "minute(s), sampling every",
+        args.sample_interval_s,
+        "s",
+    )
     try:
         await publisher.start(args.url, args.room, token)
     except live.LiveStartError as exc:
@@ -155,8 +178,9 @@ async def run(args):
     while time.monotonic() < deadline:
         now = time.monotonic()
         if now >= next_frame:
-            holder.set(pattern(args.width, args.height, frame_n),
-                       timestamp_ms=int(time.time() * 1000))
+            holder.set(
+                pattern(args.width, args.height, frame_n), timestamp_ms=int(time.time() * 1000)
+            )
             frame_n += 1
             next_frame += frame_interval
         pc = publisher._pc
@@ -178,11 +202,16 @@ async def run(args):
             # the fd/RSS samples keep looking exactly as healthy as a working
             # one.
             frames_sent = publisher._track.frames_sent if publisher._track is not None else -1
-            log("SAMPLE tick={} elapsed_s={:.0f} fds={} rss_kb={} connection_state={} "
+            log(
+                "SAMPLE tick={} elapsed_s={:.0f} fds={} rss_kb={} connection_state={} "
                 "paused={} frames_sent={}".format(
-                    tick, elapsed_s, fd, rss, pc.connectionState, publisher._paused, frames_sent))
+                    tick, elapsed_s, fd, rss, pc.connectionState, publisher._paused, frames_sent
+                )
+            )
             next_sample += args.sample_interval_s
-        await asyncio.sleep(min(frame_interval, max(0.0, next_frame - time.monotonic()) or frame_interval))
+        await asyncio.sleep(
+            min(frame_interval, max(0.0, next_frame - time.monotonic()) or frame_interval)
+        )
 
     await publisher.stop()
 
@@ -213,23 +242,38 @@ async def run(args):
     rss_drift = rss_slope * fitted_minutes
     mean_rss = sum(fit_rss) / len(fit_rss)
 
-    log("{} samples fitted ({} dropped as warm-up), over {:.1f} minutes".format(
-        len(fit_elapsed), warm, fitted_minutes))
-    log("fd slope = {:.4f} fds/minute, drift over the fitted window = {:.2f} fds".format(
-        fd_slope, fd_drift))
-    log("rss slope = {:.2f} kB/minute, drift over the fitted window = {:.1f} kB "
+    log(
+        "{} samples fitted ({} dropped as warm-up), over {:.1f} minutes".format(
+            len(fit_elapsed), warm, fitted_minutes
+        )
+    )
+    log(
+        "fd slope = {:.4f} fds/minute, drift over the fitted window = {:.2f} fds".format(
+            fd_slope, fd_drift
+        )
+    )
+    log(
+        "rss slope = {:.2f} kB/minute, drift over the fitted window = {:.1f} kB "
         "({:.1f}% of mean {:.0f} kB)".format(
-            rss_slope, rss_drift, 100.0 * abs(rss_drift) / mean_rss if mean_rss else 0.0, mean_rss))
+            rss_slope, rss_drift, 100.0 * abs(rss_drift) / mean_rss if mean_rss else 0.0, mean_rss
+        )
+    )
 
     fd_flat = abs(fd_drift) < 5
     rss_flat = mean_rss == 0 or abs(rss_drift) < 0.20 * mean_rss
     if fd_flat and rss_flat:
         log("SOAK PASS: both fds and RSS flat within noise")
         return 0
-    log("SOAK FAIL: {}{}".format(
-        "" if fd_flat else "fd count drifted by {:.2f} over the run; ".format(fd_drift),
-        "" if rss_flat else "RSS drifted by {:.1f}% of its mean over the run".format(
-            100.0 * abs(rss_drift) / mean_rss if mean_rss else 0.0)))
+    log(
+        "SOAK FAIL: {}{}".format(
+            "" if fd_flat else "fd count drifted by {:.2f} over the run; ".format(fd_drift),
+            ""
+            if rss_flat
+            else "RSS drifted by {:.1f}% of its mean over the run".format(
+                100.0 * abs(rss_drift) / mean_rss if mean_rss else 0.0
+            ),
+        )
+    )
     return 5
 
 

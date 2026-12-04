@@ -21,6 +21,7 @@ Not `caplog`: pytest disables propagation for every logger in this suite
 (see test_live.py's `_CapturingHandler`), so the records are taken from the
 two loggers themselves.
 """
+
 import asyncio
 import contextlib
 import functools
@@ -75,12 +76,14 @@ class _Records(logging.Handler):
 
     def emit(self, record):
         exc = record.exc_info[1] if record.exc_info else None
-        self.records.append(_Line(
-            name=record.name,
-            levelno=record.levelno,
-            message=record.getMessage(),
-            exception="" if exc is None else "{}: {}".format(type(exc).__name__, exc),
-        ))
+        self.records.append(
+            _Line(
+                name=record.name,
+                levelno=record.levelno,
+                message=record.getMessage(),
+                exception="" if exc is None else "{}: {}".format(type(exc).__name__, exc),
+            )
+        )
 
 
 class _Logs:
@@ -113,7 +116,8 @@ class _Logs:
     def dropped(self) -> List[str]:
         prefixes = (DROPPED.split("(")[0], ABANDONED.split("(")[0])
         return [
-            line.message for line in self._live.records
+            line.message
+            for line in self._live.records
             if line.levelno == logging.DEBUG and line.message.startswith(prefixes)
         ]
 
@@ -667,7 +671,9 @@ def test_a_connection_without_a_remote_description_is_closed_without_it():
     connection = _FakeConnection(sender=_FakeSender(ice_transport=ice))
 
     async def scenario():
-        pub = _publisher(_FakeSignal(fail_offer=RuntimeError("no answer")), connection, _FakeTrack())
+        pub = _publisher(
+            _FakeSignal(fail_offer=RuntimeError("no answer")), connection, _FakeTrack()
+        )
         with pytest.raises(LiveStartError):
             await pub.start("wss://media.example", "room-1", "tok-1")
 
@@ -716,10 +722,11 @@ class _UnreachableFirstSignal:
         await self._answering.setRemoteDescription(RTCSessionDescription(sdp=sdp, type="offer"))
         await self._answering.setLocalDescription(await self._answering.createAnswer())
         lines = self._answering.localDescription.sdp.split("\r\n")
-        own = [line[len("a="):] for line in lines if line.startswith("a=candidate:")]
-        mid = next(line[len("a=mid:"):] for line in lines if line.startswith("a=mid:"))
+        own = [line[len("a=") :] for line in lines if line.startswith("a=candidate:")]
+        mid = next(line[len("a=mid:") :] for line in lines if line.startswith("a=mid:"))
         kept = [
-            line for line in lines
+            line
+            for line in lines
             if not line.startswith("a=candidate:") and line != "a=end-of-candidates"
         ]
         unreachable = [
@@ -790,7 +797,11 @@ async def _stop_while_checking(delay, logs, calls):
         return connection
 
     publisher = LivePublisher(
-        holder=LatestFrameHolder(), width=64, height=48, fps=10, bitrate_kbps=300,
+        holder=LatestFrameHolder(),
+        width=64,
+        height=48,
+        fps=10,
+        bitrate_kbps=300,
         connection_factory=connection_factory,
         signal_factory=lambda url, token, **callbacks: signal.bind(callbacks),
     )
@@ -799,7 +810,8 @@ async def _stop_while_checking(delay, logs, calls):
     if delay is None:
         await _until(
             lambda: connections[0].iceConnectionState in ("completed", "connected"),
-            10.0, "ICE to complete",
+            10.0,
+            "ICE to complete",
         )
     else:
         await asyncio.sleep(delay)
@@ -843,7 +855,11 @@ def test_a_publisher_stopped_while_ice_is_checking_leaves_nothing_behind(check_l
         after_the_loop = logs.asyncio_errors()
 
     assert {delay: left[delay].state_at_stop for delay in delays} == {
-        0: "checking", 0.05: "checking", 0.1: "checking", 0.2: "checking", None: "completed",
+        0: "checking",
+        0.05: "checking",
+        0.1: "checking",
+        0.2: "checking",
+        None: "completed",
     }
     assert {
         delay: (stop.errors, stop.dropped, stop.pending, stop.check_loop_calls)

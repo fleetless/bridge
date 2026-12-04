@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Coming back after a disconnect: how long the bridge waits, when it starts
 over, and when it stays down on purpose."""
+
 import asyncio
 
 import pytest

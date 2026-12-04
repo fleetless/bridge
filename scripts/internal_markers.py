@@ -159,6 +159,7 @@ the reader cannot open. This paragraph exists because the fixtures went
 synthetic and the comments did not: a reader who meets one of these and takes
 the rule above to cover it would conclude the rule is not followed.
 """
+
 import ast
 import fnmatch
 import os
@@ -190,18 +191,101 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 #: reddens on "the process must not die" is one somebody deletes. Adding the
 #: four costs nothing measurable -- they produce no hit anywhere in this tree.
 GERMAN = [
-    "das", "der", "des", "dem",
-    "und", "oder", "nicht", "aber", "sondern", "weil", "dass", "damit", "wenn",
-    "denn", "doch", "schon", "noch", "auch", "nur", "sehr", "hier", "dort",
-    "jetzt", "dann", "immer", "nie", "alle", "alles", "viele", "jede", "jeder",
-    "jedes", "eine", "einen", "einem", "einer", "eines", "kein", "keine",
-    "keinen", "ist", "sind", "wurde", "wurden", "wird", "werden", "worden",
-    "kann", "können", "muss", "müssen", "soll", "sollen", "darf", "dürfen",
-    "haben", "hatte", "hatten", "für", "über", "unter", "zwischen",
-    "gegen", "ohne", "durch", "nach", "vor", "bei", "beim", "zum", "zur", "vom",
-    "aus", "mit", "von", "auf", "sich", "ihre", "ihrer", "seine", "seiner",
-    "diese", "dieser", "dieses", "welche", "welcher", "wer", "wie",
-    "warum", "deshalb", "daher", "gemessen", "gilt", "steht", "liegt",
+    "das",
+    "der",
+    "des",
+    "dem",
+    "und",
+    "oder",
+    "nicht",
+    "aber",
+    "sondern",
+    "weil",
+    "dass",
+    "damit",
+    "wenn",
+    "denn",
+    "doch",
+    "schon",
+    "noch",
+    "auch",
+    "nur",
+    "sehr",
+    "hier",
+    "dort",
+    "jetzt",
+    "dann",
+    "immer",
+    "nie",
+    "alle",
+    "alles",
+    "viele",
+    "jede",
+    "jeder",
+    "jedes",
+    "eine",
+    "einen",
+    "einem",
+    "einer",
+    "eines",
+    "kein",
+    "keine",
+    "keinen",
+    "ist",
+    "sind",
+    "wurde",
+    "wurden",
+    "wird",
+    "werden",
+    "worden",
+    "kann",
+    "können",
+    "muss",
+    "müssen",
+    "soll",
+    "sollen",
+    "darf",
+    "dürfen",
+    "haben",
+    "hatte",
+    "hatten",
+    "für",
+    "über",
+    "unter",
+    "zwischen",
+    "gegen",
+    "ohne",
+    "durch",
+    "nach",
+    "vor",
+    "bei",
+    "beim",
+    "zum",
+    "zur",
+    "vom",
+    "aus",
+    "mit",
+    "von",
+    "auf",
+    "sich",
+    "ihre",
+    "ihrer",
+    "seine",
+    "seiner",
+    "diese",
+    "dieser",
+    "dieses",
+    "welche",
+    "welcher",
+    "wer",
+    "wie",
+    "warum",
+    "deshalb",
+    "daher",
+    "gemessen",
+    "gilt",
+    "steht",
+    "liegt",
 ]
 
 #: Every character that is not a letter, in the Unicode sense. Not ``\b``, and
@@ -246,7 +330,9 @@ def _german_word(word):
 
 
 GERMAN_PATTERN = re.compile(
-    "(^|{nl})({words})({nl}|$)".format(nl=NOT_LETTER, words="|".join(_german_word(w) for w in GERMAN))
+    "(^|{nl})({words})({nl}|$)".format(
+        nl=NOT_LETTER, words="|".join(_german_word(w) for w in GERMAN)
+    )
 )
 
 #: URL-ish runs. Removed before the German scan only, because several German
@@ -284,9 +370,24 @@ SIBLING_REPOS = ["cloud", "console", "bridge", "infra", "contracts", "docs", "sd
 NOT_A_SIGNAL = "".join(
     "(?<!{} )".format(word)
     for word in (
-        "sine", "cosine", "triangle", "square", "saw", "sawtooth", "carrier",
-        "radio", "sound", "shock", "gravity", "heat", "brain", "standing",
-        "pulse", "gear", "power", "drive",
+        "sine",
+        "cosine",
+        "triangle",
+        "square",
+        "saw",
+        "sawtooth",
+        "carrier",
+        "radio",
+        "sound",
+        "shock",
+        "gravity",
+        "heat",
+        "brain",
+        "standing",
+        "pulse",
+        "gear",
+        "power",
+        "drive",
     )
 )
 
@@ -359,8 +460,10 @@ class Detector:
                 "throughout, and it is not ({}). Either make it so, or say in one sentence "
                 "why -- a detector whose flags differ from every other one by accident is the "
                 "defect this argument exists to make impossible.".format(
-                    name, "an inline (?-i:...) turns the flag off again" if scoped
-                    else "re.IGNORECASE is not set"
+                    name,
+                    "an inline (?-i:...) turns the flag off again"
+                    if scoped
+                    else "re.IGNORECASE is not set",
                 )
             )
         if case_sensitivity is not None and insensitive and not scoped:
@@ -452,7 +555,10 @@ def detectors(self_name=SELF):
             # fire this pattern exactly as well.
             re.compile(r"FL-0\d", re.IGNORECASE),
             ["Closed under FL-07; the route answers 409 now."],
-            ["The flag is FL_ENABLED and defaults to false.", "Serial FL-12 is printed on the chassis."],
+            [
+                "The flag is FL_ENABLED and defaults to false.",
+                "Serial FL-12 is printed on the chassis.",
+            ],
         ),
         Detector(
             "an internal defect id (DEF-nnn)",
@@ -476,7 +582,11 @@ def detectors(self_name=SELF):
             # and ``W3C`` is not.
             re.compile(r"(^|[^0-9A-Za-z])W\d[a-e]?([^0-9A-Za-z]|$)"),
             ["Hand-rolled rather than generated (W0, R47).", "Closed in W0, reopened in W9e."],
-            ["w2 = {'robots': {}}", "The W3C spelling is different.", "Bucket w9 holds the remainder."],
+            [
+                "w2 = {'robots': {}}",
+                "The W3C spelling is different.",
+                "Bucket w9 holds the remainder.",
+            ],
             case_sensitivity=(
                 "``w2`` is an ordinary identifier and ``w9`` an ordinary bucket name; a "
                 "case-insensitive ``W\\d`` would redden on both. The capitalised form is the "
@@ -699,7 +809,9 @@ def detectors(self_name=SELF):
         Detector(
             "a file only the maintainers have",
             False,
-            re.compile(r"\bCLAUDE\.md\b|\.superpowers/|\bdocs/superpowers/|\bMEMORY\.md\b", re.IGNORECASE),
+            re.compile(
+                r"\bCLAUDE\.md\b|\.superpowers/|\bdocs/superpowers/|\bMEMORY\.md\b", re.IGNORECASE
+            ),
             [
                 # No longer excused by backticks: a published comment that cites
                 # a maintainer-only file cites it whether or not it is in a code
@@ -707,7 +819,10 @@ def detectors(self_name=SELF):
                 "a published comment that cites CLAUDE.md cites it either way",
                 "The plan is under docs/superpowers/plans/.",
             ],
-            ["See CONTRIBUTING.md for the test rules.", "The claude field is not part of the schema."],
+            [
+                "See CONTRIBUTING.md for the test rules.",
+                "The claude field is not part of the schema.",
+            ],
         ),
         Detector(
             "an internal task or step id",
@@ -773,13 +888,20 @@ def detectors(self_name=SELF):
             # A CI pipeline id is a number only a maintainer can resolve, and it
             # is the class that survived into a commit message written under the
             # constraint that forbids it.
-            re.compile(r"\b(?:pipelines?|MRs?|merge requests?)[\s-]+#?\d{3,}|\bjobs?[\s-]+#?\d{4,}", re.IGNORECASE),
+            re.compile(
+                r"\b(?:pipelines?|MRs?|merge requests?)[\s-]+#?\d{3,}|\bjobs?[\s-]+#?\d{4,}",
+                re.IGNORECASE,
+            ),
             [
                 "Measured on pipeline 9001: this runner uses bash.",
                 "A retry is safe here (pipeline 9001, job 9002).",
                 "Reproduced on pipeline-9001 of the same branch.",
             ],
-            ["A job id is a uuid, never an integer.", "The 202 carries `job_id`.", "Cancel job 7 of the queue."],
+            [
+                "A job id is a uuid, never an integer.",
+                "The 202 carries `job_id`.",
+                "Cancel job 7 of the queue.",
+            ],
         ),
         Detector(
             "an internal decision label",
@@ -846,7 +968,7 @@ def detectors(self_name=SELF):
                 # Lower case is an identifier, not a label, everywhere in this
                 # package -- a letter and a digit is what a loop variable, a
                 # node name and a fixture name look like.
-                "node_name=\"n7_camera\", topic=\"/n7_image_raw\"",
+                'node_name="n7_camera", topic="/n7_image_raw"',
                 "for k1, r1 in sorted(rows):",
             ],
             case_sensitivity=(
@@ -945,8 +1067,14 @@ def detectors(self_name=SELF):
         Detector(
             "a reference to the writer's own project rather than to the reader's",
             True,
-            re.compile(r"\bthis (?:project|repository|repo|train|wave|codebase|delta|playbook)(?:'s)?\b", re.IGNORECASE),
-            ["the failure this project keeps paying for", "resolved via this repo's own rosdep source"],
+            re.compile(
+                r"\bthis (?:project|repository|repo|train|wave|codebase|delta|playbook)(?:'s)?\b",
+                re.IGNORECASE,
+            ),
+            [
+                "the failure this project keeps paying for",
+                "resolved via this repo's own rosdep source",
+            ],
             ["this bridge has no sessions", "this node publishes nothing"],
         ),
         Detector(
@@ -1218,7 +1346,7 @@ def detectors(self_name=SELF):
                 "# wrong for `RosRuntime.stop()` (second finding): the",
                 "even though this finding turned out to be about something else",
                 # The three shapes that were live in the tree after the sweep.
-                "classify a failure -- \"nobody is listening\" (gate 88c) -- not to",
+                'classify a failure -- "nobody is listening" (gate 88c) -- not to',
                 "`observed_at_ms` (contracts review): when the **robot** observed",
                 "# Left at the front of the file so the gate can run this by hand.",
                 "not only the two `except` blocks two different reviewers happened to",
@@ -1229,7 +1357,7 @@ def detectors(self_name=SELF):
                 # The gate objects this package really has.
                 "So the gate moves from *when a source starts* to *when*",
                 "The decode gate is closed while nobody has a live subscriber.",
-                "gate = camera_sources._ValueGate(initial=\"a\")",
+                'gate = camera_sources._ValueGate(initial="a")',
                 # Ordinary uses of the two nouns.
                 "A design review is scheduled for the next release.",
                 "(review the log before filing anything)",
@@ -1243,7 +1371,7 @@ def detectors(self_name=SELF):
                 # package's own users rather than about its authors.
                 "**visible** rather than plausible, so a reviewer reading the diff sees it",
                 # The modal without the verb: `_GatedSource`, not the process.
-                "see its docstring for why the gate could not simply stay \"start the",
+                'see its docstring for why the gate could not simply stay "start the',
             ],
         ),
         Detector(
@@ -1445,10 +1573,28 @@ DOC_EXT = {".md", ".txt", ".yaml", ".yml"}
 #: ``debian/postinst`` is a shell script; the rest of ``debian/`` and all of
 #: ``apt/reprepro/conf/`` are declarative control files that describe this
 #: package to its own reader.
-CODE_NAMES = {"rules", "postinst", "preinst", "prerm", "postrm", "Dockerfile.dev", "Dockerfile.sim",
-              "Dockerfile.viewer"}
-DOC_NAMES = {"changelog", "control", "copyright", "format", "distributions", "options",
-             "fleetless_bridge", ".gitignore", "LICENSE", "NOTICE"}
+CODE_NAMES = {
+    "rules",
+    "postinst",
+    "preinst",
+    "prerm",
+    "postrm",
+    "Dockerfile.dev",
+    "Dockerfile.sim",
+    "Dockerfile.viewer",
+}
+DOC_NAMES = {
+    "changelog",
+    "control",
+    "copyright",
+    "format",
+    "distributions",
+    "options",
+    "fleetless_bridge",
+    ".gitignore",
+    "LICENSE",
+    "NOTICE",
+}
 
 
 def scope_of(path):
@@ -1612,7 +1758,7 @@ def spliced(text):
     """
     pieces, index, pos = [], [], 0
     for m in SPLICE.finditer(text):
-        pieces.append(text[pos:m.start()])
+        pieces.append(text[pos : m.start()])
         index.extend(range(pos, m.start()))
         if m.group(0).isspace():
             pieces.append(" ")
@@ -1644,7 +1790,7 @@ def hits_in(detector, label, text):
         m = detector.pattern.search(normalise(line, detector.name))
         if m:
             start = max(0, m.start() - 40)
-            found[i] = "{}:{}: ...{}...".format(label, i, line[start:m.start() + 80].strip())
+            found[i] = "{}:{}: ...{}...".format(label, i, line[start : m.start() + 80].strip())
     for joined, starts in blocks:
         for m in detector.pattern.finditer(normalise(joined, detector.name)):
             i = _line_at(starts, m.start())
@@ -1652,7 +1798,7 @@ def hits_in(detector, label, text):
                 continue
             start = max(0, m.start() - 40)
             found[i] = "{}:{}: ...{}... (wrapped)".format(
-                label, i, joined[start:m.start() + 80].strip()
+                label, i, joined[start : m.start() + 80].strip()
             )
     # The spliced view runs over the raw lines AND over the rejoined
     # paragraphs, because the two holes compose: a phrase can be split by a
@@ -1669,7 +1815,7 @@ def hits_in(detector, label, text):
                 continue
             start = max(0, m.start() - 40)
             found[i] = "{}:{}: ...{}... (spliced)".format(
-                label, i, text_out[start:m.start() + 80].strip()
+                label, i, text_out[start : m.start() + 80].strip()
             )
     return [found[i] for i in sorted(found)]
 
@@ -1739,7 +1885,10 @@ def _setup_kwargs(root):
     try:
         os.chdir(str(root))
         source = (root / "setup.py").read_text()
-        exec(compile(source, str(root / "setup.py"), "exec"), {"__name__": "__main__", "__file__": str(root / "setup.py")})
+        exec(
+            compile(source, str(root / "setup.py"), "exec"),
+            {"__name__": "__main__", "__file__": str(root / "setup.py")},
+        )
     finally:
         setuptools.setup = original
         sys.argv = original_argv
@@ -1827,9 +1976,14 @@ def installed_files(root=ROOT):
     for _destination, sources in kwargs.get("data_files", []):
         out.update(sources)
     rules = (root / _packaging_source(root, "debian/rules")).read_text()
-    for match in re.finditer(r"^\t\s*install\s+(?:-\S+\s+|\d+\s+)*(\S+)\s+\S+\s*$", rules, re.MULTILINE):
+    for match in re.finditer(
+        r"^\t\s*install\s+(?:-\S+\s+|\d+\s+)*(\S+)\s+\S+\s*$", rules, re.MULTILINE
+    ):
         out.add(_packaging_source(root, match.group(1)))
-    out.update(_packaging_source(root, f) for f in ("debian/copyright", "debian/changelog", "debian/control"))
+    out.update(
+        _packaging_source(root, f)
+        for f in ("debian/copyright", "debian/changelog", "debian/control")
+    )
     for name in MAINTAINER_SCRIPTS:
         for candidate in ("debian/{}".format(name), "debian/{}.in".format(name)):
             if (root / candidate).is_file():
@@ -1931,8 +2085,15 @@ def _cli():
             print("== {} ({}) ==".format(d.name, len(hits)))
             for h in hits:
                 print("   " + h)
-    print("scanned {} files (tracked {}, installed {}, vendored {}); {} hit(s)".format(
-        len(contents), len(file_set.tracked), len(file_set.installed), len(file_set.vendored), total))
+    print(
+        "scanned {} files (tracked {}, installed {}, vendored {}); {} hit(s)".format(
+            len(contents),
+            len(file_set.tracked),
+            len(file_set.installed),
+            len(file_set.vendored),
+            total,
+        )
+    )
     return 1 if total else 0
 
 

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The entry point: what a supervisor learns from the exit code, and whether
 the bridge stops when the container tells it to."""
+
 import asyncio
 import logging
 import os
@@ -212,7 +213,9 @@ def test_shadowed_numpy_warning_is_none_for_a_system_numpy(monkeypatch):
     monkeypatch.setattr(
         entry.importlib.util,
         "find_spec",
-        lambda name: types.SimpleNamespace(origin="/usr/local/lib/python3.10/dist-packages/numpy/__init__.py"),
+        lambda name: types.SimpleNamespace(
+            origin="/usr/local/lib/python3.10/dist-packages/numpy/__init__.py"
+        ),
     )
     assert entry.shadowed_numpy_warning() is None
 
