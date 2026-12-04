@@ -10,6 +10,7 @@ The gate is kept only by a weak reference: the event loop holds a task
 weakly too, so whatever else holds the waiting task is what keeps it."""
 
 import asyncio
+import gc
 import weakref
 
 import pytest
@@ -194,3 +195,41 @@ def test_a_dispatch_returns_before_its_work_and_the_work_finishes(dispatch):
 
     before, after = asyncio.run(scenario())
     assert (before, after) == (False, True)
+
+
+@pytest.mark.parametrize("dispatch", SITES)
+def test_a_dispatch_whose_work_waits_survives_a_garbage_collection(dispatch):
+    """The loop holds a task only weakly. A dispatched task that nothing else
+    holds, waiting on something that only it holds, is a cycle the collector
+    frees mid-flight: the invoke never reaches the robot, the cancel is never
+    answered. The client keeps each one until it is done."""
+
+    async def scenario():
+        ros = _GatedRos()
+        client = _client(ros)
+        writer = _Writer()
+        done = dispatch(client, ros, writer)
+        await _until_gated(ros)
+        gc.collect()
+        opened = ros.open_gates()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        return opened, done()
+
+    opened, finished = asyncio.run(scenario())
+    assert (opened, finished) == (1, True)
+
+
+@pytest.mark.parametrize("dispatch", SITES)
+def test_a_finished_dispatch_is_not_kept(dispatch):
+    async def scenario():
+        ros = _GatedRos()
+        client = _client(ros)
+        done = dispatch(client, ros, _Writer())
+        await _until_gated(ros)
+        ros.open_gates()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        return done(), len(client._background)
+
+    assert asyncio.run(scenario()) == (True, 0)
