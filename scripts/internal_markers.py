@@ -1592,6 +1592,7 @@ DOC_NAMES = {
     "options",
     "fleetless_bridge",
     ".gitignore",
+    ".git-blame-ignore-revs",
     "LICENSE",
     "NOTICE",
 }
