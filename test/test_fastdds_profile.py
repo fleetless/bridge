@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The opt-in participant profile must be packageable and meet the timing budget."""
 
-from pathlib import Path
+from pathlib import Path  # noqa: I001
 import xml.etree.ElementTree as ET
 
 from fleetless_bridge.ros_runtime import (

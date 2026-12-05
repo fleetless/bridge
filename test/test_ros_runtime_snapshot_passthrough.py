@@ -14,7 +14,7 @@ objects, still doing their work, and the passthrough tests assert a count of
 zero while the tests of the other path assert that the same counters move.
 """
 
-import asyncio
+import asyncio  # noqa: I001
 import queue
 import threading
 import time

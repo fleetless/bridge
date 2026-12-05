@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The wire protocol in isolation: what we send, and how we read what arrives."""
 
-import json
+import json  # noqa: I001
 import pathlib
 import re
 import struct
@@ -19,9 +19,9 @@ from fleetless_bridge.protocol import (
     LOW_BANDWIDTH_DEFAULTS,
     PROTOCOL_VERSION,
     PROTOCOL_VERSIONS,
-    APPLY_ERROR_CODE_FIELD_PATH_INVALID,
+    APPLY_ERROR_CODE_FIELD_PATH_INVALID,  # noqa: F401
     APPLY_ERROR_CODE_UNKNOWN,
-    APPLY_ERROR_CODE_WHOLE_KIND_FAILED,
+    APPLY_ERROR_CODE_WHOLE_KIND_FAILED,  # noqa: F401
     APPLY_ERROR_KIND_DATAPOINT,
     ASSET_FAILURE_KIND_REFUSED,
     ASSET_FAILURE_KIND_UNRESOLVABLE,
@@ -84,9 +84,9 @@ def test_the_protocol_version_comes_from_the_vendored_constants():
             / "contracts_constants.json"
         ).read_text()
     )
-    assert PROTOCOL_VERSION == constants["PROTOCOL_VERSION"]
-    assert PROTOCOL_VERSIONS == constants["PROTOCOL_VERSIONS"]
-    assert LATEST_BRIDGE_VERSION == constants["LATEST_BRIDGE_VERSION"]
+    assert PROTOCOL_VERSION == constants["PROTOCOL_VERSION"]  # noqa: SIM300
+    assert PROTOCOL_VERSIONS == constants["PROTOCOL_VERSIONS"]  # noqa: SIM300
+    assert LATEST_BRIDGE_VERSION == constants["LATEST_BRIDGE_VERSION"]  # noqa: SIM300
 
 
 def test_the_terminal_close_codes_come_from_the_vendored_constants():
@@ -104,8 +104,8 @@ def test_the_terminal_close_codes_come_from_the_vendored_constants():
             / "contracts_constants.json"
         ).read_text()
     )
-    assert CLOSE_CODE_ROBOT_DELETED == constants["CLOSE_ROBOT_DELETED"]
-    assert CLOSE_CODE_TOKEN_ROTATED == constants["CLOSE_TOKEN_ROTATED"]
+    assert CLOSE_CODE_ROBOT_DELETED == constants["CLOSE_ROBOT_DELETED"]  # noqa: SIM300
+    assert CLOSE_CODE_TOKEN_ROTATED == constants["CLOSE_TOKEN_ROTATED"]  # noqa: SIM300
 
 
 def test_no_close_code_literal_is_left_in_the_package():
@@ -2180,7 +2180,7 @@ def test_asset_progress_message_rejects_the_old_bare_string_shape():
         "failed": ["package://pkg/gone.stl"],  # the old flat-string shape
         "state": "finished",
     }
-    with pytest.raises(Exception):
+    with pytest.raises(Exception):  # noqa: B017
         validate_frame("bridge-asset-progress", payload)
 
 

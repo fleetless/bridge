@@ -91,13 +91,13 @@ def _config(version, cameras):
 
 
 async def _handle(ws, live_token, live_room, live_url, captured):
-    print("--- bridge connected ---")
+    print("--- bridge connected ---")  # noqa: T201
 
     hello_raw = await ws.recv()
-    print("<<< hello (raw):", hello_raw)
+    print("<<< hello (raw):", hello_raw)  # noqa: T201
 
     async def send(obj):
-        print(">>> sending {} (raw): {}".format(obj["type"], json.dumps(obj)))
+        print(">>> sending {} (raw): {}".format(obj["type"], json.dumps(obj)))  # noqa: T201
         await ws.send(json.dumps(obj))
 
     await send({"type": "hello_ok", "robot_id": ROBOT_ID})
@@ -122,16 +122,16 @@ async def _handle(ws, live_token, live_room, live_url, captured):
             # from a length-prefixed binary header (hit this directly: it
             # guessed UTF-32 from the 4-byte big-endian length prefix and
             # crashed the handler with 1011).
-            print("<<< (binary snapshot frame, {} bytes, skipped)".format(len(raw)))
+            print("<<< (binary snapshot frame, {} bytes, skipped)".format(len(raw)))  # noqa: T201
             continue
-        print("<<< raw:", raw)
+        print("<<< raw:", raw)  # noqa: T201
         try:
             msg = json.loads(raw)
         except json.JSONDecodeError:
             continue
 
         if msg.get("type") == "config_applied":
-            print("    (config_applied: ok={})".format(msg.get("ok")))
+            print("    (config_applied: ok={})".format(msg.get("ok")))  # noqa: T201
             continue
 
         if msg.get("type") != "camera_state":
@@ -141,7 +141,7 @@ async def _handle(ws, live_token, live_room, live_url, captured):
         slug = msg.get("slug")
 
         if cause == "source" and not any(c["cause"] == "source" for c in captured):
-            print("\n*** CAPTURED cause='source' (scenario A) ***\n")
+            print("\n*** CAPTURED cause='source' (scenario A) ***\n")  # noqa: T201
             captured.append(msg)
 
         # Once bad_mjpeg's background failure has been seen (or after the
@@ -163,16 +163,16 @@ async def _handle(ws, live_token, live_room, live_url, captured):
 
         if cause == "command" and slug == "ros_cam" and msg.get("publishing") and not retargeted:
             retargeted = True
-            print("    ros_cam is genuinely live — retargeting its config now")
+            print("    ros_cam is genuinely live — retargeting its config now")  # noqa: T201
             changed = dict(_BASE_CAMERAS["ros_cam"])
             changed["width"], changed["height"] = 640, 480  # any changed field stops the stream
             await send(_config(2, {"bad_mjpeg": _BASE_CAMERAS["bad_mjpeg"], "ros_cam": changed}))
 
         if cause == "config_change" and not any(c["cause"] == "config_change" for c in captured):
-            print("\n*** CAPTURED cause='config_change' (scenario B) ***\n")
+            print("\n*** CAPTURED cause='config_change' (scenario B) ***\n")  # noqa: T201
             captured.append(msg)
 
-    print("\n=== both scenarios captured — closing ===")
+    print("\n=== both scenarios captured — closing ===")  # noqa: T201
     await ws.close()
 
 
@@ -195,14 +195,14 @@ async def main():
                 done.set()
 
     server = await serve(handler, "127.0.0.1", args.port)
-    print("listening on ws://127.0.0.1:{}/bridge — point a real bridge at it".format(args.port))
+    print("listening on ws://127.0.0.1:{}/bridge — point a real bridge at it".format(args.port))  # noqa: T201
     await done.wait()
     server.close()
     await server.wait_closed()
 
-    print("\n\n========== SUMMARY ==========")
+    print("\n\n========== SUMMARY ==========")  # noqa: T201
     for msg in captured:
-        print("cause={}: {}".format(msg.get("cause"), json.dumps(msg)))
+        print("cause={}: {}".format(msg.get("cause"), json.dumps(msg)))  # noqa: T201
 
 
 if __name__ == "__main__":

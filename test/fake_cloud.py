@@ -11,7 +11,7 @@ A test supplies a *behaviour*: an async function that receives a `Session` per
 connection and scripts what the cloud does on it.
 """
 
-import asyncio
+import asyncio  # noqa: I001
 import itertools
 import json
 import socket
@@ -312,13 +312,13 @@ class Session:
         version: int,
         datapoints: dict,
         *,
-        actions: dict = None,
-        services: dict = None,
-        publishers: dict = None,
-        cameras: dict = None,
-        messages: dict = None,
-        low_bandwidth: dict = None,
-        live: dict = None,
+        actions: dict = None,  # noqa: RUF013
+        services: dict = None,  # noqa: RUF013
+        publishers: dict = None,  # noqa: RUF013
+        cameras: dict = None,  # noqa: RUF013
+        messages: dict = None,  # noqa: RUF013
+        low_bandwidth: dict = None,  # noqa: RUF013
+        live: dict = None,  # noqa: RUF013
     ) -> None:
         # Every section is a slug-keyed mapping and optional, so an omitted
         # section stays omitted rather than empty — the shape a real cloud
@@ -541,7 +541,7 @@ class FakeCloud:
         # library's own close timeout (ten seconds) for a reply nobody sends.
         # A test's teardown must not pay that cost.
         for ws in list(self._open_sockets):
-            try:
+            try:  # noqa: SIM105
                 await asyncio.wait_for(ws.close(), timeout=1.0)
             except asyncio.TimeoutError:
                 pass

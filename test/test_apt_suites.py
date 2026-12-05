@@ -264,11 +264,11 @@ def test_a_package_that_is_not_this_one_at_all_is_refused(publish_env):
 # after deploying successfully. An instrument whose exit code is always 1
 # stops being read.
 
-import contextlib
-import functools
-import http.server
-import socketserver
-import threading
+import contextlib  # noqa: E402
+import functools  # noqa: E402
+import http.server  # noqa: E402
+import socketserver  # noqa: E402
+import threading  # noqa: E402
 
 
 def _write_suite(

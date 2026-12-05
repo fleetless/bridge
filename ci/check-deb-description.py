@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check the Description that dpkg exposes from each built Bridge package."""
 
-import difflib
+import difflib  # noqa: I001
 import pathlib
 import subprocess
 import sys
@@ -24,7 +24,7 @@ NOTICE = """Fleetless is not a safety function. It is not a safety component, a 
 
 Commands may also be executed more than once, and displayed status may be stale. Safety functions, including the response to communication loss, must be implemented independently of Fleetless and validated for the specific robot and its hazards. Human supervision and an emergency stop do not replace the required protective measures. Nothing in this notice excludes our liability under mandatory law.
 
-You are responsible for the safe integration and operation of your robots, as described in section 8 of our [Terms of Service](https://fleetless.dev/terms)."""
+You are responsible for the safe integration and operation of your robots, as described in section 8 of our [Terms of Service](https://fleetless.dev/terms)."""  # noqa: E501
 
 
 def check(path: pathlib.Path) -> None:
@@ -53,7 +53,7 @@ def check(path: pathlib.Path) -> None:
             )
         )
         raise AssertionError(f"{path}: built Debian Description differs:\n{diff}")
-    print(f"{path}: approved Description and P32 present")
+    print(f"{path}: approved Description and P32 present")  # noqa: T201
 
 
 if __name__ == "__main__":

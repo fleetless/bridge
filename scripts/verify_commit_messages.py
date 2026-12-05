@@ -36,7 +36,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from internal_markers import (  # noqa: E402
+from internal_markers import (  # noqa: E402, RUF100
     COMMIT_DETECTOR_FLOOR,
     COMMIT_EXTRA_STANCE,
     ROOT,
@@ -49,7 +49,7 @@ ZERO = "0" * 40
 
 def git(*args):
     return (
-        subprocess.run(["git"] + list(args), cwd=str(ROOT), check=True, stdout=subprocess.PIPE)
+        subprocess.run(["git"] + list(args), cwd=str(ROOT), check=True, stdout=subprocess.PIPE)  # noqa: RUF005
         .stdout.decode()
         .rstrip("\n")
     )
@@ -96,7 +96,7 @@ def default_range():
 def main():
     rng = default_range()
     shas = [s for s in git("rev-list", rng).split("\n") if s]
-    print("== commit messages in {} ({}) ==".format(rng, len(shas)))
+    print("== commit messages in {} ({}) ==".format(rng, len(shas)))  # noqa: T201
 
     # **An empty range is not a clean range, and must not print like one.** On a
     # tag sitting at the tip of the default branch, `origin/main..HEAD` is empty
@@ -104,7 +104,7 @@ def main():
     # were checked. Say which of the two happened; the exit code is still 0,
     # because a range with no commits in it is not a failure.
     if not shas:
-        print(
+        print(  # noqa: T201
             "  no commits in {} -- nothing was checked, and nothing is claimed "
             "about the history".format(rng)
         )
@@ -122,7 +122,7 @@ def main():
     # and `test/test_published_prose.py` asserts the resulting *names* rather
     # than the arithmetic.
     if len(active) < COMMIT_DETECTOR_FLOOR:
-        print(
+        print(  # noqa: T201
             "x only {} detector(s) are active; the filter has stopped matching".format(len(active)),
             file=sys.stderr,
         )
@@ -135,21 +135,21 @@ def main():
             hits.extend(hits_in(d, "{} [{}]".format(sha[:9], d.name), message))
 
     if hits:
-        print(
+        print(  # noqa: T201
             "x {} internal reference(s) in the commit messages of {}:".format(len(hits), rng),
             file=sys.stderr,
         )
         for h in hits:
-            print("    " + h, file=sys.stderr)
-        print("", file=sys.stderr)
-        print("  A commit message is treated as public the moment it is pushed.", file=sys.stderr)
-        print(
+            print("    " + h, file=sys.stderr)  # noqa: T201
+        print("", file=sys.stderr)  # noqa: T201
+        print("  A commit message is treated as public the moment it is pushed.", file=sys.stderr)  # noqa: T201
+        print(  # noqa: T201
             "  Reword the message (git rebase -i / git commit --amend) before pushing.",
             file=sys.stderr,
         )
         return 1
 
-    print("  {} message(s) clean against {} detectors".format(len(shas), len(active)))
+    print("  {} message(s) clean against {} detectors".format(len(shas), len(active)))  # noqa: T201
     return 0
 
 

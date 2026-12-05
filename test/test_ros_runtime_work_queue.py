@@ -21,7 +21,7 @@ The log is read by a handler on the module logger: `caplog` does not see
 this module's records in this test container (see `test_ros_runtime.py`).
 """
 
-import asyncio
+import asyncio  # noqa: I001
 import concurrent.futures
 import contextlib
 import functools
@@ -48,7 +48,7 @@ from fleetless_bridge.ros_runtime import (
 from test_ros_runtime import _dp, run
 
 _LINE = re.compile(
-    r"^work queue: job (?P<kind>\S+) waited (?P<waited>[0-9.]+) s: (?P<cause>H[1-4]) \((?P<reason>.*)\)$"
+    r"^work queue: job (?P<kind>\S+) waited (?P<waited>[0-9.]+) s: (?P<cause>H[1-4]) \((?P<reason>.*)\)$"  # noqa: E501
 )
 
 
@@ -155,7 +155,7 @@ def test_a_lost_wake_up_is_h1_while_the_executor_serves_subscriptions(records):
             await asyncio.get_running_loop().run_in_executor(
                 None, wait_until, lambda: rt._last_subscription_at is not None
             )
-            with _lost_wake_ups(rt):
+            with _lost_wake_ups(rt):  # noqa: SIM117
                 with pytest.raises(_WAIT_TIMEOUT_ERRORS):
                     await rt._submit_async(lambda: ran.append("lost"), timeout=0.5)
             assert ran == []
@@ -179,7 +179,7 @@ def test_a_lost_wake_up_is_h1_while_the_executor_serves_subscriptions(records):
 
 def test_a_lost_wake_up_without_subscriptions_says_so(records):
     async def body(rt):
-        with _lost_wake_ups(rt):
+        with _lost_wake_ups(rt):  # noqa: SIM117
             with pytest.raises(_WAIT_TIMEOUT_ERRORS):
                 await rt._submit_async(lambda: None, timeout=0.3)
 
@@ -251,7 +251,7 @@ def test_a_finished_job_whose_waiter_timed_out_is_h4(records):
 
             return real(executor, wait_then_give_up)
 
-        with mock.patch.object(loop, "run_in_executor", late_waiter):
+        with mock.patch.object(loop, "run_in_executor", late_waiter):  # noqa: SIM117
             with pytest.raises(_WAIT_TIMEOUT_ERRORS):
                 await rt._submit_async(lambda: "done", timeout=0.5)
 
@@ -268,7 +268,7 @@ def test_a_finished_job_whose_waiter_timed_out_is_h4(records):
 
 def test_the_blocking_waiter_of_stop_reports_the_same_way(records):
     async def body(rt):
-        with _lost_wake_ups(rt):
+        with _lost_wake_ups(rt):  # noqa: SIM117
             with pytest.raises(_WAIT_TIMEOUT_ERRORS):
                 rt._submit(lambda: None, timeout=0.3)
 
@@ -367,7 +367,7 @@ def test_the_net_takes_a_job_whose_wake_up_was_lost_within_one_tick(records):
 
 def test_a_job_the_net_took_says_so_when_it_times_out(records):
     async def body(rt):
-        with _lost_wake_ups(rt, net=True):
+        with _lost_wake_ups(rt, net=True):  # noqa: SIM117
             with pytest.raises(_WAIT_TIMEOUT_ERRORS):
                 await rt._submit_async(lambda: time.sleep(2.5), timeout=2.0)
 
@@ -470,7 +470,7 @@ def test_the_kind_is_the_method_a_job_was_written_in_never_its_arguments():
     assert _work_kind(RosRuntime._destroy_all_cameras) == "_destroy_all_cameras"
     assert _work_kind(functools.partial(print, "frt_secret")) == "partial"
     secret = "job-with-a-secret"
-    assert secret not in _work_kind(lambda: print(secret))
+    assert secret not in _work_kind(lambda: print(secret))  # noqa: T201
 
 
 # --- the hourly summary --------------------------------------------------------
@@ -481,7 +481,7 @@ def test_the_summary_names_the_periods_counters_and_starts_again(records):
         assert rt._work_summary_timer.timer_period_ns == int(WORK_SUMMARY_INTERVAL_S * 1e9)
         for _ in range(5):
             await rt._submit_async(lambda: None)
-        with _lost_wake_ups(rt):
+        with _lost_wake_ups(rt):  # noqa: SIM117
             with pytest.raises(_WAIT_TIMEOUT_ERRORS):
                 await rt._submit_async(lambda: None, timeout=0.3)
         await rt._submit_async(rt._log_work_summary)
@@ -491,16 +491,16 @@ def test_the_summary_names_the_periods_counters_and_starts_again(records):
     first, second = records.summaries()
     match = re.fullmatch(
         r"work queue, last \d+ min: (\d+) triggers, (\d+) drains \((\d+) empty\), "
-        r"(\d+) jobs taken \(0 by the safety net\), longest wait to be taken ([0-9.]+) s, stalls H1 1, H2 0, H3 0, H4 0",
+        r"(\d+) jobs taken \(0 by the safety net\), longest wait to be taken ([0-9.]+) s, stalls H1 1, H2 0, H3 0, H4 0",  # noqa: E501
         first,
     )
     assert match, first
-    triggers, drains, empty, taken, longest = match.groups()
+    triggers, drains, empty, taken, longest = match.groups()  # noqa: RUF059
     assert int(triggers) >= 7 and int(taken) >= 7 and int(drains) >= 1
     assert float(longest) >= 0.3  # the lost job waited for the next wake-up
     assert re.fullmatch(
         r"work queue, last 0 min: 1 triggers, 1 drains \(0 empty\), "
-        r"1 jobs taken \(0 by the safety net\), longest wait to be taken [0-9.]+ s, stalls H1 0, H2 0, H3 0, H4 0",
+        r"1 jobs taken \(0 by the safety net\), longest wait to be taken [0-9.]+ s, stalls H1 0, H2 0, H3 0, H4 0",  # noqa: E501
         second,
     ), second
 

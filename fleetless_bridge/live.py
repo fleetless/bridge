@@ -873,7 +873,7 @@ class LivePublisher:
         # tearing down again, so the two cannot interleave inside `pc.close()`.
         teardown, self._teardown_task = self._teardown_task, None
         if teardown is not None:
-            try:
+            try:  # noqa: SIM105
                 await teardown
             except asyncio.CancelledError:
                 pass
@@ -1003,7 +1003,7 @@ class LivePublisher:
                 close()
             except BaseException as exc:  # noqa: BLE001 - reported on the loop, by type name
                 error = exc
-            try:
+            try:  # noqa: SIM105
                 loop.call_soon_threadsafe(settle, error)
             except RuntimeError:
                 pass  # the loop is closed: the wait below ended long ago
@@ -1029,7 +1029,7 @@ class LivePublisher:
         if task is None:
             return
         task.cancel()
-        try:
+        try:  # noqa: SIM105
             await task
         except asyncio.CancelledError:
             pass

@@ -54,7 +54,7 @@ Run via `./run-fake-robot.sh`, or directly in a sourced ROS2 Humble session:
     python3 tools/fake_robot.py
 """
 
-from __future__ import annotations
+from __future__ import annotations  # noqa: I001
 
 import math
 import os

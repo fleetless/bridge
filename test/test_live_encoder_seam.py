@@ -14,7 +14,7 @@ question it answers is whether aiortc 1.3.0, 1.6.0 and 1.14.0 really call
 No GStreamer here and no setting: the encoder is whatever the test hands over.
 """
 
-import asyncio
+import asyncio  # noqa: I001
 import gc
 import logging
 import pathlib
@@ -448,8 +448,8 @@ def test_the_close_wait_outlasts_the_hardware_encoder_s_own_close_of_a_running_f
         + live_encoder.STOP_TIMEOUT_S
         + live_encoder._RECORDED_WAIT_S
     )
-    assert live_encoder.RUNNING_CLOSE_BOUND_S == running
-    assert live.ENCODER_CLOSE_TIMEOUT_S > running
+    assert live_encoder.RUNNING_CLOSE_BOUND_S == running  # noqa: SIM300
+    assert live.ENCODER_CLOSE_TIMEOUT_S > running  # noqa: SIM300
 
 
 def test_a_close_that_does_not_return_is_left_behind_after_the_wait(monkeypatch):

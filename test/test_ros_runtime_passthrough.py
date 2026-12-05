@@ -18,7 +18,7 @@ JPEG is not. Handed to `_on_camera_video` on the executor thread
 and it puts the test in charge of which unit arrives when.
 """
 
-import asyncio
+import asyncio  # noqa: I001
 import pathlib
 import threading
 import time
@@ -35,7 +35,7 @@ import h264_streams as streams
 from helpers import by_slug
 from test_ros_runtime import (
     _FakeLivePublisher,
-    _await_camera_state,
+    _await_camera_state,  # noqa: F401
     _camera_cfg,
     _drain_camera_states,
     _pull_snapshot,
@@ -179,7 +179,7 @@ class _CompressedVideo:
     image does not have and must not need: the same fields, and the one
     class method the bridge reads a message type's fields with."""
 
-    __slots__ = ("timestamp", "frame_id", "data", "format")
+    __slots__ = ("timestamp", "frame_id", "data", "format")  # noqa: RUF023
 
     def __init__(self, data=b"", format="h264"):  # noqa: A002 - the field's name
         self.timestamp = None
@@ -386,7 +386,7 @@ def test_another_camera_type_is_refused_naming_all_three():
 
 
 class _RecordingAdapter:
-    built = []
+    built = []  # noqa: RUF012
 
     def __init__(self, **kwargs):
         self.kwargs = kwargs
@@ -418,10 +418,10 @@ def _rtsp_camera(slug, passthrough_):
 
 def test_an_rtsp_source_with_passthrough_gets_the_passthrough_adapter_and_the_stream():
     class Passthrough(_RecordingAdapter):
-        built = []
+        built = []  # noqa: RUF012
 
     class Decoding(_RecordingAdapter):
-        built = []
+        built = []  # noqa: RUF012
 
     async def body(rt):
         with (
@@ -444,10 +444,10 @@ def test_an_rtsp_source_with_passthrough_gets_the_passthrough_adapter_and_the_st
 
 def test_the_same_url_without_passthrough_still_gets_the_decoding_adapter():
     class Passthrough(_RecordingAdapter):
-        built = []
+        built = []  # noqa: RUF012
 
     class Decoding(_RecordingAdapter):
-        built = []
+        built = []  # noqa: RUF012
 
     async def body(rt):
         with (
@@ -468,10 +468,10 @@ def test_switching_passthrough_on_rebuilds_the_camera():
     change: the old adapter goes, the new one comes, a running stream ends."""
 
     class Passthrough(_RecordingAdapter):
-        built = []
+        built = []  # noqa: RUF012
 
     class Decoding(_RecordingAdapter):
-        built = []
+        built = []  # noqa: RUF012
 
     async def body(rt):
         with (
@@ -871,7 +871,7 @@ def test_a_codec_other_than_h264_is_refused_with_its_sentence(units, compressed_
         refused = await _drain_camera_states(rt)
         keyframe = entry.h264_stream.newest_keyframe()
         # The publisher is switched to H.264: the camera recovers by itself.
-        for index, unit in enumerate(units[:6]):
+        for index, unit in enumerate(units[:6]):  # noqa: B007
             message = compressed_video(data=unit, format="h264")
             await rt._submit_async(lambda message=message: entry.adapter._route_video(message))
         return refused, keyframe, await _drain_camera_states(rt)
@@ -1310,7 +1310,7 @@ def test_a_camera_without_a_keyframe_sends_no_snapshot_and_stays_due(units):
 
 
 def test_fps_still_bounds_how_often_a_snapshot_is_taken(units, monkeypatch):
-    decoders = _counting(monkeypatch, passthrough, "_new_decoder")
+    decoders = _counting(monkeypatch, passthrough, "_new_decoder")  # noqa: F841
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_h264_camera("front", fps=1)]))
@@ -1354,7 +1354,7 @@ def test_a_keyframe_that_does_not_decode_is_logged_and_tried_once(units, monkeyp
 
 
 class _InertPassthroughAdapter(_RecordingAdapter):
-    built = []
+    built = []  # noqa: RUF012
 
 
 async def _rtsp_passthrough_camera(rt, slug="yard"):

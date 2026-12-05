@@ -12,7 +12,7 @@ own process is doing: idle, with its executor busy in a pure-Python callback,
 and with threads that keep its GIL busy.
 """
 
-import asyncio
+import asyncio  # noqa: I001
 import logging
 import os
 import signal
@@ -20,7 +20,7 @@ import threading
 import time
 
 import pytest
-from geometry_msgs.msg import Twist
+from geometry_msgs.msg import Twist  # noqa: F401
 from std_msgs.msg import String
 
 from fleetless_bridge.failsafe import (
@@ -40,7 +40,7 @@ from test_ros_runtime import (
     WITNESS_PROCESS_READY_TIMEOUT_S,
     _publisher_cfg,
     _start_witness_process,
-    _wait_until_matched,
+    _wait_until_matched,  # noqa: F401
     _writer_of,
     run,
     wait_until,
@@ -92,7 +92,7 @@ async def _silences(rt, witness, count, during=None, timeout_ms=TIMEOUT_MS):
         await rt.publish("drive", {"speed": 1.0})
         if during is not None:
             during()
-        wait_until(lambda: len(_rx(witness)) >= before + 2, timeout=5.0)
+        wait_until(lambda: len(_rx(witness)) >= before + 2, timeout=5.0)  # noqa: B023
         await asyncio.sleep(0.05)  # nothing else may follow
         samples = _rx(witness)[before:]
         assert [x for _, x in samples] == [pytest.approx(1.0), pytest.approx(0.0)], samples
@@ -102,7 +102,7 @@ async def _silences(rt, witness, count, during=None, timeout_ms=TIMEOUT_MS):
 
 def _report(name, lateness):
     lateness = sorted(lateness)
-    print(
+    print(  # noqa: T201
         "{}: n={} median={:.2f} max={:.2f} ms".format(
             name, len(lateness), lateness[len(lateness) // 2], lateness[-1]
         )
@@ -304,7 +304,7 @@ def test_arming_a_publisher_of_a_new_message_type_never_delays_another_s_failsaf
             lateness = await _silences(
                 rt, witness, len(FRESH_TYPES), during=arm_next, timeout_ms=timeout_ms
             )
-            for slug, timer in timers:
+            for slug, timer in timers:  # noqa: B007
                 timer.join()
             wait_until(
                 lambda: all(rt._failsafe.subscription_count(slug) >= 0 for slug, _ in timers),
@@ -378,7 +378,7 @@ def test_a_publish_racing_the_deadline_gives_one_failsafe_or_none_never_two():
 
     xs = run(body)
     assert xs.count(1.0) == 30
-    for a, b in zip(xs, xs[1:]):
+    for a, b in zip(xs, xs[1:]):  # noqa: B905, RUF007
         assert not (a == 0.0 and b == 0.0), xs  # never two failsafes for one silence
     assert xs[-1] == 0.0  # the topic never ends on a client's command
 
@@ -663,7 +663,7 @@ def _after_the_runtime(body, samples=2):
     try:
         run(lambda rt: body(rt, witnesses))
         for witness in witnesses:
-            wait_until(lambda: len(_rx(witness)) >= samples, timeout=10.0)
+            wait_until(lambda: len(_rx(witness)) >= samples, timeout=10.0)  # noqa: B023
         time.sleep(0.3)
         return [[x for _, x in _rx(witness)] for witness in witnesses]
     finally:
@@ -931,7 +931,7 @@ def test_a_killed_failsafe_process_is_failed_and_replaced():
                     timeout=WITNESS_PROCESS_READY_TIMEOUT_S,
                 )
                 wait_until(
-                    lambda: _publisher_joined_since(witness, killed_at),
+                    lambda: _publisher_joined_since(witness, killed_at),  # noqa: B023
                     timeout=WITNESS_PROCESS_READY_TIMEOUT_S,
                 )
                 # A kill inside the previous replacement's window: its fires

@@ -247,7 +247,7 @@ def test_the_bridge_protocol_version_still_matches_the_contracts():
         source_file.read_text(),
     )
     assert match is not None, "could not find PROTOCOL_VERSION in the contracts source"
-    assert PROTOCOL_VERSION == int(match.group(1)), (
+    assert PROTOCOL_VERSION == int(match.group(1)), (  # noqa: SIM300
         "bridge PROTOCOL_VERSION ({}) does not match the contracts source's "
         "PROTOCOL_VERSION ({})".format(PROTOCOL_VERSION, match.group(1))
     )

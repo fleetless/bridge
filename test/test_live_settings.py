@@ -111,7 +111,7 @@ def test_the_bounds_are_the_ones_the_config_frame_schema_carries():
 def test_the_settings_are_frozen_and_comparable():
     """`client.py` applies a change only when `!=` says the value moved."""
     assert LiveSettings.resolve({}, {}) == LiveSettings(max_packet_bytes=1200)
-    with pytest.raises(Exception):
+    with pytest.raises(Exception):  # noqa: B017
         LiveSettings.resolve({}, {}).max_packet_bytes = 1  # type: ignore[misc]
 
 
@@ -168,7 +168,7 @@ def test_a_bad_packet_size_and_a_bad_encoder_are_each_refused_by_their_own_sente
 
 
 def test_the_encoder_names_are_read_from_the_vendored_constants_in_their_order():
-    assert ENCODERS == tuple(LIVE_BOUNDS["encoder"]["values"])
+    assert ENCODERS == tuple(LIVE_BOUNDS["encoder"]["values"])  # noqa: SIM300
     assert ENCODERS == ("software", "auto", "nvenc", "vaapi", "v4l2")
     assert LIVE_DEFAULTS["encoder"] in ENCODERS
 

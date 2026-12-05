@@ -300,7 +300,7 @@ def test_both_live_parameters_in_one_set_are_judged_each_by_its_own_rule():
 class _Publisher:
     """What `start_live` builds, recording what it was handed."""
 
-    built = []
+    built = []  # noqa: RUF012
 
     def __init__(self, **kwargs):
         self.kwargs = kwargs

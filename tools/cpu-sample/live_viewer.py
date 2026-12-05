@@ -40,14 +40,14 @@ async def watch(index, url, token, counts, ended):
     @room.on("track_subscribed")
     def on_subscribed(track, publication, participant):
         if track.kind == rtc.TrackKind.KIND_VIDEO:
-            asyncio.ensure_future(consume(track))
+            asyncio.ensure_future(consume(track))  # noqa: RUF006
 
     @room.on("disconnected")
     def on_disconnected(reason):
         ended[index] = str(reason)
 
     await room.connect(url, token)
-    print("viewer: session {} joined room {}".format(index, room.name), flush=True)
+    print("viewer: session {} joined room {}".format(index, room.name), flush=True)  # noqa: T201
     return room
 
 
@@ -57,7 +57,7 @@ async def main(argv=None):
     args = parser.parse_args(argv)
     sessions = int(os.environ.get("LIVE_SESSIONS", "0"))
     if sessions < 1:
-        print("viewer: LIVE_SESSIONS names no session", flush=True)
+        print("viewer: LIVE_SESSIONS names no session", flush=True)  # noqa: T201
         return 2
     counts = {index: 0 for index in range(1, sessions + 1)}
     ended = {}
@@ -71,7 +71,7 @@ async def main(argv=None):
     while True:
         await asyncio.sleep(args.every)
         now = dict(counts)
-        print(
+        print(  # noqa: T201
             "viewer: {:6.0f} s  frames {}{}".format(
                 time.monotonic() - started,
                 " ".join("{}:{}".format(index, now[index] - last[index]) for index in now),

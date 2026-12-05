@@ -158,9 +158,9 @@ exempt file, and none of them is a host name, a person, a path or a document
 the reader cannot open. This paragraph exists because the fixtures went
 synthetic and the comments did not: a reader who meets one of these and takes
 the rule above to cover it would conclude the rule is not followed.
-"""
+"""  # noqa: E501
 
-import ast
+import ast  # noqa: F401
 import fnmatch
 import os
 import pathlib
@@ -449,7 +449,7 @@ class Detector:
     instance is the evidence and the widening is the fix.
     """
 
-    __slots__ = ("name", "stance", "pattern", "must_match", "must_not_match", "case_sensitivity")
+    __slots__ = ("name", "stance", "pattern", "must_match", "must_not_match", "case_sensitivity")  # noqa: RUF023
 
     def __init__(self, name, stance, pattern, must_match, must_not_match, case_sensitivity=None):
         insensitive = bool(pattern.flags & re.IGNORECASE)
@@ -938,7 +938,7 @@ def detectors(self_name=SELF):
             # than a guarantee about the pattern.
             re.compile(
                 r"(?<![A-Za-z0-9])(?:spec |design )?"
-                r"(?:[DRKFN]\d{1,2}[a-e]?(?:[–\-/,] ?[DRKFN]?\d{1,2}[a-e]?)*(?![A-Za-z0-9])(?=[)\s.,;:'\u2019/-]|$)"
+                r"(?:[DRKFN]\d{1,2}[a-e]?(?:[–\-/,] ?[DRKFN]?\d{1,2}[a-e]?)*(?![A-Za-z0-9])(?=[)\s.,;:'\u2019/-]|$)"  # noqa: E501, RUF001
                 r"|[CGM]\d{1,2}[a-e]?(?=[):'\u2019]))"
             ),
             [
@@ -1329,7 +1329,7 @@ def detectors(self_name=SELF):
                 r"(?:findings?|bug|report|requirement|own|fixture|script|run|steps?|review|check)\b"
                 r"|\b(?:found|caught|raised|reported|confirmed|discovered)\s+by\s+(?:a|the)\s+gate\b"
                 r"|\((?:[a-z-]+\s+)?finding\)"
-                r"|\b(?:this|that|a parked|the (?:first|second|third|fourth|next|earlier|later|open|parked))"
+                r"|\b(?:this|that|a parked|the (?:first|second|third|fourth|next|earlier|later|open|parked))"  # noqa: E501
                 r"\s+finding\b",
                 re.IGNORECASE,
             ),
@@ -2023,7 +2023,7 @@ def vendored_files(root=ROOT):
 
 
 class FileSet:
-    __slots__ = ("tracked", "installed", "vendored", "union", "readable", "binary", "missing")
+    __slots__ = ("tracked", "installed", "vendored", "union", "readable", "binary", "missing")  # noqa: RUF023
 
 
 def public_file_set(root=ROOT):
@@ -2060,7 +2060,7 @@ EXEMPT = {
     # an ordinal as a digit on the second half on purpose, to prove a diff
     # notices it -- which this detector's numbering shape mistakes for a
     # coordinate in a plan.
-    ".github/release/release.test.mjs": "a fixture pair whose ordinal-as-digit rewrite reads as a numbered coordinate",
+    ".github/release/release.test.mjs": "a fixture pair whose ordinal-as-digit rewrite reads as a numbered coordinate",  # noqa: E501
 }
 
 
@@ -2083,10 +2083,10 @@ def _cli():
             hits.extend(hits_in(d, f, text))
         total += len(hits)
         if hits:
-            print("== {} ({}) ==".format(d.name, len(hits)))
+            print("== {} ({}) ==".format(d.name, len(hits)))  # noqa: T201
             for h in hits:
-                print("   " + h)
-    print(
+                print("   " + h)  # noqa: T201
+    print(  # noqa: T201
         "scanned {} files (tracked {}, installed {}, vendored {}); {} hit(s)".format(
             len(contents),
             len(file_set.tracked),

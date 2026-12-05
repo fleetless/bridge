@@ -287,7 +287,7 @@ class FailsafeProcess:
                 self._load_results.put((type_name, message_class, None))
             except Exception:  # noqa: BLE001 - reported by the loop, like any arm that failed
                 self._load_results.put((type_name, None, traceback.format_exc()))
-            try:
+            try:  # noqa: SIM105
                 os.write(self._loaded_w, b"l")
             except BlockingIOError:
                 pass  # the pipe is full, so the loop has a wake-up waiting anyway
@@ -377,7 +377,7 @@ class FailsafeProcess:
         # runs: two threads importing the same package for the first time
         # can deadlock in Python's import locks, and the loser raises
         # `_DeadlockError`.
-        from fleetless_bridge import params  # noqa: F401
+        from fleetless_bridge import params  # noqa: F401, I001
         from rosidl_runtime_py.utilities import get_message  # noqa: F401
 
         self._sender.start()
@@ -948,7 +948,7 @@ class FailsafeProcess:
                 active.append(writer.slug)
         for slug, arm in list(self._pending_arms.items()):
             if slug != by_slug and arm[0] == topic and arm[4]:
-                self._pending_arms[slug] = arm[:4] + (False,) + arm[5:]
+                self._pending_arms[slug] = arm[:4] + (False,) + arm[5:]  # noqa: RUF005
                 active.append(slug)
         for slug in removed:
             # With the superseding publish's number: the bridge forgets only

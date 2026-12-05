@@ -13,7 +13,7 @@ Streams are encoded with libx264 in `h264_streams.py`. The clock is injected:
 for one.
 """
 
-import asyncio
+import asyncio  # noqa: I001
 import contextlib
 import logging
 import threading
@@ -226,7 +226,7 @@ def test_a_keyframe_that_carries_one_set_gets_the_other_in_the_order_a_decoder_n
     pictures = streams.decode_all([streams.join(list(unit.nals)) for unit in out])
     expected = streams.decode_all(units)[4:]
     assert len(pictures) == len(expected) == 8
-    assert all(np.array_equal(a, b) for a, b in zip(pictures, expected))
+    assert all(np.array_equal(a, b) for a, b in zip(pictures, expected))  # noqa: B905
     # And so does the snapshot's, from the newest keyframe alone.
     assert np.array_equal(passthrough.decode_keyframe(keyframe.data), streams.decode_all(units)[8])
 
@@ -261,7 +261,8 @@ def test_an_access_unit_delimiter_stays_in_front():
     sps, pps = streams.parameter_sets(units[0])
     aud = b"\x09\xf0"
     with_aud = [
-        streams.join([aud] + streams.split(streams.strip_parameter_sets(unit))) for unit in units
+        streams.join([aud] + streams.split(streams.strip_parameter_sets(unit)))  # noqa: RUF005
+        for unit in units
     ]
 
     async def scenario():
@@ -301,7 +302,7 @@ def test_every_unit_after_the_start_arrives_once_and_in_order():
     forwarded = streams.decode_all([streams.join(list(unit.nals)) for unit in out])
     original = streams.decode_all(units)
     assert len(forwarded) == len(original) == 40
-    assert all(np.array_equal(a, b) for a, b in zip(forwarded, original))
+    assert all(np.array_equal(a, b) for a, b in zip(forwarded, original))  # noqa: B905
 
 
 def test_units_cross_from_a_thread_to_the_loop():
@@ -904,7 +905,7 @@ def test_a_b_frame_refusal_stands_for_ten_seconds_after_the_last_b_frame():
     clean = streams.encode_stream(frames=12, gop=4)
     stream = _stream(clock=clock)
     for index, unit in enumerate(with_b):
-        try:
+        try:  # noqa: SIM105
             stream.push(unit, 10_000 + index)
         except PassthroughRefused:
             pass
@@ -1046,7 +1047,7 @@ def test_a_reset_does_not_forget_a_refusal_that_is_being_held():
     with_b = streams.encode_stream(frames=12, gop=12, bframes=2)
     stream = _stream(clock=clock)
     for index, unit in enumerate(with_b):
-        try:
+        try:  # noqa: SIM105
             stream.push(unit, 10_000 + index)
         except PassthroughRefused:
             pass

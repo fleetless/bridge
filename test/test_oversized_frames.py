@@ -12,7 +12,7 @@ The module-level `log` is monkeypatched rather than read through `caplog`,
 for the reason `test_client_writer.py` records.
 """
 
-import asyncio
+import asyncio  # noqa: I001
 import json
 from collections import deque
 
@@ -323,9 +323,9 @@ def test_the_buffered_log_line_says_buffered_value_and_logs_stay_once_a_minute_p
     guard.dropped("map", 3_000_000, 2)
     assert recording_log.warnings == [
         "Dropped a 3000000-byte buffered value of datapoint 'map': over the "
-        f"{BRIDGE_FRAME_MAX_BYTES}-byte frame limit. Expose one field instead of the whole message.",
+        f"{BRIDGE_FRAME_MAX_BYTES}-byte frame limit. Expose one field instead of the whole message.",  # noqa: E501
         "Dropped a 3000000-byte value of datapoint 'map': over the "
-        f"{BRIDGE_FRAME_MAX_BYTES}-byte frame limit. Expose one field instead of the whole message.",
+        f"{BRIDGE_FRAME_MAX_BYTES}-byte frame limit. Expose one field instead of the whole message.",  # noqa: E501
     ]
     # A fit ends the report window, not the log window: a log is for a person.
     guard.fitted("map")
@@ -706,7 +706,7 @@ async def _run_briefly(writer, seconds=0.3):
     task = asyncio.ensure_future(writer.run())
     await asyncio.sleep(seconds)
     task.cancel()
-    try:
+    try:  # noqa: SIM105
         await task
     except asyncio.CancelledError:
         pass
@@ -735,7 +735,7 @@ def test_the_writer_drops_a_2_mb_type_definitions_frame_and_keeps_the_connection
         await asyncio.sleep(0.2)
         alive = not task.done()
         task.cancel()
-        try:
+        try:  # noqa: SIM105
             await task
         except asyncio.CancelledError:
             pass

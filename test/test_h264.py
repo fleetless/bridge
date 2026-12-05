@@ -6,7 +6,7 @@ so every number asserted below is one an encoder produced, not one typed in.
 No rclpy, no aiortc: `h264.py` imports neither.
 """
 
-import time
+import time  # noqa: I001
 
 import pytest
 

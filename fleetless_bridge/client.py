@@ -55,7 +55,7 @@ samples and backfill simply sit in different tiers, and strict priority
 does the rest.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # noqa: I001
 
 import asyncio
 import concurrent.futures
@@ -103,7 +103,7 @@ from fleetless_bridge.protocol import (
     HelloError,
     HelloOk,
     IntrospectRequest,
-    JobStatusEntry,
+    JobStatusEntry,  # noqa: F401
     Ping,
     TypeRequest,
     bridge_asset_progress_message,
@@ -910,7 +910,7 @@ class PrioritizedWriter:
         succeeds. Same shape as `BridgeClient._close`: the point is to make
         `_converse`'s `recv()` notice the session is over, not to guarantee
         a clean close."""
-        try:
+        try:  # noqa: SIM105
             await self._ws.close()
         except Exception:  # noqa: BLE001 - best-effort, see above
             pass
@@ -2153,7 +2153,7 @@ class BridgeClient:
         self._last_writer = writer
         return writer
 
-    async def _converse(self, ws) -> Optional[StopReason]:
+    async def _converse(self, ws) -> Optional[StopReason]:  # noqa: C901
         """Say hello and serve the connection until it ends.
 
         Nothing in here calls `ws.send()`. Every frame this session emits

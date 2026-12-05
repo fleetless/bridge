@@ -55,7 +55,7 @@ The bridge → cloud direction is built rather than parsed. `graph` and
 shaped like the contracts artifacts (`ros graph` and `type field tree`) — they
 are assembled by `introspection.py`, which is where those shapes are defined
 and kept in step with the schema; this module only frames them onto the wire.
-"""
+"""  # noqa: E501
 
 from __future__ import annotations
 
@@ -190,7 +190,7 @@ ASSET_FAILURE_KIND_UPLOAD_FAILED = "upload_failed"  # the bytes exist; the trans
 # cloud's three. There was a fourth kind, `too_large`, for a per-file
 # ceiling the bridge enforced itself; the store replaced it, and the
 # bridge no longer knows a limit to compare anything against.
-ASSET_FAILURE_KIND_REFUSED = "refused"  # never attempted — the store was full, the file was over the cloud's per-file limit, or a producer-side ceiling
+ASSET_FAILURE_KIND_REFUSED = "refused"  # never attempted — the store was full, the file was over the cloud's per-file limit, or a producer-side ceiling  # noqa: E501
 
 # Which kind of exposure a `config_applied` error belongs to (contracts
 # `applyErrorKind`) — a closed enum, unlike `ApplyError.code` below. Known at
@@ -1544,7 +1544,7 @@ def _parse_link_measurement(payload: object) -> Optional[int]:
     negative reading is not a duration and reads as nothing measured."""
     if not _is_number(payload) or payload < 0:
         return None
-    return int(round(payload))
+    return int(round(payload))  # noqa: RUF046
 
 
 def _parse_message_body(payload: dict, key: str) -> Any:
@@ -2024,7 +2024,7 @@ def _parse_config_section(
     return parsed
 
 
-def parse_cloud_message(raw: object) -> CloudMessage:
+def parse_cloud_message(raw: object) -> CloudMessage:  # noqa: C901
     """Turn a received frame into a message object; never raises."""
     if isinstance(raw, (bytes, bytearray)):
         try:

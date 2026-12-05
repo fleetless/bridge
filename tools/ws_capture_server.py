@@ -75,7 +75,7 @@ async def serve(handler, host: str, port: int) -> Server:
         try:
             await handler(Socket(ws))
         except ConnectionClosed as exc:
-            print("connection ended: {}".format(exc))
+            print("connection ended: {}".format(exc))  # noqa: T201
         return ws
 
     app = web.Application()

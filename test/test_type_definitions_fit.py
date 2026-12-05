@@ -114,5 +114,5 @@ def test_the_client_answers_under_the_budget_and_says_what_it_moved(monkeypatch)
         if r.levelno == logging.WARNING and "type_definitions for request" in r.getMessage()
     ]
     assert warnings == [
-        f"type_definitions for request req-9: 1 definitions moved to unresolved to stay under {budget} bytes: pkg/msg/Huge"
+        f"type_definitions for request req-9: 1 definitions moved to unresolved to stay under {budget} bytes: pkg/msg/Huge"  # noqa: E501
     ]

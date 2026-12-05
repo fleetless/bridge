@@ -257,7 +257,7 @@ def _parse_ice_server(data: bytes) -> IceServer:
     return IceServer(tuple(urls), username, credential)
 
 
-def parse_join(data: bytes) -> Optional[JoinInfo]:
+def parse_join(data: bytes) -> Optional[JoinInfo]:  # noqa: C901
     """The `join` inside a binary `SignalResponse`, or `None` if this frame is
     not one -- which is how `refreshToken`, the second binary frame, is ignored
     without a second code path.
@@ -889,7 +889,7 @@ class SignalClient:
         self._finished = True
         self._cancel_ping()
         closed = SignalClosed(reason)
-        for future in [self._join_future, self._answer_future] + list(self._track_futures.values()):
+        for future in [self._join_future, self._answer_future] + list(self._track_futures.values()):  # noqa: RUF005
             if future is not None and not future.done():
                 future.set_exception(closed)
         if not self._closing:

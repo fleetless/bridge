@@ -593,7 +593,7 @@ def i420_for_gst(picture: "av.VideoFrame") -> bytes:
     begins. The padding is zero and is never shown."""
     strides, offsets, size = gst_i420_layout(picture.width, picture.height)
     packed = np.zeros(size, dtype=np.uint8)
-    for plane, stride, offset in zip(picture.planes, strides, offsets):
+    for plane, stride, offset in zip(picture.planes, strides, offsets):  # noqa: B905
         # libav pads its rows too, to a width of its own choosing.
         rows = np.frombuffer(plane, np.uint8).reshape(-1, abs(plane.line_size))
         packed[offset : offset + stride * plane.height].reshape(plane.height, stride)[
@@ -707,7 +707,7 @@ class Pipeline:
         except BaseException:
             # What is raised is why it did not start; how the remains went
             # away adds nothing to that.
-            try:
+            try:  # noqa: SIM105
                 self.close()
             except Exception:  # noqa: BLE001 - the first failure is the one that is reported
                 pass

@@ -161,7 +161,7 @@ def interleave_unknown_fields(data, path=()):
         out += UNKNOWN_FIELDS[position % len(UNKNOWN_FIELDS)]
         if wire == 2:
             if number in DESCEND.get(path, set()):
-                value = interleave_unknown_fields(value, path + (number,))
+                value = interleave_unknown_fields(value, path + (number,))  # noqa: RUF005
             out += field_bytes(number, value)
         else:
             out += value
@@ -229,4 +229,4 @@ def write_all():
     from the repository root."""
     for name, data in built_fixtures().items():
         store(name, data)
-        print("{}: {} bytes".format(name, len(data)))
+        print("{}: {} bytes".format(name, len(data)))  # noqa: T201

@@ -67,7 +67,7 @@ async def _run_briefly(writer, seconds: float) -> None:
     task = asyncio.ensure_future(writer.run())
     await asyncio.sleep(seconds)
     task.cancel()
-    try:
+    try:  # noqa: SIM105
         await task
     except asyncio.CancelledError:
         pass
@@ -110,7 +110,7 @@ def test_a_ping_during_a_backfill_drain_is_answered_before_the_drain_ends():
         writer.enqueue(0, pong_message(7))  # the line `_converse` runs on a Ping
         await asyncio.sleep(0.7)
         task.cancel()
-        try:
+        try:  # noqa: SIM105
             await task
         except asyncio.CancelledError:
             pass
@@ -476,7 +476,7 @@ def test_a_snapshot_pull_that_times_out_does_not_close_the_session():
         writer.enqueue(0, pong_message(5))
         await asyncio.sleep(0.2)
         task.cancel()
-        try:
+        try:  # noqa: SIM105
             await task
         except asyncio.CancelledError:
             pass
@@ -531,7 +531,7 @@ def test_a_snapshot_pull_stall_is_logged_once_per_streak(monkeypatch):
         task = asyncio.ensure_future(writer.run())
         await asyncio.sleep(2.0)
         task.cancel()
-        try:
+        try:  # noqa: SIM105
             await task
         except asyncio.CancelledError:
             pass

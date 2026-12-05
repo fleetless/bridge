@@ -3,7 +3,7 @@
 
 import asyncio
 
-from fake_cloud import ROBOT_ID, FakeCloud, accepts, pings
+from fake_cloud import ROBOT_ID, FakeCloud, accepts, pings  # noqa: F401
 from helpers import make_client, run_until
 
 

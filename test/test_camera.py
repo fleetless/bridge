@@ -4,11 +4,11 @@ encode, and the single-slot latest-frame handoff snapshot and live both
 read from. No rclpy node or executor needed — as free of ROS runtime as
 sampling.py, just with image messages."""
 
-import time
+import time  # noqa: I001
 import numpy as np
 import pytest
 from cv_bridge import CvBridge
-from sensor_msgs.msg import BatteryState, CompressedImage, Image
+from sensor_msgs.msg import BatteryState, CompressedImage, Image  # noqa: F401
 
 from fleetless_bridge.camera import (
     EncodedFrameHolder,
@@ -118,7 +118,7 @@ def test_encode_snapshot_jpeg_returns_bytes_under_the_limit_for_a_normal_frame()
     frame = _solid_frame(height=48, width=64)
     result = encode_snapshot_jpeg(frame, max_bytes=1_572_864)
     assert result is not None
-    data, width, height = result
+    data, width, height = result  # noqa: RUF059
     assert len(data) <= 1_572_864
 
 
@@ -138,7 +138,7 @@ def test_encode_snapshot_jpeg_never_exceeds_max_bytes_even_under_worst_case_cont
     # quality this module tries, misses a small ceiling — forces the
     # downscale ladder to actually engage.
     frame = _noisy_frame(400, 400)
-    data, width, height = encode_snapshot_jpeg(frame, max_bytes=20_000)
+    data, width, height = encode_snapshot_jpeg(frame, max_bytes=20_000)  # noqa: RUF059
     assert len(data) <= 20_000
 
 

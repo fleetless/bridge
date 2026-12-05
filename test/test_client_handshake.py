@@ -2,7 +2,7 @@
 """The handshake: how the bridge introduces itself and what it does when the
 cloud says no."""
 
-import asyncio
+import asyncio  # noqa: I001
 
 import fleetless_bridge.client as client_module
 from fake_cloud import (

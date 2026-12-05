@@ -14,7 +14,7 @@ distribution's aiortc sends it to a second peer connection. Where the
 question is which chain gets built, a pipeline factory records the answer.
 """
 
-import asyncio
+import asyncio  # noqa: I001
 import json
 import logging
 import pathlib
@@ -523,7 +523,7 @@ def test_a_size_refused_while_the_pipeline_starts_is_that_size_s_problem_too(log
     memory = ChainMemory()
     refused = _stand_in(memory=memory, pipeline_factory=Patient)
     try:
-        payloads, _ = refused.encode(moving_frame(0, width=641, height=480), False)
+        payloads, _ = refused.encode(moving_frame(0, width=641, height=480), False)  # noqa: RUF059
     finally:
         refused.close()
     assert refused.software
@@ -553,11 +553,11 @@ def test_the_first_camera_of_a_process_cannot_switch_the_chain_off_for_the_other
         "import av, numpy\n"
         "from fleetless_bridge.live_encoder import STAND_IN, ChainMemory, HardwareH264Encoder\n"
         "def frame(width, height):\n"
-        "    made = av.VideoFrame.from_ndarray(numpy.full((height, width, 3), 90, numpy.uint8), format='rgb24')\n"
+        "    made = av.VideoFrame.from_ndarray(numpy.full((height, width, 3), 90, numpy.uint8), format='rgb24')\n"  # noqa: E501
         "    made.pts, made.time_base = 0, fractions.Fraction(1, 90000)\n"
         "    return made\n"
         "memory = ChainMemory()\n"
-        "odd = HardwareH264Encoder('nvenc', (STAND_IN,), fps=15, memory=memory, frame_timeout_s=0.5)\n"
+        "odd = HardwareH264Encoder('nvenc', (STAND_IN,), fps=15, memory=memory, frame_timeout_s=0.5)\n"  # noqa: E501
         "odd.encode(frame(641, 480), False)\n"
         "odd.close()\n"
         "print('ODD', sorted(memory.candidates((STAND_IN,), (641, 480))[1].values()))\n"
@@ -1042,7 +1042,7 @@ def test_a_picture_of_another_size_does_not_rebuild_a_chain_whose_pipeline_did_n
             # A third buffer is held inside the element, and nobody waits for it.
             first = wedge.built[0]
             first._src.emit("push-buffer", first._Gst.Buffer.new_wrapped(b"\0" * 115200))
-            assert _soon(lambda: wedge.seen == 3)
+            assert _soon(lambda: wedge.seen == 3)  # noqa: B023
 
             began = time.monotonic()
             payloads, _ = encoder.encode(moving_frame(2, width=160, height=120), False)
@@ -1067,7 +1067,7 @@ def test_a_picture_of_another_size_does_not_rebuild_a_chain_whose_pipeline_did_n
         finally:
             wedge.release.set()
             encoder.close()
-        assert _soon(lambda: wedge.built[0].final_state == "null")
+        assert _soon(lambda: wedge.built[0].final_state == "null")  # noqa: B023
     time.sleep(0.6)  # past the watchers' own wait: none of them says it again
     assert len(_left_behind(logged)) == 5
 
@@ -1082,13 +1082,13 @@ def test_wedged_encoders_do_not_use_up_the_executor_or_hold_the_process_at_exit(
     script = (
         "import asyncio, fractions, sys, time\n"
         "import av, numpy\n"
-        "from fleetless_bridge.live_encoder import STAND_IN, Chain, ChainMemory, HardwareH264Encoder\n"
+        "from fleetless_bridge.live_encoder import STAND_IN, Chain, ChainMemory, HardwareH264Encoder\n"  # noqa: E501
         "fields = {name: getattr(STAND_IN, name) for name in STAND_IN.__dataclass_fields__}\n"
         "fields.update(name='stand-in/wedged', elements=('videoconvert', 'identity', 'x264enc'),\n"
         "              convert='videoconvert ! identity sleep-time=3000000000')\n"
         "wedged = Chain(**fields)\n"
         "def frame(index):\n"
-        "    made = av.VideoFrame.from_ndarray(numpy.zeros((48, 64, 3), numpy.uint8), format='rgb24')\n"
+        "    made = av.VideoFrame.from_ndarray(numpy.zeros((48, 64, 3), numpy.uint8), format='rgb24')\n"  # noqa: E501
         "    made.pts, made.time_base = index * 6000, fractions.Fraction(1, 90000)\n"
         "    return made\n"
         "async def main():\n"
@@ -1241,7 +1241,7 @@ def test_a_load_given_up_on_that_fails_later_is_answered_from_what_it_found(
         live_encoder, "_load_plugins", lambda *args: (started.append(1), real(*args))
     )
     try:
-        with pytest.raises(ChainFailed, match="did not load within 0.2 s"):
+        with pytest.raises(ChainFailed, match="did not load within 0.2 s"):  # noqa: RUF043
             live_encoder.load_factories(late)
     finally:
         release.set()
@@ -1480,7 +1480,7 @@ def test_a_keyframe_asked_for_on_a_frame_that_produced_nothing_is_owed_once():
 
         def encode(self, frame, force_keyframe):
             self.frames += 1
-            self.forced = getattr(self, "forced", []) + [force_keyframe]
+            self.forced = getattr(self, "forced", []) + [force_keyframe]  # noqa: RUF005
             return b"" if self.frames == 3 else _CANNED_UNIT
 
     built = []
@@ -1653,7 +1653,7 @@ def test_the_bounds_are_those_of_bitrate_kbps_in_the_configuration_document():
     bitrate_kbps = camera["properties"]["bitrate_kbps"]
     assert bitrate_kbps["type"] == "integer" and bitrate_kbps["exclusiveMinimum"] == 0
     assert MIN_BITRATE_BPS == 1 * 1000  # the smallest positive integer, in kbps
-    assert MAX_BITRATE_BPS == bitrate_kbps["maximum"] * 1000
+    assert MAX_BITRATE_BPS == bitrate_kbps["maximum"] * 1000  # noqa: SIM300
 
 
 def test_the_log_line_about_a_clamped_budget_knows_this_encoder():

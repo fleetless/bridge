@@ -13,7 +13,7 @@ come out, after aiortc has packetized, depacketized and decoded them, are the
 pictures those units decode to. Bit for bit: nothing was encoded on the way.
 """
 
-import asyncio
+import asyncio  # noqa: I001
 import concurrent.futures
 import logging
 import threading
@@ -114,7 +114,7 @@ def _depacketize(payloads):
 
 def test_recv_returns_one_placeholder_frame_per_unit_in_order(units):
     async def scenario():
-        stream, track, encoder = _pair()
+        stream, track, encoder = _pair()  # noqa: RUF059
         first = await _parked(track)  # attaches the stream
         for index, unit in enumerate(units):
             stream.push(unit, 5_000_000 + index * 40)
@@ -156,9 +156,9 @@ def test_timestamps_never_stand_still_or_go_back():
     units = streams.encode_stream(frames=6, gop=1)
 
     async def scenario():
-        stream, track, encoder = _pair(64, 48)
+        stream, track, encoder = _pair(64, 48)  # noqa: RUF059
         first = await _parked(track)
-        for unit, stamp in zip(units, [1000, 1000, 1001, 990, 990, 1100]):
+        for unit, stamp in zip(units, [1000, 1000, 1001, 990, 990, 1100]):  # noqa: B905
             stream.push(unit, stamp)
         return [(await first).pts] + [(await _recv(track)).pts for _ in units[1:]]
 
@@ -170,7 +170,7 @@ def test_timestamps_never_stand_still_or_go_back():
 
 def test_a_stopped_track_wakes_its_recv_and_lets_go_of_the_stream(units):
     async def scenario():
-        stream, track, encoder = _pair()
+        stream, track, encoder = _pair()  # noqa: RUF059
         waiting = await _parked(track)
         track.stop()
         with pytest.raises(MediaStreamError):
@@ -234,7 +234,7 @@ def test_what_comes_out_of_aiortcs_packetizer_decodes_to_the_source_pictures(uni
 
     expected = streams.decode_all(units)
     assert len(pictures) == len(expected) == 20
-    for index, (picture, original) in enumerate(zip(pictures, expected)):
+    for index, (picture, original) in enumerate(zip(pictures, expected)):  # noqa: B905
         assert np.array_equal(picture, original), "picture {} differs".format(index)
 
 
@@ -245,7 +245,7 @@ def test_no_payload_exceeds_the_packet_size_and_large_units_are_split(units, set
     after the RTP header and its extensions."""
     live.set_max_packet_bytes(setting)
     payload_max = setting - live.RTP_OVERHEAD_BYTES
-    assert aiortc_h264.PACKET_MAX == payload_max
+    assert aiortc_h264.PACKET_MAX == payload_max  # noqa: SIM300
 
     async def scenario():
         stream, track, encoder = _pair()
@@ -499,7 +499,7 @@ def test_a_start_does_not_warn_about_a_keyframe_hook_it_has_no_use_for():
     logger.addHandler(handler)
 
     async def scenario():
-        publisher, connection, signal, events = _passthrough_publisher(_StreamSpy())
+        publisher, connection, signal, events = _passthrough_publisher(_StreamSpy())  # noqa: RUF059
         send_keyframe = connection.sender._send_keyframe
         await publisher.start("wss://media.example", "room-1", "tok-1")
         untouched = connection.sender._send_keyframe == send_keyframe
@@ -544,7 +544,7 @@ def test_the_publisher_takes_no_other_encoder_and_closes_one_it_is_handed(handed
 
     async def scenario():
         stream = _StreamSpy()
-        publisher, connection, signal, events = _passthrough_publisher(stream, encoder=foreign)
+        publisher, connection, signal, events = _passthrough_publisher(stream, encoder=foreign)  # noqa: RUF059
         await publisher.start("wss://media.example", "room-1", "tok-1")
         installed = getattr(connection.sender, SENDER_ENCODER_ATTR)
         await publisher.stop()
@@ -599,7 +599,7 @@ def test_the_publisher_feeds_no_picture_from_any_holder():
 
     async def scenario():
         holder = _HolderThatMustNotBeRead()
-        publisher, connection, signal, events = _passthrough_publisher(_StreamSpy(), holder=holder)
+        publisher, connection, signal, events = _passthrough_publisher(_StreamSpy(), holder=holder)  # noqa: RUF059
         await publisher.start("wss://media.example", "room-1", "tok-1")
         await asyncio.sleep(0.2)  # six feed ticks at 30 fps, if there were a feed
         await publisher.stop()
@@ -611,7 +611,7 @@ def test_the_publisher_feeds_no_picture_from_any_holder():
 def test_a_pause_and_a_resume_reach_the_stream():
     async def scenario():
         stream = _StreamSpy()
-        publisher, connection, signal, events = _passthrough_publisher(stream)
+        publisher, connection, signal, events = _passthrough_publisher(stream)  # noqa: RUF059
         await publisher.start("wss://media.example", "room-1", "tok-1")
         track = connection.added_tracks[0]
         off = {"trackSid": "TR_camera", "subscribedQualities": [{"quality": "HIGH"}]}
@@ -650,7 +650,7 @@ def test_a_resume_asks_the_camera_for_no_held_frame_and_waits_for_none():
 
     async def scenario():
         stream = _StreamSpy()
-        publisher, connection, signal, events = _passthrough_publisher(stream, on_resume=on_resume)
+        publisher, connection, signal, events = _passthrough_publisher(stream, on_resume=on_resume)  # noqa: RUF059
         await publisher.start("wss://media.example", "room-1", "tok-1")
         track = connection.added_tracks[0]
         off = {"trackSid": "TR_camera", "subscribedQualities": [{"quality": "HIGH"}]}
@@ -675,7 +675,7 @@ def test_a_resume_asks_the_camera_for_no_held_frame_and_waits_for_none():
 def test_stopping_the_publisher_releases_the_stream():
     async def scenario():
         stream = _StreamSpy()
-        publisher, connection, signal, events = _passthrough_publisher(stream)
+        publisher, connection, signal, events = _passthrough_publisher(stream)  # noqa: RUF059
         await publisher.start("wss://media.example", "room-1", "tok-1")
         track = connection.added_tracks[0]
         waiting = asyncio.ensure_future(track.recv())  # the sender, between two units

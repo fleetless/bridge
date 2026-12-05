@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """ROS graph snapshots and type field trees, against a real spinning node."""
 
-import time
+import time  # noqa: I001
 
 from example_interfaces.action import Fibonacci
 from conftest import wait_until

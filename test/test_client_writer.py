@@ -61,7 +61,7 @@ async def _run_briefly(writer: PrioritizedWriter, seconds: float = 0.3) -> None:
     task = asyncio.ensure_future(writer.run())
     await asyncio.sleep(seconds)
     task.cancel()
-    try:
+    try:  # noqa: SIM105
         await task
     except asyncio.CancelledError:
         pass
@@ -81,7 +81,7 @@ def test_a_lower_tier_item_enqueued_later_still_goes_first():
         writer.enqueue(0, "pong")
         await asyncio.sleep(0.3)
         task.cancel()
-        try:
+        try:  # noqa: SIM105
             await task
         except asyncio.CancelledError:
             pass
@@ -336,7 +336,7 @@ def test_a_hanging_snapshot_pull_never_delays_a_pong():
         await asyncio.sleep(0.2)
         alive = not task.done()
         task.cancel()
-        try:
+        try:  # noqa: SIM105
             await task
         except asyncio.CancelledError:
             pass

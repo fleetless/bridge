@@ -15,7 +15,7 @@ suite's README notes `caplog` passes unconditionally here, testing
 nothing). If a future change logs `self._config` directly, or embeds the
 token in a URL, this is the test that turns red."""
 
-import asyncio
+import asyncio  # noqa: I001
 
 import fleetless_bridge.client as client_module
 from fake_cloud import FakeCloud, rejects, silent
