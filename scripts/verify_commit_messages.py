@@ -36,7 +36,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from internal_markers import (  # noqa: E402
+from internal_markers import (
     COMMIT_DETECTOR_FLOOR,
     COMMIT_EXTRA_STANCE,
     ROOT,

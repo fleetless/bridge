@@ -53,8 +53,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from fleetless_bridge import live  # noqa: E402
-from fleetless_bridge.camera import LatestFrameHolder  # noqa: E402
+from fleetless_bridge import live
+from fleetless_bridge.camera import LatestFrameHolder
 
 # Without this, `live.py`'s own `log.info("Live publish paused/resumed", ...)`
 # never reaches stdout: the root logger has no handler configured, so a
