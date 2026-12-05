@@ -13,6 +13,12 @@
 #
 # **The container is named and removed by that name.** Nothing here stops,
 # kills or removes a container it did not create.
+#
+# **The toolchain is installed into a bare ros:<distro> on every run**, unless
+# FLEETLESS_DEB_BUILD_IMAGE=1 says the caller has already built
+# fleetless-bridge-deb-<distro> from Dockerfile.package, which carries it. CI does
+# that from its cache (.github/workflows/verify.yml, `package`); without the
+# variable nothing here needs that image, buildx or a cache.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -39,6 +45,34 @@ CODENAME=$(fleetless_distro_field "$DISTRO" codename)
 DOCKER=docker
 docker info >/dev/null 2>&1 || DOCKER="sudo docker"
 
+# The toolchain, read off Dockerfile.package, so that a build in a bare
+# ros:<distro> and a build in that image install the same packages.
+TOOLCHAIN=$(sed -n 's/^ARG DEB_TOOLCHAIN="\(.*\)"$/\1/p' Dockerfile.package)
+if [ -z "$TOOLCHAIN" ]; then
+    echo "build-deb.sh: Dockerfile.package has no ARG DEB_TOOLCHAIN=\"...\" line to read the toolchain from." >&2
+    exit 1
+fi
+
+case "${FLEETLESS_DEB_BUILD_IMAGE:-}" in
+    "") BUILD_IMAGE="ros:$DISTRO" ;;
+    1)
+        BUILD_IMAGE="fleetless-bridge-deb-$DISTRO"
+        # Refused rather than pulled or built here: the caller said it built
+        # this image, and a build that quietly fell back would hide that it
+        # did not.
+        if ! $DOCKER image inspect "$BUILD_IMAGE" >/dev/null 2>&1; then
+            echo "build-deb.sh: FLEETLESS_DEB_BUILD_IMAGE=1, but there is no image $BUILD_IMAGE." >&2
+            echo "build-deb.sh: build it from Dockerfile.package, or unset the variable." >&2
+            exit 1
+        fi
+        ;;
+    *)
+        echo "build-deb.sh: FLEETLESS_DEB_BUILD_IMAGE is '$FLEETLESS_DEB_BUILD_IMAGE'; it is 1 or unset." >&2
+        exit 2
+        ;;
+esac
+echo "build-deb.sh: building in $BUILD_IMAGE" >&2
+
 STAGE="build/deb/$DISTRO"
 CONTAINER="fleetless-bridge-build-$DISTRO"
 
@@ -60,7 +94,8 @@ $DOCKER run --rm --name "$CONTAINER" \
     -v "$PWD/$STAGE":/src -v "$PWD/dist":/dist -w /src \
     -e PYTHONDONTWRITEBYTECODE=1 \
     -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" \
-    "ros:$DISTRO" bash -c '
+    -e "TOOLCHAIN=$TOOLCHAIN" \
+    "$BUILD_IMAGE" bash -c '
         set -e
         # The container runs as root on two mounted host directories, so
         # everything it writes there lands root-owned -- including the build
@@ -69,9 +104,14 @@ $DOCKER run --rm --name "$CONTAINER" \
         # denied"). Chowned back on the way out, on failure as well as on
         # success, because a failed build is exactly when somebody re-runs.
         trap "chown -R $HOST_UID:$HOST_GID /src /dist" EXIT
-        apt-get update
-        apt-get install -y --no-install-recommends \
-            debhelper dh-python python3-all python3-setuptools fakeroot dpkg-dev
+        # Installed unless every package is already there, which is the
+        # case in the image Dockerfile.package builds and not in a bare
+        # ros:<distro>.
+        installed=$(dpkg-query -W -f "\${db:Status-Status}\n" $TOOLCHAIN 2>/dev/null | grep -cx installed || true)
+        if [ "$installed" != "$(echo $TOOLCHAIN | wc -w)" ]; then
+            apt-get update
+            apt-get install -y --no-install-recommends $TOOLCHAIN
+        fi
         dpkg-buildpackage -us -uc -b
         # The parent of /src is /, which is where dpkg-buildpackage puts the
         # artifact. Copied out before the container exits, and chowned back:

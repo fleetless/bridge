@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Build image for the .deb: ros:<distro> plus the toolchain dpkg-buildpackage
+# needs. Optional: build-deb.sh installs the same toolchain into a bare
+# ros:<distro> on every run unless it is told to use this image
+# (FLEETLESS_DEB_BUILD_IMAGE=1), which CI does to skip that install.
+#
+# DEB_TOOLCHAIN is the one list of those packages. build-deb.sh reads it off
+# this line and installs it into a bare ros:<distro>, so both ways of building
+# use the same toolchain, and a change to the list changes this image's cache
+# key.
+#
+# ROS_DISTRO_TAG and not ROS_DISTRO, for the reason Dockerfile.dev gives: the
+# base image sets ROS_DISTRO itself.
+ARG ROS_DISTRO_TAG=humble
+FROM ros:${ROS_DISTRO_TAG}
+
+ARG DEB_TOOLCHAIN="debhelper dh-python python3-all python3-setuptools fakeroot dpkg-dev"
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends $DEB_TOOLCHAIN \
+    && rm -rf /var/lib/apt/lists/*

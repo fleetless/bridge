@@ -1566,13 +1566,12 @@ COMMIT_DETECTOR_FLOOR = len(DETECTOR_NAMES) - len(STANCE) + len(COMMIT_EXTRA_STA
 CODE_EXT = {".py", ".sh", ".json", ".xml", ".cfg", ".toml", ".mjs", ".html"}
 DOC_EXT = {".md", ".txt", ".yaml", ".yml"}
 
-#: Extensionless files, and files whose extension says nothing, classified by
-#: name. Both sets are explicit and ``scope_of`` raises on anything in neither,
-#: so adding a file of a new kind is a decision somebody makes rather than a
-#: file that silently stops being scanned. ``debian/rules`` is a makefile and
-#: ``debian/postinst`` is a shell script; the rest of ``debian/`` and all of
-#: ``apt/reprepro/conf/`` are declarative control files that describe this
-#: package to its own reader.
+#: Extensionless files, and files whose extension says nothing, classified by name. Both sets are
+#: explicit and ``scope_of`` raises on anything in neither, so adding a file of a new kind is a
+#: decision somebody makes rather than a file that silently stops being scanned. ``debian/rules``
+#: is a makefile and ``debian/postinst`` is a shell script; the rest of ``debian/`` and all of
+#: ``apt/reprepro/conf/`` are declarative control files that describe this package to its own
+#: reader.
 CODE_NAMES = {
     "rules",
     "postinst",
@@ -1580,6 +1579,7 @@ CODE_NAMES = {
     "prerm",
     "postrm",
     "Dockerfile.dev",
+    "Dockerfile.package",
     "Dockerfile.sim",
     "Dockerfile.viewer",
 }

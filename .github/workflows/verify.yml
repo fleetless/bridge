@@ -1,5 +1,5 @@
 # The suite on every pull request and every push to main, once per ROS
-# distribution, then the packages.
+# distribution, and the packages beside it.
 #
 # **One job per distribution and shard.** A green Humble run says nothing
 # about Jazzy (run-tests.sh): each distribution has its own image, its own
@@ -20,7 +20,10 @@
 # **The packages on every pull request and every push to main, not only on
 # a release.** ci/package.sh builds all three and installs each from a
 # throwaway repository, so a packaging break is found by the commit that
-# made it rather than by the release after it.
+# made it rather than by the release after it. The `package` job starts
+# beside the parts rather than after them: after them it added its whole
+# five minutes to every run, and `verify` below still fails the run on a
+# red part.
 #
 # release.yml never calls this file. Its release PR triggers this workflow
 # the ordinary way (pull_request) -- the release branch's own push no
@@ -83,6 +86,11 @@ jobs:
   # The parts then run run-tests.sh unchanged: its own `docker build` meets
   # the layers the load just put in the builder's cache and finishes without
   # building anything.
+  #
+  # The same, in a scope of its own, for each distribution's .deb build
+  # image (Dockerfile.package: ros:<distro> and the packaging toolchain), which
+  # the `package` job loads. Its key is the base image's digest and
+  # Dockerfile.package's instructions, toolchain list included.
   image:
     runs-on: ubuntu-latest
     strategy:
@@ -103,6 +111,16 @@ jobs:
           provenance: false
           cache-from: type=gha,scope=test-image-${{ matrix.distro }}-${{ steps.week.outputs.week }}
           cache-to: type=gha,mode=max,ignore-error=true,scope=test-image-${{ matrix.distro }}-${{ steps.week.outputs.week }}
+      - name: the .deb build image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.package
+          build-args: ROS_DISTRO_TAG=${{ matrix.distro }}
+          tags: fleetless-bridge-deb-${{ matrix.distro }}
+          provenance: false
+          cache-from: type=gha,scope=deb-image-${{ matrix.distro }}-${{ steps.week.outputs.week }}
+          cache-to: type=gha,mode=max,ignore-error=true,scope=deb-image-${{ matrix.distro }}-${{ steps.week.outputs.week }}
 
   test:
     runs-on: ubuntu-latest
@@ -189,12 +207,54 @@ jobs:
             exit 1
           fi
 
+  # Builds the three packages in the build images the `image` job keeps in
+  # the cache, instead of installing the toolchain into a bare ros:<distro>
+  # for each. Like the parts, it does not wait for that job: on a miss it
+  # builds the images itself, as slowly as the toolchain install it saves.
+  # One load step per distribution, spelt out, because a job's steps cannot
+  # loop over a list; test_ci_workflows.py holds them against
+  # tools/distros.sh.
+  #
+  # Only the start is cached. The installs that apt/verify-suites.sh proves
+  # still run in a bare ros:<distro>, from a repository built in this job,
+  # and release.yml packages the merged commit without these images.
   package:
-    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: the cache's week
+        id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - name: load the humble build image from the cache, or build it on a miss
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.package
+          build-args: ROS_DISTRO_TAG=humble
+          tags: fleetless-bridge-deb-humble
+          provenance: false
+          cache-from: type=gha,scope=deb-image-humble-${{ steps.week.outputs.week }}
+      - name: load the jazzy build image from the cache, or build it on a miss
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.package
+          build-args: ROS_DISTRO_TAG=jazzy
+          tags: fleetless-bridge-deb-jazzy
+          provenance: false
+          cache-from: type=gha,scope=deb-image-jazzy-${{ steps.week.outputs.week }}
+      - name: load the lyrical build image from the cache, or build it on a miss
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.package
+          build-args: ROS_DISTRO_TAG=lyrical
+          tags: fleetless-bridge-deb-lyrical
+          provenance: false
+          cache-from: type=gha,scope=deb-image-lyrical-${{ steps.week.outputs.week }}
       - run: ./ci/package.sh
+        env:
+          FLEETLESS_DEB_BUILD_IMAGE: "1"
 
   # The release logic's own tests (release.mjs, the shared list every copy
   # must pass, and bridge-version.mjs, the bridge's own). Node, not ROS: the
@@ -252,12 +312,9 @@ jobs:
           # A green suite whose parts miss a file is green about less than
           # the suite.
           [ "$SHARDS" = success ] || { echo "the parts do not add up to the suite" >&2; exit 1; }
-          # `package` skips itself when `test` fails; anything other than
-          # that or success is a packaging break.
-          case "$PACKAGE" in
-            success | skipped) ;;
-            *) echo "the packages did not build" >&2; exit 1 ;;
-          esac
+          # `package` needs nothing else, so it never skips: anything but
+          # success is a packaging break.
+          [ "$PACKAGE" = success ] || { echo "the packages did not build" >&2; exit 1; }
           # `release-logic` needs nothing else, so it never skips: anything
           # but success is the release logic itself, not a knock-on failure.
           [ "$RELEASE_LOGIC" = success ] || { echo "the release logic's own tests did not pass" >&2; exit 1; }
