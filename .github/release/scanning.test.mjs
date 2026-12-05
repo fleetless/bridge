@@ -502,23 +502,23 @@ test('leaks: the allowlist holds for generic-api-key alone; our NetBird rule sta
 // built here at run time, so this file holds none that a scan would find.
 test('leaks: gitleaks with these rules finds UUID-shaped keys and leaves UUID ids alone', { skip: !process.env.SCANNING_GITLEAKS && 'SCANNING_GITLEAKS is not set' }, () => {
   const { dir, commit } = repo()
+  // Config and reports in a directory of this run's own: two runs at once
+  // must not read or delete each other's files.
+  const work = mkdtempSync(join(tmpdir(), 'scanning-gitleaks-'))
   try {
     const u = () => randomUUID()
     const name = (...p) => p.join('_')
+    const conf = join(work, 'gitleaks.toml')
+    writeFileSync(conf, GITLEAKS_CONFIG)
     const findings = (file, text) => {
       commit(file, text, file)
-      const conf = join(dir, '..', `${file}.toml`)
-      const out = join(dir, '..', `${file}.json`)
-      writeFileSync(conf, GITLEAKS_CONFIG)
-      try {
-        const r = spawnSync(process.env.SCANNING_GITLEAKS, gitleaksArgs(dir, '-1 HEAD', conf, out), { cwd: dir, encoding: 'utf8' })
-        assert.ok(r.status === 0 || r.status === 1, r.stdout + r.stderr)
-        assert.doesNotMatch(r.stdout + r.stderr, /\bERR\b/)
-        return existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')).map((f) => f.RuleID).sort() : []
-      } finally {
-        rmSync(conf, { force: true })
-        rmSync(out, { force: true })
-      }
+      const out = join(work, `${file}.json`)
+      const r = spawnSync(process.env.SCANNING_GITLEAKS, gitleaksArgs(dir, '-1 HEAD', conf, out), { cwd: dir, encoding: 'utf8' })
+      assert.ok(r.status === 0 || r.status === 1, r.stdout + r.stderr)
+      assert.doesNotMatch(r.stdout + r.stderr, /\bERR\b/)
+      // gitleaks writes [] when it finds nothing: no report is no answer, never "no findings".
+      assert.ok(existsSync(out), `gitleaks wrote no report for ${file}`)
+      return JSON.parse(readFileSync(out, 'utf8')).map((f) => f.RuleID).sort()
     }
     assert.deepEqual(findings('heroku.env', `${name('HEROKU', 'API', 'KEY')}="${u()}"\n`), ['heroku-api-key'])
     assert.deepEqual(findings('snyk.env', `${name('SNYK', 'TOKEN')}=${u()}\n`), ['snyk-api-token'])
@@ -529,6 +529,7 @@ test('leaks: gitleaks with these rules finds UUID-shaped keys and leaves UUID id
     assert.deepEqual(findings('app.secret', `${name('HEROKU', 'API', 'KEY')}="${u()}"\n`), ['heroku-api-key'], 'a -diff file is read too')
   } finally {
     rmSync(dir, { recursive: true, force: true })
+    rmSync(work, { recursive: true, force: true })
   }
 })
 
