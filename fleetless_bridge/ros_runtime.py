@@ -85,7 +85,6 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections import deque
-from dataclasses import dataclass, field
 from typing import (
     Any,
     Callable,
@@ -94,7 +93,6 @@ from typing import (
     FrozenSet,
     List,
     Mapping,
-    NamedTuple,
     Optional,
     Sequence,
     Set,
@@ -105,8 +103,7 @@ import defusedxml.ElementTree as ElementTree
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from defusedxml import DefusedXmlException
 import rclpy
-from action_msgs.msg import GoalStatus, GoalStatusArray
-from action_msgs.srv import CancelGoal
+from action_msgs.msg import GoalStatus
 from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.action import ActionClient
 from rclpy.executors import SingleThreadedExecutor
@@ -114,12 +111,9 @@ from rclpy.qos import (
     DurabilityPolicy,
     QoSProfile,
     ReliabilityPolicy,
-    qos_profile_action_status_default,
 )
 from rosidl_runtime_py.utilities import get_action, get_message, get_service
-from sensor_msgs.msg import CompressedImage, Image
 from std_msgs.msg import String as StringMsg
-from unique_identifier_msgs.msg import UUID as RosUUID
 
 from fleetless_bridge import (
     camera,
@@ -185,6 +179,46 @@ from fleetless_bridge.protocol import (
     JobStatusEntry,
     snapshot_frame,
 )
+from fleetless_bridge.runtime_assets import (
+    AssetProgress,
+    AssetsAvailable,
+    UploadResult,
+)
+from fleetless_bridge.runtime_cameras import (
+    COMPRESSED_VIDEO_FIELDS as COMPRESSED_VIDEO_FIELDS,
+    COMPRESSED_VIDEO_TYPE,
+    CameraStateUpdate,
+    _CameraEntry,
+    _RosSourceAdapter,
+    _missing_fields as _missing_fields,
+)
+from fleetless_bridge.runtime_entries import (
+    _ActionEntry,
+    _PublisherEntry,
+    _ServiceEntry,
+    _Subscription,
+)
+from fleetless_bridge.runtime_goals import (
+    GoalTracker,
+    _ACTIVE_GOAL_STATUSES as _ACTIVE_GOAL_STATUSES,
+    _RECENTLY_OWN_LIMIT as _RECENTLY_OWN_LIMIT,
+    _ReconciledGoal,
+    _TERMINAL_GOAL_STATUSES as _TERMINAL_GOAL_STATUSES,
+    _answer_from_ros_future,
+    _cancel_return_code as _cancel_return_code,
+    _goal_id_msg,
+    _goal_id_str,
+    _settle_cancel_answer,
+)
+from fleetless_bridge.runtime_queues import (
+    BacklogStore,
+    CameraStateQueue,
+    DEFAULT_SAMPLE_QUEUE_SIZE,
+    SampleQueue,
+)
+from fleetless_bridge.runtime_work import (
+    _WorkJob,
+)
 
 # `field_path_invalid` now has exactly one producer, and it is the datapoint
 # apply pass: `sampling.resolve_field` against a datapoint's `field`. The 3.0
@@ -222,7 +256,6 @@ _WAIT_TIMEOUT_ERRORS = (
     TimeoutError,
 )
 
-DEFAULT_SAMPLE_QUEUE_SIZE = 1000
 
 # How often the shared watchdog tick checks goals, service calls and terminal
 # results while one of them is due (`_watchdog_needed`); there is no tick
@@ -530,189 +563,6 @@ DAE_MAX_INTERNAL_REFERENCES_PER_SYNC = 500
 MESH_MAX_FAILED_PER_SYNC = 400
 
 
-class SampleQueue:
-    """The bounded, drop-oldest handoff from ROS callbacks to the client's
-    send loop. `put_threadsafe` is the only method callable off the event
-    loop thread; everything else assumes the caller already is on it.
-
-    `on_put` is an optional zero-argument callback fired on the event loop
-    thread whenever something lands here — `client.py` points it at its
-    `PrioritizedWriter.wake` so the writer re-scans immediately instead of
-    waiting out its idle tick. A settable attribute rather than a
-    constructor-injected dependency because the writer does not exist yet
-    when `RosRuntime` builds this queue, and deliberately a *callback*
-    rather than an import: nothing in ros_runtime.py knows the writer
-    exists, which is what keeps the ROS side testable without one."""
-
-    def __init__(
-        self,
-        maxsize: int = DEFAULT_SAMPLE_QUEUE_SIZE,
-        on_put: Optional[Callable[[], None]] = None,
-    ) -> None:
-        self._queue: "asyncio.Queue[sampling.Sample]" = asyncio.Queue(maxsize=maxsize)
-        self._dropped = 0
-        self.on_put = on_put
-
-    def put_threadsafe(self, loop: asyncio.AbstractEventLoop, sample: sampling.Sample) -> None:
-        loop.call_soon_threadsafe(self._put_dropping_oldest, sample)
-
-    def _put_dropping_oldest(self, sample: sampling.Sample) -> None:
-        if self._queue.full():
-            try:
-                self._queue.get_nowait()
-            except asyncio.QueueEmpty:  # pragma: no cover - full() just said otherwise
-                pass
-            else:
-                self._dropped += 1
-        self._queue.put_nowait(sample)
-        if self.on_put is not None:
-            self.on_put()
-
-    async def get(self) -> sampling.Sample:
-        return await self._queue.get()
-
-    def try_get(self) -> Optional[sampling.Sample]:
-        """Non-blocking: `None` if nothing is live right now. The outgoing
-        pump uses this to check "is a live sample immediately ready" before
-        ever considering a backfill item — live always wins the race, it is
-        never made to wait its turn behind a backlog."""
-        try:
-            return self._queue.get_nowait()
-        except asyncio.QueueEmpty:
-            return None
-
-    def drain_drop_count(self) -> int:
-        """Read-and-reset — the client calls this once per reconnect, so a
-        long-running drop streak is reported as one number, not a log line
-        per sample."""
-        count, self._dropped = self._dropped, 0
-        return count
-
-
-class CameraStateQueue:
-    """Latest-per-slug handoff for outgoing `bridgeCameraState` updates —
-    except for the ones that answer a command, which are never coalesced.
-
-    Replaces the unbounded `asyncio.Queue` this used to be — the one queue
-    in this package that was a defect rather than a deliberate trade, fixed
-    here by going latest-per-slug.
-    A camera whose source keeps failing and recovering produces a state
-    transition per flap; with the writer busy on a weak link, an unbounded
-    queue grows one entry per flap and then delivers a *replay* of states
-    that stopped being true minutes ago.
-
-    So an unsolicited state is a **level**, and only the latest one per
-    slug is worth queueing: a superseded level has no value once a newer
-    one exists, the same reasoning `camera.LatestFrameHolder` uses one
-    level up the camera pipeline. What that costs, stated rather than
-    implied: an intermediate transition is genuinely lost, not summarized.
-    The cloud's copy converges on the truth as soon as the freshest entry
-    lands, which is what makes that acceptable for a level.
-
-    A state carrying a `request_id` is not a level — it is the **answer to
-    a command** (the pairing rule: the cloud sends `camera_start` /
-    `camera_stop` with a `request_id` and waits for exactly one state
-    echoing it). Coalescing one away leaves an operator's command
-    permanently unanswered, which is not a stale reading the next update
-    corrects; it is a reply that never comes. Found by
-    `test_stop_live_stops_the_publisher_and_reports_publishing_false`,
-    where a start and an immediate stop queued `(front, True, req-1)` and
-    `(front, False, None)` and a pure latest-per-slug rule delivered only
-    the second. So a request-answering update takes its own position in
-    the queue, coalesces nothing and is coalesced by nothing.
-
-    That is exactly the split `JobUpdateQueue` (jobs.py) already makes —
-    terminal updates drop-nothing, non-terminal ones latest-per-job — and
-    this class borrows its structure too: `_order` holds either a
-    request-answering `CameraStateUpdate` directly or a key standing for
-    "the latest unsolicited update of this kind for this slug is in
-    `_pending`" (see `put` for the two kinds). The bound the design asked
-    for is unaffected: a flapping source reports `cause='source'` with
-    `request_id=None` by construction, so the unbounded-growth case is
-    precisely the coalesced one, and the uncoalesced remainder is bounded
-    by how many commands the cloud has outstanding.
-
-    Insertion order is preserved: a coalesced update replaces its
-    predecessor **in place** rather than jumping the queue, so a slug that
-    keeps flapping cannot starve another slug's pending state.
-
-    **Threading.** `put` is event-loop-thread only; anything on the
-    executor thread calls `put_threadsafe(loop, update)` instead, the same
-    split `SampleQueue` and `JobUpdateQueue` already use. This is not
-    stylistic: `put` and `try_get` are multi-statement read-modify-writes
-    over `_order`/`_pending` with no lock, and the interleavings are not
-    theoretical. A `try_get` that pops a slug marker between `put`'s
-    `_order.append(slug)` and its `_pending[slug] = update` raises
-    `KeyError` out of the writer's `try_next`, which the writer answers by
-    closing the socket; two concurrent `put`s that both see "not pending"
-    append two markers for one entry, and the second `_pending.pop` fails
-    the same way. The `on_put` hook is the other half: it ends in
-    `asyncio.Event.set()`, which does not wake the selector when called
-    off the loop thread, so a wake fired from the executor could be lost
-    outright. Marshalling through `call_soon_threadsafe` fixes both at
-    once — every mutation, and every `on_put`, runs on the loop thread.
-
-    `on_put` is the same optional wake hook `SampleQueue` documents.
-
-    **Residual, stated rather than implied.** The bound is real for the
-    case it was built for — a flapping source reports `cause='source'`
-    with `request_id=None`, so its growth is exactly the coalesced case.
-    It does **not** hold against a cloud that loops `camera_start` on a
-    slug this bridge has no camera for: `start_live`'s unknown-slug branch
-    answers every one of those with an uncoalescible `request_id`-bearing
-    state, and nothing here caps that. Deliberate, twice over: suppressing
-    the answer would break the pairing rule (the cloud is waiting for
-    exactly that frame, and a dropped one never comes), and the defence
-    that actually applies lives on the cloud, which enforces that a slug
-    is a granted camera before ever minting a token — this branch
-    is the fallback for a race it lost, not a steady state. Backpressure
-    on inbound frames is deliberately out of scope here; if
-    that changes, this is where it would be felt."""
-
-    def __init__(self, on_put: Optional[Callable[[], None]] = None) -> None:
-        self._order: Deque[Any] = deque()
-        self._pending: Dict[Tuple[str, bool], "CameraStateUpdate"] = {}
-        self.on_put = on_put
-
-    def put_threadsafe(self, loop: asyncio.AbstractEventLoop, update: "CameraStateUpdate") -> None:
-        """The only method callable off the event loop thread — see the
-        class docstring for the two races this closes."""
-        loop.call_soon_threadsafe(self.put, update)
-
-    def put(self, update: "CameraStateUpdate") -> None:
-        if update.request_id is not None:
-            self._order.append(update)
-        else:
-            # Two levels per slug, not one: what the source is doing
-            # (`cause: source`) and what became of publishing (`live_lost`,
-            # `config_change`). The cloud keeps them as two facets of the
-            # camera's health, and only `live_lost` ends its sessions. A
-            # stream that ends because the source turned unusable reports
-            # both in the same moment; one slot for the two would deliver
-            # whichever was queued last and lose the other fact.
-            key = (update.slug, update.cause == CAMERA_STATE_CAUSE_SOURCE)
-            if key not in self._pending:
-                self._order.append(key)
-            # Otherwise coalesced, not queued: the position this level
-            # already holds is kept, only the payload it resolves to is
-            # replaced.
-            self._pending[key] = update
-        if self.on_put is not None:
-            self.on_put()
-
-    def try_get(self) -> Optional["CameraStateUpdate"]:
-        """Non-blocking: `None` when nothing is pending. The only accessor
-        — there is no awaitable `get()`, because the one consumer is the
-        writer's tier scan, which must never block on one source while a
-        higher tier waits."""
-        if not self._order:
-            return None
-        item = self._order.popleft()
-        if isinstance(item, tuple):
-            return self._pending.pop(item)
-        return item
-
-
 def _backlog_depth(retention: RetentionConfig) -> int:
     """How many samples this datapoint's disconnect buffer may hold.
 
@@ -725,184 +575,6 @@ def _backlog_depth(retention: RetentionConfig) -> int:
     contracts bounds a written `max_buffer_values` at `1..100_000`, so `0`
     here always means "absent", never "the developer asked for none"."""
     return retention.max_buffer_values or 0
-
-
-class BacklogStore:
-    """Per-slug, bounded, drop-oldest backlog for datapoints configured with
-    `retention.enabled` — filled while disconnected, and while connected for
-    a sample low-bandwidth mode's ceiling held back (the
-    subscription callback checks `buffer_enabled` and `RosRuntime._connected`
-    before ever pushing here; an unbuffered datapoint never reaches this
-    class at all, which is what makes its "gap" honest rather than merely
-    unlucky). Drained once reconnected by the prioritized writer's tier-4
-    source, which only gets a turn when every higher tier is empty — the
-    50 ms floor between backfill sends that used to pace this is retired,
-    because strict tier order does its job structurally (see
-    `client.py`'s `_TIER_BACKFILL`). This class only holds the backlog and
-    answers "is there anything"; it does not know or care about send
-    ordering or connection state itself.
-
-    A `Lock` guards every method: `configure`/`push` run on the executor
-    thread (from config-apply and the subscription callback), `pop_any`/
-    `has_pending` run on the asyncio side (the outgoing pump) — the same
-    cross-thread shape `JobManager` has, for the same reason."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._backlogs: Dict[str, Deque[sampling.Sample]] = {}
-        self._enabled: Dict[str, bool] = {}
-        self._max_values: Dict[str, int] = {}
-
-    def configure(self, slug: str, enabled: bool, max_values: int) -> None:
-        """Called whenever a datapoint's config is (re)applied. Shrinking
-        `max_values` below what is already buffered drops the oldest
-        overflow immediately, the same rule `push` uses one at a time.
-
-        **Switching `enabled` off empties the slug's backlog at once.** The
-        same switch tells the cloud to stop storing the datapoint, so every
-        sample still held here would be backfilled over the link, often a
-        phone's, only to be thrown away on arrival. Switching it back on
-        starts from empty."""
-        with self._lock:
-            self._enabled[slug] = enabled
-            self._max_values[slug] = max_values
-            backlog = self._backlogs.setdefault(slug, deque())
-            if not enabled:
-                backlog.clear()
-            while len(backlog) > max_values:
-                backlog.popleft()
-
-    def remove(self, slug: str) -> None:
-        with self._lock:
-            self._backlogs.pop(slug, None)
-            self._enabled.pop(slug, None)
-            self._max_values.pop(slug, None)
-
-    def push(self, slug: str, sample: sampling.Sample) -> None:
-        with self._lock:
-            if not self._enabled.get(slug, False):
-                return  # unbuffered — the caller should not even reach here, but be sure
-            max_values = self._max_values.get(slug, 0)
-            if max_values <= 0:
-                return
-            backlog = self._backlogs.setdefault(slug, deque())
-            if len(backlog) >= max_values:
-                backlog.popleft()
-            backlog.append(sample)
-
-    def has_pending(self) -> bool:
-        with self._lock:
-            return any(self._backlogs.values())
-
-    def pop_any(self) -> Optional[sampling.Sample]:
-        """One sample from the first non-empty per-slug backlog. No
-        ordering guarantee *across* slugs is promised (nothing promises an
-        interleaving order between datapoints) — only within one
-        slug's own backlog, which is FIFO by construction."""
-        with self._lock:
-            for backlog in self._backlogs.values():
-                if backlog:
-                    return backlog.popleft()
-            return None
-
-
-@dataclass
-class _Subscription:
-    topic: str
-    type_name: str
-    message_class: type
-    field: Optional[str]
-    field_type_str: str
-    scale: Optional[float]
-    offset: Optional[float]
-    rate: sampling.RatePolicy
-    buffer_enabled: bool = False
-    #: What `rate_throttle_hz` asked for, kept alongside the policy built from
-    #: it: low-bandwidth mode has to compare the configured rate against its
-    #: own ceiling, and a `RatePolicy` does not say what rate it holds.
-    configured_hz: Optional[float] = None
-    #: `low_bandwidth: keep` — this datapoint is exempt from the mode's cap.
-    keep: bool = False
-    #: The mode's ceiling for this slug while it bites, else `None`. Held
-    #: beside `rate` rather than overwriting it, so leaving the mode restores
-    #: the configured rate with one assignment and no rebuild — but the two
-    #: are never chained; see `_on_message`.
-    cap: Optional[sampling.RatePolicy] = None
-    handle: object = None  # the rclpy Subscription, set once created
-
-
-# Every entry that builds a message carries two things the 3.0 format
-# introduced: `message`, the template the developer wrote, and
-# `shared_messages`, the `messages:` map a `message: ${name}` reference
-# resolves against. The map is config-wide rather than per-entry, but it is
-# stored per entry and refreshed on every apply so that an entry is complete on
-# its own: `_invoke_action` and `_publish` run long after the apply that
-# configured them, and a single
-# runtime-level copy would have to be kept in step by five apply passes
-# instead of by the three that actually build messages.
-
-# The three ROS 2 action-goal statuses (action_msgs/msg/GoalStatus) that mean
-# "still going" — the same set `_check_action_server_liveness` already
-# walked via `_active_goals` before, now what `GoalTracker.active_goal_ids`
-# filters on for own and external goals alike.
-_ACTIVE_GOAL_STATUSES = frozenset(
-    {GoalStatus.STATUS_ACCEPTED, GoalStatus.STATUS_EXECUTING, GoalStatus.STATUS_CANCELING}
-)
-_TERMINAL_GOAL_STATUSES = frozenset(
-    {GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_CANCELED}
-)
-
-
-def _goal_id_str(goal_id_msg) -> str:
-    """A `unique_identifier_msgs/UUID` (16 raw bytes, as carried by every
-    action status/feedback/result/cancel message) as the string every other
-    goal id in this file is spelled — the ordinary `str(uuid.UUID(...))`
-    formatting, so a goal id round-trips identically whether it came from
-    this process's own `uuid.uuid4()` or from the wire."""
-    return str(uuid.UUID(bytes=bytes(goal_id_msg.uuid)))
-
-
-def _goal_id_msg(goal_id: str) -> RosUUID:
-    return RosUUID(uuid=list(uuid.UUID(goal_id).bytes))
-
-
-def _cancel_return_code(response, goal_id: str) -> int:
-    """The `CancelGoal` return code a response means for `goal_id`.
-
-    rclpy's `ActionServer` answers a cancel its `cancel_callback` refused
-    with `ERROR_NONE` and the goal left out of `goals_canceling`; rclcpp
-    says `ERROR_REJECTED`. Both mean the server refused, and the cloud has
-    to hear a refusal (`cancel_rejected`), not a success, so the first is
-    read as the second."""
-    code = int(response.return_code)
-    if code == CancelGoal.Response.ERROR_NONE and not any(
-        _goal_id_str(info.goal_id) == goal_id for info in response.goals_canceling
-    ):
-        return int(CancelGoal.Response.ERROR_REJECTED)
-    return code
-
-
-def _settle_cancel_answer(answer: "concurrent.futures.Future", code: Optional[int]) -> None:
-    """Sets a cancel answer once; a second setter (or one after the
-    asyncio side gave up waiting) is a no-op, never an error on the
-    executor thread."""
-    if answer.done():
-        return
-    try:  # noqa: SIM105
-        answer.set_result(code)
-    except concurrent.futures.InvalidStateError:
-        pass
-
-
-def _answer_from_ros_future(answer: "concurrent.futures.Future", ros_future, goal_id: str) -> None:
-    """Done callback of a `CancelGoal` call: its return code for
-    `goal_id`, or `None` when the call itself failed."""
-    try:
-        code: Optional[int] = _cancel_return_code(ros_future.result(), goal_id)
-    except Exception:  # noqa: BLE001 - reported as no answer, not raised on the executor
-        log.warning("The cancel request for goal %s failed", goal_id, exc_info=True)
-        code = None
-    _settle_cancel_answer(answer, code)
 
 
 # A fixed, never-changing namespace UUID, local to the bridge — generated
@@ -926,389 +598,6 @@ def external_job_id(robot_id: str, slug: str, goal_id: str) -> str:
     return str(uuid.uuid5(EXTERNAL_JOB_NAMESPACE, "{}|{}|{}".format(robot_id, slug, goal_id)))
 
 
-# How many just-forgotten own goal ids a `GoalTracker` remembers at most
-# (`GoalTracker._recently_own`). Far above the goals one action runs at
-# once; only a flood of goals that never reached a server comes near it.
-_RECENTLY_OWN_LIMIT = 256
-
-
-class GoalTracker:
-    """Tracks every goal active on one published action — Fleetless's own
-    and anyone else's alike — through the action's five low-level
-    ROS 2 interfaces (`send_goal`, `status`, `feedback`, `get_result`,
-    `cancel_goal`), keyed by goal id rather than by whatever rclpy's own
-    `ActionClient` happens to hand back, since that only ever knows about
-    goals *this* client itself sent.
-
-    Sending a goal still goes through the ordinary, public `ActionClient`
-    (`RosRuntime._invoke_action` keeps doing that, and now also passes it
-    a bridge-chosen `goal_uuid` instead of taking rclpy's random one, so
-    the tracker can be told the goal's id *before* the goal is even sent —
-    see B3's persisted mapping). What this tracker adds is the other four
-    interfaces, subscribed to and called directly by their fixed
-    `rcl_action` wire names (`<action>/_action/status` etc., stable across
-    every rclpy internal that builds `ActionClient` itself the same way),
-    so a goal nobody here sent — accepted by the same action server,
-    discovered on the shared `status` topic — is enumerated, fed feedback,
-    resulted and cancelled the exact same way an own goal is.
-    `register_own_goal`/`forget_own_goal` are how `_invoke_action`'s
-    existing send path tells this tracker which goal ids are its own, so
-    the discovery loop (B2) does not mistake them for someone else's."""
-
-    def __init__(
-        self,
-        node,
-        action_class: type,
-        ros_name: str,
-        on_terminal_status: Optional[Callable[[str, float], None]] = None,
-        on_status: Optional[Callable[[], None]] = None,
-    ) -> None:
-        self._action_class = action_class
-        self._ros_name = ros_name
-        # goal_id (str) -> action_msgs.msg.GoalStatus.status (int), for
-        # every goal `_action/status` has ever named, including one that
-        # already ended — `active_goal_ids()` is the live filter over this.
-        self._status: Dict[str, int] = {}
-        # goal_id (str) -> the action's own Feedback message, latest only,
-        # for goals the latest status snapshot names active (`_on_status`) —
-        # `_emit_job_heartbeats` reads this for both own and external goals
-        # alike; there is no separate, own-goal-only feedback path any
-        # more — own and external goals go through the same code.
-        self._feedback: Dict[str, Any] = {}
-        # goal_id (str) -> the Fleetless job_id that sent it — the only
-        # thing that tells an own goal apart from an external one once both
-        # are enumerated by this same tracker.
-        self._own_job_ids: Dict[str, str] = {}
-        # First terminal status seen for an own goal. A later snapshot may
-        # omit that goal, but its result can still be outstanding.
-        self._terminal_seen_at: Dict[str, float] = {}
-        self._on_terminal_status = on_terminal_status
-        # Told after every status snapshot, so a goal nobody here sent makes
-        # the watchdog tick exist (`RosRuntime._arm_watchdog`).
-        self._on_status_seen = on_status
-        # Goal ids `forget_own_goal` just dropped, until a status snapshot
-        # names the goal ended or no longer names it — see there. A dict
-        # used as an ordered set, capped at `_RECENTLY_OWN_LIMIT` (oldest
-        # out): a goal that never reached the server (rejected, never
-        # sent) is never named by any snapshot, so nothing else would
-        # ever drop it.
-        self._recently_own: Dict[str, None] = {}
-        self._status_sub = node.create_subscription(
-            action_class.Impl.GoalStatusMessage,
-            ros_name + "/_action/status",
-            self._on_status,
-            qos_profile_action_status_default,
-        )
-        self._feedback_sub = node.create_subscription(
-            action_class.Impl.FeedbackMessage,
-            ros_name + "/_action/feedback",
-            self._on_feedback,
-            10,
-        )
-        self._cancel_client = node.create_client(
-            action_class.Impl.CancelGoalService,
-            ros_name + "/_action/cancel_goal",
-        )
-        self._result_client = node.create_client(
-            action_class.Impl.GetResultService,
-            ros_name + "/_action/get_result",
-        )
-
-    def destroy(self, node) -> None:
-        node.destroy_subscription(self._status_sub)
-        node.destroy_subscription(self._feedback_sub)
-        node.destroy_client(self._cancel_client)
-        node.destroy_client(self._result_client)
-
-    def _on_status(self, msg: GoalStatusArray) -> None:
-        # Replaces wholesale, not merged — `GoalStatusArray` is the action
-        # server's full current snapshot each time it publishes, not a
-        # delta, and the server itself eventually stops naming a goal once
-        # it ages out of its own registry (`result_timeout`). Merging
-        # would let a goal that fell out of a later snapshot for that
-        # reason keep reading "active" here forever.
-        self._status = {
-            _goal_id_str(entry.goal_info.goal_id): entry.status for entry in msg.status_list
-        }
-        now = time.monotonic()
-        for goal_id, status in self._status.items():
-            if (
-                goal_id in self._own_job_ids
-                and status in _TERMINAL_GOAL_STATUSES
-                and goal_id not in self._terminal_seen_at
-            ):
-                self._terminal_seen_at[goal_id] = now
-                if self._on_terminal_status is not None:
-                    self._on_terminal_status(self._own_job_ids[goal_id], time.time())
-        # Feedback is kept only for goals this snapshot names active:
-        # `_feedback` is keyed by every goal id the feedback topic ever
-        # named, external goals included, and nothing else ever forgets
-        # one — on a busy action it would grow for the life of the
-        # process. A goal's feedback arriving before the first snapshot
-        # naming it survives until the next snapshot, which names it.
-        active = {g for g, status in self._status.items() if status in _ACTIVE_GOAL_STATUSES}
-        for goal_id in [g for g in self._feedback if g not in active]:
-            del self._feedback[goal_id]
-        for goal_id in [g for g in self._recently_own if g not in active]:
-            del self._recently_own[goal_id]
-        if self._on_status_seen is not None:
-            self._on_status_seen()
-
-    def _on_feedback(self, msg) -> None:
-        self._feedback[_goal_id_str(msg.goal_id)] = msg.feedback
-
-    def register_own_goal(self, goal_id: str, job_id: str) -> None:
-        self._own_job_ids[goal_id] = job_id
-
-    def forget_own_goal(self, goal_id: str) -> None:
-        """Called once *any* job for this goal id is settled (any terminal
-        state) — `RosRuntime._forget_goal_mapping` calls it uniformly
-        for an own job and an external one alike, since both share the
-        same `_job_goal_ids` map from protocol 5 on. Drops the goal from
-        every part of this tracker's state, including `_status`: the
-        genuine outcome (`_on_action_result`'s result future, an external
-        goal's own terminal status, or a config-change settlement) is
-        known and told to the cloud *before* this runs, and the
-        `_action/status` topic's own transition to a terminal status is a
-        second, independent, unsynchronised event — without this, a
-        heartbeat tick landing in that narrow gap would still find the
-        goal id `ACCEPTED`/`EXECUTING` here, now unattributed, and mint it
-        a spurious second job for something that already ended.
-
-        The same gap exists one snapshot later: a snapshot the server
-        published just before the goal ended can arrive just after this,
-        still naming the goal active. So the goal id is remembered as
-        *recently own* until a snapshot names it ended or stops naming
-        it; until then `external_goal_ids()` leaves it out, and the
-        discovery tick does not mint it a job.
-
-        The one case this *should* surface as external rather than drop
-        silently — a config change that stops tracking an own goal the
-        real action server is still genuinely running — still does: the
-        config change destroys this tracker, and the new one's first
-        status update names the goal, which the discovery loop picks up
-        fresh, honestly unattributed."""
-        if self._own_job_ids.pop(goal_id, None) is not None:
-            self._recently_own[goal_id] = None
-            while len(self._recently_own) > _RECENTLY_OWN_LIMIT:
-                del self._recently_own[next(iter(self._recently_own))]
-        self._feedback.pop(goal_id, None)
-        self._status.pop(goal_id, None)
-        self._terminal_seen_at.pop(goal_id, None)
-
-    def job_id_for(self, goal_id: str) -> Optional[str]:
-        return self._own_job_ids.get(goal_id)
-
-    def is_own(self, goal_id: str) -> bool:
-        return goal_id in self._own_job_ids
-
-    def terminal_seen_at(self, goal_id: str) -> Optional[float]:
-        """When this process first saw `goal_id` end, or `None`. A restarted
-        process starts empty: the time a previous one saw it end is evidence
-        that it ended, not a clock (`RosRuntime._check_reconciled_goals`)."""
-        return self._terminal_seen_at.get(goal_id)
-
-    def active_goal_ids(self) -> Set[str]:
-        """Every goal `_action/status` currently names
-        `ACCEPTED`/`EXECUTING`/`CANCELING` — own and external alike."""
-        return {g for g, status in self._status.items() if status in _ACTIVE_GOAL_STATUSES}
-
-    def external_goal_ids(self) -> Set[str]:
-        """The active goals this tracker cannot attribute to an own job —
-        what the discovery tick reports as external jobs, and what a
-        cancel for a job the bridge does not hold falls back to. An own
-        goal just settled and forgotten is not one of them while a late
-        snapshot may still name it active (`forget_own_goal`)."""
-        return {
-            g
-            for g in self.active_goal_ids()
-            if g not in self._own_job_ids and g not in self._recently_own
-        }
-
-    def feedback_for(self, goal_id: str) -> Any:
-        return self._feedback.get(goal_id)
-
-    def status_of(self, goal_id: str) -> Optional[int]:
-        """The `action_msgs.msg.GoalStatus` value `_action/status` last
-        reported for `goal_id`, or `None` if it has never been named at
-        all. Read by the heartbeat to settle an external goal that just
-        dropped out of `active_goal_ids()` — the terminal status the
-        server itself reported, not a guess."""
-        return self._status.get(goal_id)
-
-    def cancel(self, goal_id: str) -> "concurrent.futures.Future":
-        """Cancel by goal id, via the raw `cancel_goal`
-        service — the one cancel path that works identically for an own
-        goal (which also has a `ClientGoalHandle` reachable through
-        `_active_goals`) and an external one (which has no handle at all,
-        only this). No `service_is_ready()` gate, matching rclpy's own
-        `ClientGoalHandle.cancel_goal_async()`: the request is handed to
-        the middleware regardless, the same way `call_async` always does —
-        gating on readiness here would silently drop a cancel issued in
-        the ordinary, narrow window right after a goal (own or just
-        discovered) becomes active, before this client's own service
-        entity has finished matching.
-
-        Returns a future for the server's return code
-        (`_cancel_return_code`), set on the executor thread when the answer
-        arrives; nothing bounds it here — `RosRuntime.cancel_job` does."""
-        request = CancelGoal.Request()
-        request.goal_info.goal_id = _goal_id_msg(goal_id)
-        answer: "concurrent.futures.Future" = concurrent.futures.Future()
-        ros_future = self._cancel_client.call_async(request)
-        ros_future.add_done_callback(
-            lambda fut, goal_id=goal_id: _answer_from_ros_future(answer, fut, goal_id)
-        )
-        return answer
-
-    def cancel_service_ready(self) -> bool:
-        """Whether the `cancel_goal` service is matched. `cancel` does not
-        gate on it (see there); `RosRuntime._cancel_job` reads it only once
-        the liveness check already holds the server gone."""
-        return self._cancel_client.service_is_ready()
-
-    def result_service_ready(self) -> bool:
-        """Whether the `get_result` service is matched — `request_result`
-        must not be called before: unlike `cancel`'s fire-and-forget send,
-        a `get_result` request (plain request/response, not the status
-        topic's transient-local durability) sent before the server-side
-        endpoint has matched this brand-new client is genuinely dropped,
-        and a freshly-restarted process always has a brand-new client.
-        `RosRuntime._check_reconciled_goals` polls this on its watchdog
-        tick rather than blocking the executor thread in
-        `wait_for_service`."""
-        return self._result_client.service_is_ready()
-
-    def request_result(self, goal_id: str, callback: Callable[[Any], None]) -> None:
-        """Fetches a goal's result by id — the startup reconciliation
-        path, for a persisted goal (still running, or ended while this
-        process was down). `callback` receives the `rclpy.Future`, the
-        same shape `add_done_callback` always hands one. Only once
-        `result_service_ready()`."""
-        request = self._action_class.Impl.GetResultService.Request()
-        request.goal_id = _goal_id_msg(goal_id)
-        future = self._result_client.call_async(request)
-        future.add_done_callback(callback)
-
-
-@dataclass
-class _ActionEntry:
-    ros_name: str
-    type_name: str
-    action_class: type
-    # `{}` is an empty Goal, and it is the only spelling of one: the parser
-    # normalises an absent `message` to `{}`, so None must not be reachable
-    # here either — two spellings of "nothing to send" is one too many.
-    message: object = field(default_factory=dict)
-    parameters: dict = field(default_factory=dict)
-    shared_messages: dict = field(default_factory=dict)
-    client: object = None  # the rclpy ActionClient, set once created
-    tracker: Optional[GoalTracker] = None
-    # `_check_action_server_liveness`'s debounce state, one per *action*
-    # rather than one per goal: `server_is_ready()` is a fact about
-    # the action/client pair, not about any one goal on it, and an action
-    # can now hold several concurrent active goals (own and/or external)
-    # at once, all of which stop being discoverable together the moment
-    # the server itself goes. See that method for how these four are used.
-    liveness_since: Optional[float] = None
-    liveness_confirmed_ready: bool = False
-    liveness_first_tick: Optional[float] = None
-    liveness_logged: bool = False
-
-
-@dataclass
-class _ReconciledGoal:
-    """A persisted goal re-attached after a restart, from the config that
-    created its slug's action until its job settles (`RosRuntime._reconciling`).
-    Every time is `time.monotonic()`. Executor-thread state."""
-
-    slug: str
-    goal_id: str
-    # When `_reconcile_persisted_goals` re-attached it: the zero of the log
-    # line `_end_reconciling` writes.
-    attached_at: float
-    # Past this the job settles `lost` (`_check_reconciled_goals`); `None`
-    # while the goal is active, or once it is known to have ended and its
-    # `get_result` is out (`TERMINAL_RESULT_WAIT_S` then decides).
-    deadline: Optional[float]
-    # Whether the previous process saw the goal end (the persisted time of
-    # its first terminal status): evidence that it ended, never a clock.
-    ended_before_restart: bool = False
-    # What `deadline` counts from, for the message that settles it: the
-    # config after the restart, or the last tick the goal was active.
-    deadline_from: str = "restart"
-    # When the tracker's result service was first seen matched, and when the
-    # first `get_result` went out: the same tick, for the log line.
-    ready_at: Optional[float] = None
-    first_request_at: Optional[float] = None
-    # Since when the latest request has gone unanswered while the goal was
-    # not active — the server holds an active goal's request on purpose, so
-    # each tick it is active moves this on (`RESULT_REQUEST_RETRY_S`).
-    unanswered_since: Optional[float] = None
-    requests: int = 0
-    # How the job ended, set by `_emit_job` with its first terminal update:
-    # the log line names it even when another path settled the job and the
-    # update was delivered before the next tick ended the record.
-    outcome: Optional[str] = None
-
-
-@dataclass
-class _ServiceEntry:
-    ros_name: str
-    type_name: str
-    service_class: type
-    message: object = field(default_factory=dict)  # `{}` is an empty Request; see _ActionEntry
-    parameters: dict = field(default_factory=dict)
-    shared_messages: dict = field(default_factory=dict)
-    client: object = None  # the rclpy Client, set once created
-
-
-@dataclass
-class _PublisherEntry:
-    topic: str
-    type_name: str
-    message_class: type
-    message: object = field(default_factory=dict)  # the publish template; see _ActionEntry
-    parameters: dict = field(default_factory=dict)
-    shared_messages: dict = field(default_factory=dict)
-    # The failsafe as a finished tree — already dereferenced and already
-    # proven to hold no placeholder (params.resolve_failsafe_body), because
-    # the moment it is needed is an emergency.
-    failsafe_body: object = None
-    timeout_ms: int = 0
-    quiet_timeout_ms: int = 0
-    # When a client's publish last went out; `None` while nobody has
-    # published. The failsafe process keeps its own clock; this one is for
-    # reading, not for firing.
-    last_activity_at: Optional[float] = None
-
-
-class UploadResult(NamedTuple):
-    """What one asset upload came to — a bool would not carry it any more.
-
-    `ok` is the only thing most callers read. The other two exist because
-    the per-robot store made *why* an upload did not happen a fact the
-    bridge has to relay rather than derive: `refused` marks a `409`, which
-    means the bytes were never stored, and `details` carries the cloud's
-    own `{store_bytes, used_bytes, size_bytes}` when it said so in terms
-    this bridge could read.
-
-    `refused=True` with `details=None` is a real and expected combination:
-    a `409` whose body is not that shape — an older cloud, a proxy's error
-    page — still means "never stored", and reporting it as a transfer
-    failure would tell a reconciliation to retry something that will be
-    refused again. Filling in numbers to avoid the empty case would be
-    inventing them; the contract allows a bare `refused` for exactly this.
-    A readable `413 file_too_large` uses `file_limit` for the cloud's
-    per-file numbers; `details` still carries only store numbers.
-    """
-
-    ok: bool
-    refused: bool = False
-    details: Optional[Dict[str, int]] = None
-    file_limit: Optional[FileLimit] = None
-
-
 def _upload_failure(
     result: UploadResult,
 ) -> Tuple[str, Optional[Dict[str, int]], Optional[FileLimit]]:
@@ -1323,102 +612,6 @@ def _upload_failure(
     # The bytes exist and resolved; the transfer itself is what did not
     # succeed — transient, and the asset is still wanted.
     return ASSET_FAILURE_KIND_UPLOAD_FAILED, None, None
-
-
-@dataclass(frozen=True)
-class CameraStateUpdate:
-    """One outgoing `bridgeCameraState` — see `protocol.
-    bridge_camera_state_message` for the wire shape this becomes. `error`
-    is `(code, message)` or `None`, the same shape `JobUpdate.error` uses.
-
-    `cause` is required — every construction site below
-    knows why it is sending this, and `{publishing: False, error: None}`
-    alone used to mean three unrelated things (an answer to `camera_stop`, a
-    config-change stop, a recovered source), tellable apart only by the
-    cloud remembering what it last saw. No default here on purpose: a
-    default would silently pick a reading for a call site nobody thought
-    about, which is the exact bug this field exists to remove.
-
-    `observed_at_ms`: when the state was *first*
-    true, not when this frame happens to be sent — bridge capture time,
-    same discipline `timestamp_ms` already holds for datapoint samples.
-    Matters most for `report_current_camera_health`'s
-    restatements: without it the cloud dated a failure from yesterday to
-    the moment of a reconnect, because it used to stamp its own receive
-    time instead. A construction site that is reporting something *fresh*
-    (just classified, just observed) passes the current capture time; one
-    that is *restating* a previously classified fact passes the time that
-    fact was first true.
-
-    `request_id`: the id of the `camera_start`/`camera_stop` this
-    frame answers, or `None`. Every `cause=CAMERA_STATE_CAUSE_COMMAND` site
-    below carries the command's own `request_id` through; every other
-    cause passes `None` — an unsolicited report answers no request by
-    definition, and that is the majority of frames on a healthy system."""
-
-    slug: str
-    publishing: bool
-    error: Optional[Tuple[str, str]]
-    cause: str
-    observed_at_ms: int
-    request_id: Optional[str]
-
-
-@dataclass(frozen=True)
-class AssetsAvailable:
-    """One outgoing `bridgeAssetsAvailable` — see
-    `protocol.bridge_assets_available_message` for the wire shape this
-    becomes. **Availability only, nothing transferred** — the cloud's own
-    explicit `asset_request` is what moves bytes.
-
-    Queued from two places, deliberately not merged into one: `RosRuntime.
-    _on_robot_description` queues one on a *change* in `DEFAULT_URDF_TOPIC`'s
-    content (deduped by hash, not once per message the topic happens to
-    redeliver), and `RosRuntime.report_current_urdf_availability` queues a
-    restatement of whatever is currently cached once per *connection* —
-    same split `report_current_camera_health` uses for camera state, and
-    for the same reason: a change the ROS graph produces and a fact the
-    cloud needs re-told on reconnect are different events, even when they
-    carry the same payload.
-
-    `meshes` carries **every** `package://` URI the URDF references,
-    verbatim and unresolved — including ones this bridge cannot find in its
-    workspace (contracts' own reasoning: reporting only the resolvable ones
-    would make an incomplete workspace look like a complete robot)."""
-
-    urdf: bool
-    meshes: Tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class AssetProgress:
-    """One outgoing `bridgeAssetProgress` — see
-    `protocol.bridge_asset_progress_message` for the wire shape. `failed`
-    is cumulative as of *this* frame, not just this frame's own newly-failed
-    URI — each frame is a self-consistent snapshot of the whole sync so
-    far, not a delta a receiver has to fold together correctly itself.
-
-    `failed` entries are `(reference, kind, details, file_limit)` entries, not bare
-    strings — `kind` is one of the `ASSET_FAILURE_KIND_*` constants in
-    `protocol.py`, and `details` is non-`None` on exactly one case: an
-    `ASSET_FAILURE_KIND_REFUSED` entry the robot's asset store had no room
-    for, carrying the cloud's own `{"store_bytes", "used_bytes",
-    "size_bytes"}`. `file_limit` carries only a readable Cloud 413 limit.
-    Six producers used to write three different facts into
-    a flat list of strings indistinguishably; see `_run_asset_sync`'s own
-    call sites for which producer emits which kind and why.
-
-    `state='refused_busy'` is the bridge's own single-flight backstop: the
-    cloud owns refusing a concurrent sync primarily, but a request that
-    slips past it anyway needs an honest
-    answer, not silence or a `failed` list that overloads "did not resolve"
-    with "was never attempted"."""
-
-    sync_id: str
-    done: int
-    total: int
-    failed: Tuple[AssetFailureTuple, ...]
-    state: str
 
 
 async def _finish_stop(publisher) -> None:
@@ -1453,29 +646,6 @@ def _done_future() -> "concurrent.futures.Future":
     return future
 
 
-class _WorkJob:
-    """One unit of work for the executor thread, with the three instants
-    that say where it spent its time (`time.monotonic()`): queued, taken by
-    a drain, finished. `looks_at_enqueue` is `RosRuntime._work_looks` at the
-    append, both read under `_work_lock`: a larger count later means a drain
-    looked at the queue while this job was in it. `by_net` says the safety
-    net took it (`RosRuntime._drain_by_net`), not a wake-up.
-
-    Three clock reads and a few attribute writes per job, nothing else: what
-    a job did is only ever put into words when its waiter has timed out."""
-
-    __slots__ = ("fn", "future", "enqueued_at", "taken_at", "done_at", "looks_at_enqueue", "by_net")  # noqa: RUF023
-
-    def __init__(self, fn, future: "concurrent.futures.Future", enqueued_at: float) -> None:
-        self.fn = fn
-        self.future = future
-        self.enqueued_at = enqueued_at
-        self.taken_at: Optional[float] = None
-        self.done_at: Optional[float] = None
-        self.looks_at_enqueue = 0
-        self.by_net = False
-
-
 def _raised_by_the_job(job: _WorkJob) -> bool:
     """Whether a timeout a waiter saw is the job's own exception rather
     than the waiter giving up: a job may itself raise a `TimeoutError`
@@ -1508,12 +678,6 @@ def _work_kind(fn) -> str:
     return ".".join(parts)
 
 
-#: The third camera type, known by name. Nothing here imports
-#: `foxglove_msgs`, and neither `package.xml` nor the test image names it: a
-#: robot that has the package can use the type, and one that has not reports
-#: `unknown type` for the camera that asks for it.
-COMPRESSED_VIDEO_TYPE = "foxglove_msgs/msg/CompressedVideo"
-
 #: The type that carries a picture or H.264, by its messages' `format`.
 COMPRESSED_IMAGE_TYPE = "sensor_msgs/msg/CompressedImage"
 
@@ -1532,11 +696,6 @@ PASSTHROUGH_REFUSAL_LOG_INTERVAL_S = 60.0
 #: line then says that the reason keeps changing, and counts as well.
 PASSTHROUGH_REFUSAL_LOG_LINES = 8
 
-#: The fields the bridge reads that type by. `timestamp` is the publisher's
-#: own clock and is not used as time: `timestamp_ms` is bridge capture time
-#: for every camera. It is in this list because a class without it is not
-#: the message this name promises.
-COMPRESSED_VIDEO_FIELDS = ("data", "format", "timestamp")
 
 #: What a codec is called in a sentence a developer reads.
 _VIDEO_CODEC_NAMES = {"h265": "H.265", "hevc": "H.265", "vp9": "VP9", "av1": "AV1"}
@@ -1549,13 +708,6 @@ def _default_live_publisher_factory(*, passthrough: Any = None, **kwargs: Any) -
     if passthrough is not None:
         return live_passthrough.PassthroughPublisher(passthrough=passthrough, **kwargs)
     return live.LivePublisher(**kwargs)
-
-
-def _missing_fields(message_class: Any, names: Sequence[str]) -> List[str]:
-    """Which of `names` a ROS message class does not have."""
-    getter = getattr(message_class, "get_fields_and_field_types", None)
-    present = getter() if callable(getter) else {}
-    return [name for name in names if name not in present]
 
 
 def _codec_display_name(codec: str) -> str:
@@ -1571,252 +723,6 @@ def _codec_display_name(codec: str) -> str:
     ):
         return codec
     return "another codec"
-
-
-class _RosSourceAdapter(camera_sources.CameraSourceAdapter):
-    """`kind: 'ros'` — the one adapter camera_sources.py's rclpy-free module
-    cannot host itself (it needs `self._node`; see that module's own
-    docstring), so it lives here
-    instead. Unlike the three threaded adapters, `start()`/`stop()` create
-    and destroy an rclpy subscription directly rather than spinning up a
-    background thread: a subscription callback already runs on the
-    executor thread this whole class exists to stay on (see the module
-    docstring's "all node interaction happens on the executor thread"
-    rule), and creating one is fast and synchronous — there is no connect
-    attempt to hand off.
-
-    Type resolution happens in `__init__`, not `start()`: an unresolvable
-    or non-image type must fail the config apply immediately (a per-slug
-    `config_applied` error), the same promise the earlier code made, not
-    surface later as a silent subscription to nothing.
-
-    Decode-on-demand — decode only what someone will see — works here
-    because ROS can retain a deserialized message (near-free — DDS
-    deserialization itself still happens, rclpy gives no way to skip
-    that) without ever converting it, which is what `raw` is for. The MJPEG
-    adapter follows the same scheme with the bytes of a part; the RTSP and
-    V4L2 adapters in camera_sources.py decode on their own background
-    thread at source rate regardless of whether anyone is watching — they
-    must, to know a frame arrived at all.
-
-    A `CompressedImage` is also kept as the source encoded it: `encoded`
-    gets a reference to its data on every message, watched or not, so a
-    snapshot can be those bytes unchanged (`RosRuntime._passthrough_snapshot`).
-    Nothing is read here, the `format` string least of all: what the bytes
-    are is found out when a snapshot is due."""
-
-    def __init__(
-        self,
-        *,
-        node,
-        topic: str,
-        type_name: str,
-        on_frame: camera_sources.OnFrame,
-        on_error: camera_sources.OnError,
-        raw: "camera.RawFrameHolder",
-        conversion_wanted: Callable[[], bool],
-        on_raw_frame: Callable[[int], None],
-        encoded: Optional["camera.EncodedFrameHolder"] = None,
-        on_video: Optional[Callable[[str, bytes, int], None]] = None,
-        on_picture: Optional[Callable[[], None]] = None,
-    ) -> None:
-        try:
-            message_class = get_message(type_name)
-        except Exception as exc:
-            raise RuntimeError("unknown type {!r}: {}".format(type_name, exc)) from exc
-        # Structural, like every other config-apply check: a camera's
-        # `type` is contractually one of three (contracts'
-        # cameraSource.ros), not an arbitrary message. Two of them are
-        # classes this package depends on. The third is known by its name
-        # and its fields only, so that `foxglove_msgs` stays something a
-        # robot may or may not have: without it, `get_message` above has
-        # already failed, for this one camera.
-        self._video_type = type_name == COMPRESSED_VIDEO_TYPE
-        if self._video_type:
-            missing = _missing_fields(message_class, COMPRESSED_VIDEO_FIELDS)
-            if missing:
-                raise RuntimeError(
-                    "{} lacks {} on this robot; the bridge reads the type by those fields".format(
-                        type_name, ", ".join(missing)
-                    )
-                )
-        elif message_class not in (Image, CompressedImage):
-            raise RuntimeError(
-                "camera type must be sensor_msgs/msg/Image, "
-                "sensor_msgs/msg/CompressedImage or {}, got {!r}".format(
-                    COMPRESSED_VIDEO_TYPE, type_name
-                )
-            )
-        self._node = node
-        self._topic = topic
-        self._message_class = message_class
-        self._on_frame = on_frame
-        self._on_error = on_error
-        self._raw = raw
-        self._conversion_wanted = conversion_wanted
-        self._on_raw_frame = on_raw_frame
-        # Only a `CompressedImage` arrives encoded; an `Image` has nothing
-        # to keep here.
-        self._encoded = encoded if message_class is CompressedImage else None
-        self._on_video = on_video
-        self._on_picture = on_picture
-        self._handle: Optional[object] = None
-
-    def _video_codec(self, msg) -> Optional[str]:
-        """What encoded video `msg` carries, lower case, or `None` for a
-        picture. `CompressedVideo` always carries video and names the codec
-        in `format`. A `CompressedImage` is video when its `format` names
-        H.264 -- `h264` anywhere in it, any case -- and a picture otherwise,
-        which is what it has always been here. Judged per message: the
-        format is a field of the message, not of the topic."""
-        if self._video_type:
-            return str(getattr(msg, "format", "")).strip().lower()
-        if self._message_class is CompressedImage and "h264" in str(msg.format).lower():
-            return "h264"
-        return None
-
-    def _route_video(self, msg) -> bool:
-        """Hands a message that carries encoded video to the camera's
-        passthrough path and says so. `False` for a picture, which the
-        callback below treats as it always has.
-
-        A method and not part of the closure, so that a test can hand it a
-        message of a type the test image does not have."""
-        if self._on_video is None:
-            return False
-        codec = self._video_codec(msg)
-        if codec is None:
-            if self._on_picture is not None and self._message_class is CompressedImage:
-                self._on_picture()
-            return False
-        # Not converted and not held as a raw picture: the bytes go on as
-        # they are, with the capture instant read first as for a picture.
-        timestamp_ms = sampling.capture_timestamp_ms()
-        self._on_video(codec, bytes(msg.data), timestamp_ms)
-        return True
-
-    def start(self) -> None:
-        def callback(msg):
-            if self._route_video(msg):
-                return
-            # The capture instant, read before any conversion work — the
-            # same bridge-capture-time promise a datapoint sample makes.
-            # Rides with the raw message untouched when
-            # nothing converts it now, so a snapshot pulled later still
-            # reports capture time, never the moment it happened to be
-            # decoded.
-            timestamp_ms = sampling.capture_timestamp_ms()
-            if self._encoded is not None:
-                self._encoded.set(msg.data, timestamp_ms)
-            if self._conversion_wanted():
-                try:
-                    bgr = camera.to_bgr(msg)
-                except camera.UnsupportedImageError:
-                    # One malformed frame must not kill the subscription,
-                    # same rule a datapoint sample that fails to convert
-                    # follows.
-                    log.exception("Could not convert a camera frame on topic %r", self._topic)
-                    return
-                self._on_frame(bgr, timestamp_ms)
-            else:
-                # Nobody is watching live right now: keep only a reference
-                # to the newest deserialized message (near-free) instead of
-                # paying the imgmsg->BGR conversion cost for a frame a
-                # snapshot pull may never even ask for. `_on_raw_frame`
-                # still runs the shared error-clear (`_clear_source_error`)
-                # — a camera recovering from a bad frame must not stay
-                # reported broken just because nothing is converting its
-                # frames right now.
-                self._raw.set(msg, timestamp_ms)
-                self._on_raw_frame(timestamp_ms)
-
-        self._handle = self._node.create_subscription(
-            self._message_class, self._topic, callback, 10
-        )
-
-    def stop(self) -> None:
-        if self._handle is not None:
-            self._node.destroy_subscription(self._handle)
-            self._handle = None
-
-
-@dataclass
-class _CameraEntry:
-    """One configured camera. `latest` is where the
-    shared `_on_source_frame` hand-off deposits every accepted frame —
-    read by the snapshot watchdog and a live publish task, both
-    independent of each other and of how fast frames actually arrive
-    (camera.py). `adapter` is one of the four `CameraSourceAdapter`
-    implementations — everything here is source-kind-agnostic, which
-    is the point of the seam."""
-
-    source: CameraSource
-    credentials: Optional[camera_sources.Credentials]
-    width: int
-    height: int
-    fps: int
-    bitrate_kbps: int
-    # Seconds, the unit the wire uses — see `_next_snapshot`'s dueness check
-    # for why the bridge does not convert.
-    snapshot_interval_seconds: int
-    rate: sampling.RatePolicy
-    latest: camera.LatestFrameHolder
-    # The newest frame nobody has converted yet: a message of the `kind:
-    # 'ros'` adapter, or the bytes of an MJPEG part. Always constructed,
-    # even for the RTSP and V4L2 sources that never write to it (they decode
-    # on their own thread regardless; see `_RosSourceAdapter`'s docstring),
-    # so `_CameraEntry`'s shape stays uniform across all four source kinds
-    # and `_next_snapshot`'s lazy conversion never needs an
-    # `isinstance`/`hasattr` check to run its dueness walk.
-    raw: camera.RawFrameHolder
-    adapter: camera_sources.CameraSourceAdapter
-    # The newest frame as the source encoded it, for a source that delivers
-    # JPEG: a `CompressedImage` topic or an MJPEG stream. Written on every
-    # frame, watched or not; read when a snapshot is due
-    # (`_passthrough_snapshot`). Empty for every other source, and one of
-    # its own for an entry that is built without naming it.
-    encoded: camera.EncodedFrameHolder = field(default_factory=camera.EncodedFrameHolder)
-    # Watchdog bookkeeping for the snapshot timer, same shape as
-    # `_PublisherEntry.last_activity_at`: `None` means "never sent one yet",
-    # which is what makes the first snapshot go out as soon as a frame is
-    # available rather than waiting out a full interval from config-apply
-    # time — nothing was promised before there was anything to send.
-    last_snapshot_at: Optional[float] = None
-    # The adapter's most recent classified error, `(code, message,
-    # observed_at_ms)`, or `None`. `start_live` reads this to answer an
-    # actual join attempt immediately rather than opening a publisher for a
-    # stream with nothing to publish. Also reported unsolicited, on every
-    # transition into or out of an error, as a `camera_state` frame with
-    # `cause: 'source'` — closing what the first camera release left open
-    # ("no unsolicited camera_state for a background source failure with no
-    # live session"). Cleared on the next accepted frame (`_on_source_frame`).
-    #
-    # `observed_at_ms` is when this error was first
-    # classified, not "now" — `start_live`'s pre-check *reuses* this value to
-    # answer a join attempt without a fresh error having just occurred, and
-    # reporting "now" there would be the identical dating-a-restatement-to-
-    # the-wrong-moment bug `observed_at_ms` itself exists to close, just at a
-    # different call site.
-    last_source_error: Optional[Tuple[str, str, int]] = None
-    # The H.264 stream of a camera whose source can deliver one: RTSP with
-    # `passthrough: true`, a `CompressedVideo` topic, a `CompressedImage`
-    # topic (which carries H.264 or JPEG, by its messages). `None` for every
-    # other camera. It holds the queue to the sender and the newest keyframe.
-    h264_stream: Optional["passthrough.PassthroughStream"] = None
-    # Whether this camera is a passthrough camera right now. Fixed for RTSP
-    # and `CompressedVideo`; for `CompressedImage` it follows the messages.
-    passes_through: bool = False
-    # Capture time of the keyframe last decoded for a snapshot, so that one
-    # keyframe is decoded once however often a snapshot comes due.
-    keyframe_decoded_ms: Optional[int] = None
-    # The log lines for a stream that cannot be passed through
-    # (`_log_refusal`): the `time.monotonic()` of each line of the last
-    # minute, the sentence the last of them names, and whether that last
-    # line instead says that the reason keeps changing -- sentences have
-    # been withheld since, and the one in force is still owed.
-    refusal_logged_at: Deque[float] = field(default_factory=deque)
-    refusal_last_logged: Optional[str] = None
-    refusal_lines_withheld: bool = False
 
 
 #: The `live.*` ROS parameters and the check each proposed value has to pass.
