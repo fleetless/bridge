@@ -1,0 +1,29 @@
+# Dependabot (fleetless/fleetless#1419). Version updates once a month,
+# one grouped pull request per ecosystem; security updates grouped the same way,
+# as soon as GitHub reports them. No major versions (a major is a planned
+# change), a 3-day cooldown (pnpm's minimumReleaseAge is one day), no labels
+# (`full-ci` stays a person's call), and no @fleetless/* package: those pins
+# move by the release rules (AGENTS.md in fleetless/fleetless, "Contracts").
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    cooldown:
+      default-days: 3
+    labels: []
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      actions:
+        applies-to: version-updates
+        patterns: ["*"]
+      actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
