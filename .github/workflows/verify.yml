@@ -270,6 +270,30 @@ jobs:
           package-manager-cache: false
       - run: node --test '.github/release/*.test.mjs'
 
+  # The scan gates (fleetless/fleetless#1419), from the copy every
+  # repository carries in .github/release/scanning.mjs: every action pinned
+  # by commit, and no secret in the commits this run brings (redacted: this
+  # log is public). No `pnpm audit`: the bridge has no npm dependency.
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: node .github/release/scanning.mjs pins
+      - name: leaks in this run's commits
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: node .github/release/scanning.mjs leaks
+
   # ruff's rules, ruff's format check and the size ceiling (lint.sh), on
   # the host: ruff is a pinned, checksum-checked release binary, and the test
   # image stays as it is. Runs beside the parts, and finishes long before
@@ -286,7 +310,7 @@ jobs:
   # to them quietly stops protecting the part it can no longer find, and
   # covers nothing for one that arrives. This name does not move.
   verify:
-    needs: [image, test, shards, package, release-logic, lint]
+    needs: [image, test, shards, package, release-logic, lint, scan]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -298,9 +322,10 @@ jobs:
           PACKAGE: ${{ needs.package.result }}
           RELEASE_LOGIC: ${{ needs.release-logic.result }}
           LINT: ${{ needs.lint.result }}
+          SCAN: ${{ needs.scan.result }}
         run: |
           set -euo pipefail
-          echo "image=$IMAGE test=$TEST shards=$SHARDS package=$PACKAGE release-logic=$RELEASE_LOGIC lint=$LINT"
+          echo "image=$IMAGE test=$TEST shards=$SHARDS package=$PACKAGE release-logic=$RELEASE_LOGIC lint=$LINT scan=$SCAN"
           # `if: always()` above is the load-bearing half. Without it this job
           # is *skipped* when a dependency fails, and GitHub counts a skipped
           # required check as satisfied — this would report green exactly when
@@ -321,3 +346,5 @@ jobs:
           [ "$RELEASE_LOGIC" = success ] || { echo "the release logic's own tests did not pass" >&2; exit 1; }
           # `lint` needs nothing else either.
           [ "$LINT" = success ] || { echo "the lint found something (./lint.sh)" >&2; exit 1; }
+          # `scan` needs nothing else either.
+          [ "$SCAN" = success ] || { echo "a scan gate refused: pins or leaks (.github/release/scanning.mjs)" >&2; exit 1; }
