@@ -48,10 +48,10 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-import av  # noqa: E402, I001
+import av  # noqa: I001
 
-from fleetless_bridge import live_encoder  # noqa: E402
-from fleetless_bridge.live_encoder import (  # noqa: E402
+from fleetless_bridge import live_encoder
+from fleetless_bridge.live_encoder import (
     STAND_IN,
     ChainFailed,
     ChainMemory,

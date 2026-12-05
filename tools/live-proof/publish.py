@@ -52,16 +52,16 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from aiortc import RTCPeerConnection, RTCRtpSender  # noqa: E402, F401
+from aiortc import RTCPeerConnection, RTCRtpSender  # noqa: F401
 
-from fleetless_bridge import live, live_passthrough  # noqa: E402
-from fleetless_bridge.camera import LatestFrameHolder  # noqa: E402
-from fleetless_bridge.live_encoder import (  # noqa: E402
+from fleetless_bridge import live, live_passthrough
+from fleetless_bridge.camera import LatestFrameHolder
+from fleetless_bridge.live_encoder import (
     STAND_IN,
     ChainMemory,
     HardwareH264Encoder,
 )
-from fleetless_bridge.passthrough import PassthroughStream  # noqa: E402
+from fleetless_bridge.passthrough import PassthroughStream
 
 
 def log(*args):
