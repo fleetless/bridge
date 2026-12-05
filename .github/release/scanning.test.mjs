@@ -5,13 +5,13 @@
 //   node --test .github/release/scanning.test.mjs
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { GITLEAKS_CONFIG, SCANNERS, auditFindings, checkPins, evaluate, gitleaksArgs, grypeFindings, readAllowlist, scannerFile, secretRange, verifyArchive } from './scanning.mjs'
+import { GITLEAKS_CONFIG, SCANNERS, auditFindings, auditIgnores, checkPinTags, checkPins, evaluate, findingLine, gitleaksArgs, grypeFindings, readAllowlist, readPins, scannerFile, secretRange, verifyArchive } from './scanning.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const script = join(here, 'scanning.mjs')
@@ -130,6 +130,24 @@ test('Grype: only High and Critical with a fix are gated', () => {
   assert.deepEqual(gated.map((g) => `${g.id} ${g.package}`), ['CVE-2025-0001 libssl3', 'GHSA-c859-jr93-m5j4 minimatch'])
   assert.deepEqual(counts.High, { fixed: 1, other: 2 })
   assert.throws(() => grypeFindings({}), /not a Grype JSON report/)
+  const located = grypeFindings({ matches: [{ ...m('CVE-2025-0001', 'High', 'fixed', 'tar'), artifact: { name: 'tar', version: '7', type: 'npm', locations: [{ path: '/b/package.json' }, { path: '/a/package.json' }, { path: '/a/package.json' }] } }] })
+  assert.deepEqual(located.gated[0].locations, ['/a/package.json', '/b/package.json'])
+})
+
+test('image: an entry with a location excuses only findings under it', () => {
+  const npm = '/usr/local/lib/node_modules/npm/'
+  const f = (path) => finding({ id: 'GHSA-9239-v992-p74f', package: 'tar', severity: 'High', locations: [path] })
+  const doc = list(entry({ id: 'GHSA-9239-v992-p74f', package: 'tar', location: npm }))
+  assert.deepEqual(evaluate([f(`${npm}node_modules/tar/package.json`)], doc, { now: NOW, locations: true }).problems, [])
+  const app = evaluate([f('/app/node_modules/tar/package.json')], doc, { now: NOW, locations: true, staleFails: false })
+  assert.match(app.problems[0], /^unlisted GHSA-9239-v992-p74f tar .* at \/app\/node_modules\/tar\/package\.json$/)
+  assert.match(app.warnings[0], /^stale GHSA-9239-v992-p74f tar \/usr\/local\/lib\/node_modules\/npm\//)
+  // Without a location an entry excuses the package anywhere, as before.
+  assert.deepEqual(evaluate([f('/app/x/package.json')], list(entry({ id: 'GHSA-9239-v992-p74f', package: 'tar' })), { now: NOW, locations: true }).problems, [])
+  // The same id and package at two locations are two entries, not a duplicate.
+  assert.deepEqual(readAllowlist(list(entry({ location: '/a/' }), entry({ location: '/b/' }), entry()), { now: NOW, locations: true }).problems, [])
+  assert.match(readAllowlist(list(entry({ location: '/a/' })), { now: NOW }).problems[0], /location applies to image findings only/)
+  assert.match(readAllowlist(list(entry({ location: 'usr/lib' })), { now: NOW, locations: true }).problems[0], /not an absolute path/)
 })
 
 test('pins: a SHA with its release tag passes, anything else fails', () => {
@@ -155,6 +173,95 @@ test('pins: a SHA with its release tag passes, anything else fails', () => {
   assert.match(problems[1], /^w\.yml:2: .* has no "# vX\.Y\.Z"/)
 })
 
+test('pins: each tag must name the pinned commit', () => {
+  const sha = 'fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09'
+  const other = 'a0853c24544627f65ddf259abe73b1d18a591444'
+  const text = [
+    `      - uses: actions/checkout@${sha} # v5.1.0`,
+    `      - uses: actions/checkout@${sha} # v5.1.0`,
+    `      - uses: actions/cache/restore@${other} # v4.3.0`,
+    `      - uses: actions/setup-node@${other} # v9.9.9`,
+  ].join('\n')
+  const { pins } = readPins(text, 'w.yml')
+  assert.deepEqual(pins.map((p) => p.repo), ['actions/checkout', 'actions/checkout', 'actions/cache', 'actions/setup-node'])
+  const asked = []
+  const tags = { 'actions/checkout v5.1.0': sha, 'actions/cache v4.3.0': sha }
+  const { problems, tags: resolved } = checkPinTags(pins, (repo, tag) => { asked.push(`${repo} ${tag}`); return tags[`${repo} ${tag}`] ?? null })
+  assert.equal(resolved, 3)
+  assert.deepEqual(asked, ['actions/checkout v5.1.0', 'actions/cache v4.3.0', 'actions/setup-node v9.9.9'], 'each tag asked once')
+  assert.deepEqual(problems, [
+    `w.yml:3: actions/cache@${other} is not v4.3.0, which is ${sha}`,
+    'w.yml:4: actions/setup-node has no tag v9.9.9',
+  ])
+})
+
+test('pins: the CLI resolves tags with git ls-remote, or not at all with --offline', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scanning-'))
+  try {
+    const sha = 'fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09'
+    const wf = join(dir, 'wf')
+    mkdirSync(wf)
+    writeFileSync(join(wf, 'a.yml'), `jobs:\n  x:\n    steps:\n      - uses: actions/checkout@${sha} # v5.1.0\n`)
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    const calls = join(dir, 'calls')
+    // A stand-in git: the annotated tag's own object first, then the commit it peels to.
+    writeFileSync(join(bin, 'git'), `#!/bin/sh
+echo "$*" >> "${calls}"
+printf '%s\\trefs/tags/v5.1.0\\n%s\\trefs/tags/v5.1.0^{}\\n' 1111111111111111111111111111111111111111 "$PEELED"
+`)
+    chmodSync(join(bin, 'git'), 0o755)
+    const run = (peeled, ...extra) => spawnSync(process.execPath, [script, 'pins', '--dir', wf, ...extra], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, PEELED: peeled } })
+    const ok = run(sha)
+    assert.equal(ok.status, 0, ok.stdout + ok.stderr)
+    assert.match(ok.stdout, /1 tag\(s\) resolved/)
+    assert.match(readFileSync(calls, 'utf8'), /^ls-remote https:\/\/github\.com\/actions\/checkout\.git refs\/tags\/v5\.1\.0 refs\/tags\/v5\.1\.0\^\{\}$/m)
+    const moved = run('2'.repeat(40))
+    assert.equal(moved.status, 1)
+    assert.match(moved.stdout, /a\.yml:4: actions\/checkout@fbc6f399\S+ is not v5\.1\.0, which is 2{40}/)
+    const offline = run('2'.repeat(40), '--offline')
+    assert.equal(offline.status, 0)
+    assert.match(offline.stdout, /not checked against their tags \(--offline\)/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('allowlist: the CLI checks a list without a report', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scanning-'))
+  try {
+    const allow = join(dir, 'image-scan-allowlist.json')
+    const env = { ...process.env, SCANNING_TODAY: NOW }
+    writeFileSync(allow, JSON.stringify(list(entry({ location: '/usr/' }))))
+    const ok = spawnSync(process.execPath, [script, 'allowlist', allow, '--image'], { env, encoding: 'utf8' })
+    assert.equal(ok.status, 0, ok.stdout)
+    assert.match(ok.stdout, /valid, 1 entry/)
+    writeFileSync(allow, JSON.stringify(list(entry({ review_by: '2026-12-04' }))))
+    const expired = spawnSync(process.execPath, [script, 'allowlist', allow, '--image'], { env, encoding: 'utf8' })
+    assert.equal(expired.status, 1)
+    assert.match(expired.stdout, /expired entry 0/)
+    writeFileSync(allow, JSON.stringify(list(entry({ reason: 'x'.repeat(161) }))))
+    assert.equal(spawnSync(process.execPath, [script, 'allowlist', allow], { env, encoding: 'utf8' }).status, 0)
+    assert.equal(spawnSync(process.execPath, [script, 'allowlist', allow, '--public'], { env, encoding: 'utf8' }).status, 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("audit: pnpm's own ignore lists are refused, the allowlist is the one place", () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scanning-'))
+  try {
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'x', pnpm: { overrides: {} } }))
+    assert.deepEqual(auditIgnores([dir, dir]), [])
+    writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'auditConfig:\n  ignoreGhsas:\n    - GHSA-c859-jr93-m5j4\n')
+    assert.deepEqual(auditIgnores([dir, dir]), [join(dir, 'pnpm-workspace.yaml')])
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'x', pnpm: { auditConfig: { ignoreCves: ['CVE-2025-1'] } } }))
+    assert.equal(auditIgnores([dir]).length, 2)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 // The CLI, with a stand-in `pnpm` first on PATH: it prints nothing useful twice,
 // then a report, so the retry is what makes the run pass.
 test('audit: retries while pnpm prints no report, then gates the report', () => {
@@ -174,6 +281,7 @@ printf '%s' '${report}'; exit 1
     const allow = join(dir, 'allow.json')
     writeFileSync(allow, JSON.stringify(list(entry())))
     const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, SCANNING_TODAY: NOW, GITHUB_STEP_SUMMARY: '' }
+    writeFileSync(join(dir, 'package.json'), '{"name":"x"}')
     const ok = spawnSync(process.execPath, [script, 'audit', '--dir', dir, '--allowlist', allow], { env, encoding: 'utf8' })
     assert.equal(ok.status, 0, ok.stdout + ok.stderr)
     assert.equal(readFileSync(counter, 'utf8').trim(), '3')
@@ -220,7 +328,7 @@ test('pins: the CLI reads every workflow in the directory', () => {
   try {
     writeFileSync(join(dir, 'a.yml'), 'jobs:\n  x:\n    steps:\n      - uses: actions/checkout@v5\n')
     writeFileSync(join(dir, 'b.yaml'), 'jobs: {}\n')
-    const r = spawnSync(process.execPath, [script, 'pins', '--dir', dir], { encoding: 'utf8' })
+    const r = spawnSync(process.execPath, [script, 'pins', '--dir', dir, '--offline'], { encoding: 'utf8' })
     assert.equal(r.status, 1)
     assert.match(r.stdout, /a\.yml:4: actions\/checkout@v5 is not pinned/)
     assert.match(r.stdout, /2 workflow\(s\)/)
@@ -236,50 +344,165 @@ test('an unknown command cannot pass', () => {
 
 test('leaks: the range follows the event', () => {
   const sha = (c) => c.repeat(40)
-  const known = new Set([sha('a'), sha('b'), 'origin/main'])
-  const git = (ahead) => ({ isCommit: (x) => known.has(x), count: () => ahead })
   const h = sha('c')
+  const known = new Set([sha('a'), sha('b'), h, 'origin/main'])
+  // `ahead` is what origin/main..head counts; any other range counts `other`.
+  const git = (ahead, other = 1) => ({ isCommit: (x) => known.has(x), count: (r) => (r.startsWith('origin/main..') ? ahead : other) })
   assert.equal(secretRange({ event: 'pull_request', base: sha('a'), head: h }, git(0)), `${sha('a')}..${h}`)
   assert.throws(() => secretRange({ event: 'pull_request', base: sha('d'), head: h }, git(0)), /not in this checkout/)
   assert.throws(() => secretRange({ event: 'pull_request', base: '', head: h }, git(0)), /not in this checkout/)
-  assert.equal(secretRange({ event: 'push', before: sha('b'), head: h }, git(0)), `${sha('b')}..${h}`)
-  // A first push, or a before the checkout does not have: what main lacks, or the head alone.
+  assert.throws(() => secretRange({ event: 'pull_request', base: sha('a'), head: h }, git(0, 0)), /holds no commit/)
+  // A head that is not here is an error on every event: it would scan nothing.
+  for (const event of ['pull_request', 'push', 'workflow_dispatch', 'workflow_call']) {
+    assert.throws(() => secretRange({ event, base: sha('a'), before: sha('b'), head: sha('f') }, git(1)), /head f{40} is not a commit/, event)
+    assert.throws(() => secretRange({ event, base: sha('a'), head: '' }, git(1)), /head \(none\)/, event)
+  }
+  // A branch push reads every commit main lacks, not only the newest push.
+  assert.equal(secretRange({ event: 'push', before: sha('b'), head: h }, git(2)), `origin/main..${h}`)
   assert.equal(secretRange({ event: 'push', before: sha('0'), head: h }, git(3)), `origin/main..${h}`)
+  // A push to main: main lacks nothing, so what was pushed.
+  assert.equal(secretRange({ event: 'push', before: sha('b'), head: h }, git(0)), `${sha('b')}..${h}`)
+  // A first push of main, a before the checkout lacks, a before..head with nothing in it: the head alone.
+  assert.equal(secretRange({ event: 'push', before: sha('0'), head: h }, git(0)), `-1 ${h}`)
   assert.equal(secretRange({ event: 'push', before: sha('e'), head: h }, git(0)), `-1 ${h}`)
+  assert.equal(secretRange({ event: 'push', before: sha('b'), head: h }, git(0, 0)), `-1 ${h}`)
   assert.equal(secretRange({ event: 'workflow_dispatch', head: h }, git(2)), `origin/main..${h}`)
   assert.equal(secretRange({ event: 'workflow_dispatch', head: h }, git(0)), `-1 ${h}`)
+  assert.equal(secretRange({ event: 'workflow_call', head: h }, git(0)), `-1 ${h}`)
+  // count throws when git cannot count: that is no empty range either.
+  const broken = { isCommit: (x) => known.has(x), count: () => { throw new Error('git rev-list --count: fatal') } }
+  assert.throws(() => secretRange({ event: 'push', before: sha('b'), head: h }, broken), /fatal/)
 })
 
-test('leaks: the range is what git log reads, in a real repository', () => {
+const repo = () => {
   const dir = mkdtempSync(join(tmpdir(), 'scanning-git-'))
+  const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+  const g = (...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8', env }).trim()
+  const commit = (file, text, msg) => { writeFileSync(join(dir, file), text); g('add', file); g('commit', '-qm', msg); return g('rev-parse', 'HEAD') }
+  const io = {
+    isCommit: (x) => spawnSync('git', ['cat-file', '-e', `${x}^{commit}`], { cwd: dir }).status === 0,
+    count: (r) => Number(g('rev-list', '--count', r)),
+  }
+  g('init', '-q', '-b', 'main')
+  return { dir, g, commit, io, env }
+}
+
+test('leaks: the range is what git log reads, in a real repository', () => {
+  const { dir, g, commit, io } = repo()
   try {
-    const g = (...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim()
-    g('init', '-q', '-b', 'main')
-    for (const n of [1, 2, 3]) { writeFileSync(join(dir, 'f'), String(n)); g('add', 'f'); g('commit', '-qm', `c${n}`) }
-    const [c3, c2, c1] = g('log', '--format=%H').split('\n')
-    const io = { isCommit: (x) => spawnSync('git', ['cat-file', '-e', `${x}^{commit}`], { cwd: dir }).status === 0, count: (r) => Number(g('rev-list', '--count', r)) }
+    const c1 = commit('f', '1', 'c1')
+    const c2 = commit('f', '2', 'c2')
+    const c3 = commit('f', '3', 'c3')
     const range = secretRange({ event: 'pull_request', base: c1, head: c3 }, io)
     assert.equal(g('rev-list', '--count', range), '2')
-    assert.equal(secretRange({ event: 'push', before: c2, head: c3 }, io), `${c2}..${c3}`)
+    assert.equal(secretRange({ event: 'push', before: c2, head: c3 }, io), `${c2}..${c3}`, 'no origin/main here: what was pushed')
     assert.equal(secretRange({ event: 'workflow_dispatch', head: c3 }, io), `-1 ${c3}`, 'no origin/main here')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
-test('leaks: gitleaks always redacts, reads the range and fails on a finding', () => {
-  const args = gitleaksArgs('/repo', 'a..b', '/tmp/g.toml')
-  assert.deepEqual(args.slice(0, 2), ['git', '/repo'])
-  for (const want of ['--redact', '--log-opts=a..b', '--config', '/tmp/g.toml', '--exit-code']) assert.ok(args.includes(want), want)
-  assert.equal(args[args.indexOf('--exit-code') + 1], '1')
+test('leaks: a clean push on top of a leaky one still reads the leaky commit', () => {
+  const { dir, g, commit, io } = repo()
+  try {
+    const m = commit('f', 'main', 'main')
+    g('update-ref', 'refs/remotes/origin/main', m)
+    g('checkout', '-qb', 'topic')
+    const leaky = commit('k', 'the value', 'push 1 adds it')
+    const clean = commit('k', 'gone', 'push 2 removes it')
+    const range = secretRange({ event: 'push', before: leaky, head: clean }, io)
+    assert.equal(range, `origin/main..${clean}`)
+    assert.ok(g('rev-list', range).split('\n').includes(leaky))
+    // The same push landing on main: main lacks nothing, so before..after.
+    g('update-ref', 'refs/remotes/origin/main', clean)
+    assert.equal(secretRange({ event: 'push', before: leaky, head: clean }, io), `${leaky}..${clean}`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
-test('leaks: the rules are the defaults plus UUIDs and self-declared placeholders, nothing by path', () => {
+test('leaks: the CLI refuses a head it does not have, before any download', () => {
+  const { dir, commit, env } = repo()
+  try {
+    const c1 = commit('f', '1', 'c1')
+    for (const [event, extra] of [['pull_request', { BASE_SHA: c1 }], ['push', { BEFORE_SHA: c1 }], ['workflow_call', {}]]) {
+      const r = spawnSync(process.execPath, [script, 'leaks'], { cwd: dir, encoding: 'utf8', env: { ...env, EVENT: event, HEAD_SHA: '2'.repeat(40), ...extra, GITHUB_STEP_SUMMARY: '' } })
+      assert.equal(r.status, 2, `${event}: ${r.stdout}${r.stderr}`)
+      assert.match(r.stderr, /head 2{40} is not a commit in this checkout/)
+      assert.doesNotMatch(r.stderr, /install: gitleaks/)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('leaks: gitleaks always redacts, reads the range with merges and reports to a file, not the log', () => {
+  const args = gitleaksArgs('/repo', 'a..b', '/tmp/g.toml', '/tmp/r.json')
+  assert.deepEqual(args.slice(0, 2), ['git', '/repo'])
+  for (const want of ['--redact', '--no-color', '--log-opts=--remerge-diff a..b', '--config', '/tmp/g.toml', '--exit-code', '--report-path', '/tmp/r.json']) assert.ok(args.includes(want), want)
+  assert.equal(args[args.indexOf('--exit-code') + 1], '1')
+  assert.equal(args[args.indexOf('--report-format') + 1], 'json')
+  assert.ok(!args.includes('--verbose'), '--verbose prints the line around a finding')
+  const line = findingLine({ RuleID: 'github-pat', File: 'a.js', StartLine: 3, Commit: 'abcdef0123456789', Fingerprint: 'abcdef0123456789:a.js:github-pat:3', Secret: 'REDACTED', Match: 'x', Line: 'y' })
+  assert.equal(line, 'github-pat a.js:3 commit abcdef012345 fingerprint abcdef0123456789:a.js:github-pat:3')
+})
+
+test('leaks: the allowlist holds for generic-api-key alone; our NetBird rule stands beside the defaults', () => {
   assert.match(GITLEAKS_CONFIG, /^\[extend\]\nuseDefault = true\n/)
   assert.doesNotMatch(GITLEAKS_CONFIG, /paths\s*=/)
-  const uuid = new RegExp(GITLEAKS_CONFIG.match(/'''(.*)'''/)[1])
+  const blocks = GITLEAKS_CONFIG.split('[[allowlists]]')
+  assert.equal(blocks.length, 3, 'two allowlists')
+  assert.match(blocks[1], /^targetRules = \["generic-api-key"\]$/m)
+  assert.doesNotMatch(blocks[2], /stopwords/, 'no stopword holds for every rule')
+  const spelled = [...blocks[2].matchAll(/'''\(\?i\)(.*?)'''/g)].map((m) => new RegExp(m[1], 'i'))
+  const standIn = (v) => spelled.some((re) => re.test(v))
+  for (const v of ['rk_test_FAKEFAKEFAKE', 'eyJhbGciOiJIUzI1NiJ9.eyJraW5kIjoiZGV2In0.fixture-signature', 'placeholder', 'not-a-real-key']) assert.ok(standIn(v), v)
+  // Built here, so this file holds nothing shaped like a live key.
+  const live = (rest) => ['sk', 'live', rest].join('_')
+  for (const v of [live('9fakeQ2xY7mKpLzR4tW'), 'MIIEowIBAAKCAQEAfixtureZ', live('placeholderish0Q'), 'dGVzdGZha2U']) assert.ok(!standIn(v), v)
+  const uuid = new RegExp(blocks[1].match(/'''(.*)'''/)[1])
   assert.ok(uuid.test('0b9a1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d'))
+  assert.ok(!uuid.test('0B9A1C2D-3E4F-4A5B-8C6D-7E8F9A0B1C2D'), 'uppercase, as NetBird writes its keys, stays a finding')
   assert.ok(!uuid.test('0b9a1c2d3e4f4a5b8c6d7e8f9a0b1c2d'), 'the same hex without its dashes')
+  const rule = new RegExp(blocks[0].match(/regex = '''\(\?i\)(.*)'''/)[1], 'i')
+  const key = randomUUID().toUpperCase()
+  for (const line of [`NB_SETUP_KEY=${key}`, `netbird up --setup-key ${key}`, `"setupKey": "${key.toLowerCase()}"`, `setup_key: '${key}'`]) {
+    assert.equal(line.match(rule)?.[1], line.includes(key) ? key : key.toLowerCase(), line)
+  }
+  assert.equal('setup_keys_total: 3'.match(rule), null)
+})
+
+// gitleaks itself, when SCANNING_GITLEAKS names its binary (the proof run;
+// CI's leak step runs the real thing on every push). The planted values are
+// built here at run time, so this file holds none that a scan would find.
+test('leaks: gitleaks with these rules finds UUID-shaped keys and leaves UUID ids alone', { skip: !process.env.SCANNING_GITLEAKS && 'SCANNING_GITLEAKS is not set' }, () => {
+  const { dir, commit } = repo()
+  try {
+    const u = () => randomUUID()
+    const name = (...p) => p.join('_')
+    const findings = (file, text) => {
+      commit(file, text, file)
+      const conf = join(dir, '..', `${file}.toml`)
+      const out = join(dir, '..', `${file}.json`)
+      writeFileSync(conf, GITLEAKS_CONFIG)
+      try {
+        const r = spawnSync(process.env.SCANNING_GITLEAKS, gitleaksArgs(dir, '-1 HEAD', conf, out), { cwd: dir, encoding: 'utf8' })
+        assert.ok(r.status === 0 || r.status === 1, r.stdout + r.stderr)
+        assert.doesNotMatch(r.stdout + r.stderr, /\bERR\b/)
+        return existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')).map((f) => f.RuleID).sort() : []
+      } finally {
+        rmSync(conf, { force: true })
+        rmSync(out, { force: true })
+      }
+    }
+    assert.deepEqual(findings('heroku.env', `${name('HEROKU', 'API', 'KEY')}="${u()}"\n`), ['heroku-api-key'])
+    assert.deepEqual(findings('snyk.env', `${name('SNYK', 'TOKEN')}=${u()}\n`), ['snyk-api-token'])
+    assert.deepEqual(findings('netbird.env', `${name('NB', 'SETUP', 'KEY')}=${u().toUpperCase()}\n`).filter((r) => r === 'netbird-setup-key'), ['netbird-setup-key'])
+    assert.deepEqual(findings('ids.ts', `const ${name('client', 'id')} = "${u()}"\nconst apiKey = "${u()}"\nconst ${name('client', 'secret')} = '${u()}'\n`), [], 'lowercase UUID ids stay quiet')
+    assert.deepEqual(findings('fixture.ts', `const ${name('api', 'key')} = "fixture-${u().replaceAll('-', '')}"\n`), [], 'a value that says it is a fixture')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('install: every scanner is pinned by version and SHA-256 for both architectures', () => {
@@ -307,5 +530,13 @@ test('image: --ref or --report, exactly one', () => {
     const r = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' })
     assert.equal(r.status, 2, args.join(' '))
     assert.match(r.stderr, /--ref <image@digest> or --report/)
+  }
+})
+
+test('image: --ref takes a digest, never a tag that can move', () => {
+  for (const ref of ['ghcr.io/fleetless/cloud:1.2.3', 'ghcr.io/fleetless/cloud@sha256:abc', `ghcr.io/fleetless/cloud:1@sha256:${'A'.repeat(64)}`]) {
+    const r = spawnSync(process.execPath, [script, 'image', '--ref', ref], { encoding: 'utf8' })
+    assert.equal(r.status, 2, ref)
+    assert.match(r.stderr, /is not <image>@sha256:<digest>/)
   }
 })
