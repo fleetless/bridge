@@ -272,35 +272,44 @@ install_check() {
         '
 }
 
-declare -A PIDS STATUS
+# Indexed arrays in distribution order, not associative ones: macOS ships
+# bash 3.2, which has no `declare -A`, and contributors run this script there.
+PIDS=()
+STATUS=()
+i=0
 for d in $FLEETLESS_DISTROS; do
     others=$(for o in $FLEETLESS_DISTROS; do [ "$o" = "$d" ] || printf '%s ' "$o"; done)
     log="$WORK/install/$d/log"
     mkdir -p "$(dirname "$log")"
     echo "=== $d: installing from suite '$d', and refusing $others ===" >&2
     install_check "$d" "$others" > "$log" 2>&1 &
-    PIDS[$d]=$!
+    PIDS[i]=$!
     if [ "${FLEETLESS_APT_VERIFY_SERIAL:-}" = 1 ]; then
-        wait "${PIDS[$d]}" && STATUS[$d]=0 || STATUS[$d]=$?
+        wait "${PIDS[i]}" && STATUS[i]=0 || STATUS[i]=$?
     fi
+    i=$((i + 1))
 done
 
 # Every check is waited for, a failed one included, before anything is
 # reported: a script that stopped at the first failure would leave the others
 # running and their results unread.
+# The log goes to stderr with the markers around it: on two streams, a CI
+# log interleaves them and a log no longer sits between its own markers.
 FAILED=""
+i=0
 for d in $FLEETLESS_DISTROS; do
-    if [ -z "${STATUS[$d]:-}" ]; then
-        wait "${PIDS[$d]}" && STATUS[$d]=0 || STATUS[$d]=$?
+    if [ -z "${STATUS[i]:-}" ]; then
+        wait "${PIDS[i]}" && STATUS[i]=0 || STATUS[i]=$?
     fi
     echo "=== $d: log of $(install_container "$d") ===" >&2
-    cat "$WORK/install/$d/log"
-    if [ "${STATUS[$d]}" = 0 ]; then
+    cat "$WORK/install/$d/log" >&2
+    if [ "${STATUS[i]}" = 0 ]; then
         echo "=== $d: OK ===" >&2
     else
-        echo "=== $d: FAILED (exit ${STATUS[$d]}) ===" >&2
+        echo "=== $d: FAILED (exit ${STATUS[i]}) ===" >&2
         FAILED="$FAILED $d"
     fi
+    i=$((i + 1))
 done
 
 if [ -n "$FAILED" ]; then
