@@ -1,5 +1,23 @@
-# Format settings only; the lint selection comes with the lint job.
 line-length = 100
 target-version = "py310"
 # Vendored from the contracts package and replaced whole on each re-vendor.
 extend-exclude = ["test/contracts"]
+# A path named on the command line is still excluded, so a vendored file
+# handed to ruff by name (an editor, a pre-commit hook) is left alone too.
+force-exclude = true
+
+[lint]
+# No `UP` yet: its rewrites follow `target-version`, which stays at Humble's
+# Python 3.10 while Humble is in the matrix; when Humble leaves, the target
+# rises and `UP` rewrites the code once. Today's findings are baselined as
+# line-level `# noqa` comments, which move with the code they excuse.
+select = ["E", "F", "W", "I", "B", "SIM", "RUF", "T20", "C901"]
+# Rules not selected here that existing `# noqa` comments name, each with the
+# reason the line breaks it: a broad `except` that reports and carries on, a
+# parameter that shadows a builtin to match the standard library's signature,
+# a stub documented on its subclasses. Listed so `RUF100` keeps those reasons
+# rather than calling the directives unused.
+external = ["A002", "BLE001", "D102"]
+
+[lint.mccabe]
+max-complexity = 15
