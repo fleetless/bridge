@@ -25,7 +25,7 @@
 // `install` fetches a pinned scanner and checks its SHA-256.
 //
 // An allowlist entry is { id, package, reachable, reason, review_by }; an image
-// entry may add `location`, a path prefix in the image, and then excuses only
+// entry may add `location`, a directory in the image, and then excuses only
 // findings under it. The gate fails on a finding without an entry, an entry
 // past review_by, an entry that is not valid, and (audit only) an entry nothing
 // reports any more: the list must not outlive what it excuses. In `image` such
@@ -164,9 +164,12 @@ export function readAllowlist(doc, { now = today(), isPublic = false, locations 
   return { entries, problems }
 }
 
+/** Is a path the location itself or inside it: `/usr/lib` holds `/usr/lib/x`, never `/usr/lib64/x`. */
+const under = (path, location) => path === location || path.startsWith(location.endsWith('/') ? location : `${location}/`)
+
 /** Does an entry excuse a finding: same id and package, and every path under its location. */
 const covers = (e, f) => e.id === f.id && e.package === f.package &&
-  (typeof e.location !== 'string' || ((f.locations ?? []).length > 0 && f.locations.every((p) => p.startsWith(e.location))))
+  (typeof e.location !== 'string' || ((f.locations ?? []).length > 0 && f.locations.every((p) => under(p, e.location))))
 
 /**
  * Holds findings ({ id, package, severity, title, locations? }) against an
@@ -337,8 +340,11 @@ export function secretRange({ event, base, head, before }, { isCommit, count }) 
  * The `git log` options gitleaks reads a range with. `--remerge-diff` shows
  * what a merge commit itself changed beyond the automatic merge (a conflict
  * resolution, a file added in it): plain `git log -p` shows no diff for a merge.
+ * `--text` shows every file as text: a path that `.gitattributes` marks
+ * `-diff` or `binary`, or that git takes for binary, would otherwise reach
+ * gitleaks as "Binary files differ" and nothing else.
  */
-export const logOpts = (range) => `--remerge-diff ${range}`
+export const logOpts = (range) => `--text --remerge-diff ${range}`
 
 /**
  * gitleaks' arguments for a range. Findings are always redacted and go to a
