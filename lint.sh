@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Lints the bridge on the host: ruff's rules, ruff's format check, and the
-# size ceiling (ceiling.py). No arguments; it exits non-zero on any finding.
+# size ceiling (ceiling.py). It exits non-zero on any finding.
 #   ./lint.sh
+#   ./lint.sh --prune [ruff arguments]
+#
+# **--prune lists the `# noqa` directives that excuse nothing any more**
+# (ruff's RUF100, which ruff.toml leaves out of the ordinary run, so a fix
+# never turns the lint red). The baseline is pruned once per step, in a pull
+# request of its own; `./lint.sh --prune --fix` removes them. Nothing else
+# runs, and CI never passes this.
 #
 # **ruff is a pinned release binary, fetched here, not a pip package.** The
 # test image has no pip by design, and a ruff from whatever pip resolves
@@ -16,6 +23,15 @@
 # library only). The binary is kept under $XDG_CACHE_HOME (default
 # ~/.cache), so only the first run downloads.
 set -euo pipefail
+
+prune=0
+if [ "${1:-}" = --prune ]; then
+    prune=1
+    shift
+elif [ "$#" -gt 0 ]; then
+    echo "usage: ./lint.sh [--prune [ruff arguments]]" >&2
+    exit 2
+fi
 
 RUFF_VERSION=0.17.6
 
@@ -64,6 +80,11 @@ if ! binary_is_pinned; then
 fi
 
 cd "$ROOT"
+if [ "$prune" = 1 ]; then
+    # --extend-select, not --select: RUF100 has to know which rules are
+    # selected to tell a stale directive from one for a rule left out.
+    exec "$RUFF" check --extend-select RUF100 "$@" .
+fi
 # All three run even when one fails, so one run shows every finding.
 status=0
 "$RUFF" check . || status=1
