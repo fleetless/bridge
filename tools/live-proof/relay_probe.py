@@ -55,10 +55,10 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from aiortc import RTCConfiguration, RTCIceGatherer, RTCIceServer, RTCPeerConnection  # noqa: E402, RUF100
+from aiortc import RTCConfiguration, RTCIceGatherer, RTCIceServer, RTCPeerConnection  # noqa: E402
 
-from fleetless_bridge import live  # noqa: E402, RUF100
-from fleetless_bridge.camera import LatestFrameHolder  # noqa: E402, RUF100
+from fleetless_bridge import live  # noqa: E402
+from fleetless_bridge.camera import LatestFrameHolder  # noqa: E402
 
 
 def log(*args):
