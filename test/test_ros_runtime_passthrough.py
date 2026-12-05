@@ -50,6 +50,7 @@ from fleetless_bridge import (
     live_passthrough,
     passthrough,
     ros_runtime,
+    runtime_cameras,
 )
 from fleetless_bridge.link_mode import LowBandwidthSettings
 from fleetless_bridge.protocol import (
@@ -209,6 +210,7 @@ def compressed_video(monkeypatch):
         return _CompressedVideo if name == COMPRESSED_VIDEO_TYPE else real(name)
 
     monkeypatch.setattr(ros_runtime, "get_message", get_message)
+    monkeypatch.setattr(runtime_cameras, "get_message", get_message)
     monkeypatch.setattr(ros_runtime._RosSourceAdapter, "start", lambda self: None)
     return _CompressedVideo
 
@@ -359,6 +361,11 @@ def test_a_class_of_that_name_without_the_fields_is_refused_when_applied(monkeyp
     real = ros_runtime.get_message
     monkeypatch.setattr(
         ros_runtime,
+        "get_message",
+        lambda name: Impostor if name == COMPRESSED_VIDEO_TYPE else real(name),
+    )
+    monkeypatch.setattr(
+        runtime_cameras,
         "get_message",
         lambda name: Impostor if name == COMPRESSED_VIDEO_TYPE else real(name),
     )
