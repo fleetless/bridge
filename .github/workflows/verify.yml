@@ -217,7 +217,8 @@ jobs:
   #
   # Only the start is cached. The installs that apt/verify-suites.sh proves
   # still run in a bare ros:<distro>, from a repository built in this job,
-  # and release.yml packages the merged commit without these images.
+  # three at once; release.yml packages the merged commit without these
+  # images.
   package:
     runs-on: ubuntu-latest
     steps:

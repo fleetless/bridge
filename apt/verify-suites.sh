@@ -25,6 +25,15 @@
 # name.** Nothing stops, kills or removes a container or a network it did not
 # create.
 #
+# **The three install checks run at the same time**, each in its own
+# container, named after its distribution and this script's PID, with its
+# own log under build/apt-verify/install/<distro>/; they share nothing but the
+# throwaway server. Each one is about a minute of downloading a distribution's
+# ROS dependencies, and one after another they were most of CI's `package`
+# job. The logs are printed in distribution order once every check has
+# ended. FLEETLESS_APT_VERIFY_SERIAL=1 runs them one after another instead,
+# for a machine whose bandwidth three at once would only split.
+#
 # What it does NOT prove, said out loud:
 #   * nothing about the production signing key -- a throwaway key is generated
 #     inside the repository container and dies with it. `SignWith:` is the one
@@ -66,10 +75,24 @@ for d in $FLEETLESS_DISTROS; do
     DEBS="$DEBS $deb"
 done
 
+case "${FLEETLESS_APT_VERIFY_SERIAL:-}" in
+    "" | 1) ;;
+    *)
+        echo "verify-suites.sh: FLEETLESS_APT_VERIFY_SERIAL is '$FLEETLESS_APT_VERIFY_SERIAL'; it is 1 or unset." >&2
+        exit 2
+        ;;
+esac
+
+# The install check's container for one distribution: this run's, by its PID,
+# so that two runs on one machine never remove each other's.
+install_container() {
+    printf 'fleetless-apt-verify-%s-%s' "$1" "$$"
+}
+
 cleanup() {
     $DOCKER rm -f "$SERVE" >/dev/null 2>&1 || true
     for d in $FLEETLESS_DISTROS; do
-        $DOCKER rm -f "fleetless-apt-verify-$d" >/dev/null 2>&1 || true
+        $DOCKER rm -f "$(install_container "$d")" >/dev/null 2>&1 || true
     done
     $DOCKER network rm "$NET" >/dev/null 2>&1 || true
 }
@@ -182,13 +205,11 @@ for _ in $(seq 1 30); do
 done
 [ "$ready" = yes ] || { echo "verify-suites.sh: the throwaway apt server never answered." >&2; exit 1; }
 
-FAILED=""
-for d in $FLEETLESS_DISTROS; do
-    others=$(for o in $FLEETLESS_DISTROS; do [ "$o" = "$d" ] || printf '%s ' "$o"; done)
-    echo "=== $d: installing from suite '$d', and refusing $others ===" >&2
-    if $DOCKER run --rm --name "fleetless-apt-verify-$d" --network "$NET" \
-        -e "DISTRO=$d" -e "OTHERS=$others" \
-        "ros:$d" bash -c '
+# install_check <distro> <the other distributions>
+install_check() {
+    $DOCKER run --rm --name "$(install_container "$1")" --network "$NET" \
+        -e "DISTRO=$1" -e "OTHERS=$2" \
+        "ros:$1" bash -c '
             set -e
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
@@ -248,10 +269,36 @@ for d in $FLEETLESS_DISTROS; do
                 fi
             done
             exit $rc
-        '; then
+        '
+}
+
+declare -A PIDS STATUS
+for d in $FLEETLESS_DISTROS; do
+    others=$(for o in $FLEETLESS_DISTROS; do [ "$o" = "$d" ] || printf '%s ' "$o"; done)
+    log="$WORK/install/$d/log"
+    mkdir -p "$(dirname "$log")"
+    echo "=== $d: installing from suite '$d', and refusing $others ===" >&2
+    install_check "$d" "$others" > "$log" 2>&1 &
+    PIDS[$d]=$!
+    if [ "${FLEETLESS_APT_VERIFY_SERIAL:-}" = 1 ]; then
+        wait "${PIDS[$d]}" && STATUS[$d]=0 || STATUS[$d]=$?
+    fi
+done
+
+# Every check is waited for, a failed one included, before anything is
+# reported: a script that stopped at the first failure would leave the others
+# running and their results unread.
+FAILED=""
+for d in $FLEETLESS_DISTROS; do
+    if [ -z "${STATUS[$d]:-}" ]; then
+        wait "${PIDS[$d]}" && STATUS[$d]=0 || STATUS[$d]=$?
+    fi
+    echo "=== $d: log of $(install_container "$d") ===" >&2
+    cat "$WORK/install/$d/log"
+    if [ "${STATUS[$d]}" = 0 ]; then
         echo "=== $d: OK ===" >&2
     else
-        echo "=== $d: FAILED ===" >&2
+        echo "=== $d: FAILED (exit ${STATUS[$d]}) ===" >&2
         FAILED="$FAILED $d"
     fi
 done
