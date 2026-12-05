@@ -35,6 +35,66 @@ def test_the_verify_matrix_is_the_distribution_table():
     assert [d.strip() for d in match.group(1).split(",")] == _table_distros()
 
 
+def _verify_jobs():
+    return yaml.safe_load((ROOT / ".github" / "workflows" / "verify.yml").read_text())["jobs"]
+
+
+def _deb_image_steps(job):
+    """The steps of one job that build Dockerfile.package, by the distribution
+    their build argument names."""
+    steps = {}
+    for step in job["steps"]:
+        with_ = step.get("with") or {}
+        if with_.get("file") == "Dockerfile.package":
+            distro = with_["build-args"].split("=", 1)[1]
+            assert distro not in steps, "two Dockerfile.package steps for {}".format(distro)
+            steps[distro] = with_
+    return steps
+
+
+def test_the_package_job_loads_one_build_image_per_distribution():
+    # A step list cannot loop over the table, so the package job spells one
+    # load per distribution out. A distribution missing here has no
+    # fleetless-bridge-deb-<distro>, and build-deb.sh refuses it under
+    # FLEETLESS_DEB_BUILD_IMAGE=1 -- on the runner, after the parts ran.
+    package = _verify_jobs()["package"]
+    steps = _deb_image_steps(package)
+    assert sorted(steps) == sorted(_table_distros())
+    for distro, with_ in steps.items():
+        assert with_["tags"] == "fleetless-bridge-deb-{}".format(distro)
+        assert with_["cache-from"].startswith("type=gha,scope=deb-image-{}-".format(distro)), with_[
+            "cache-from"
+        ]
+        assert "cache-to" not in with_, "the image job writes the cache, not package"
+    run = [step for step in package["steps"] if step.get("run") == "./ci/package.sh"]
+    assert len(run) == 1, "package runs ./ci/package.sh exactly once"
+    assert run[0].get("env", {}).get("FLEETLESS_DEB_BUILD_IMAGE") == "1"
+
+
+def test_the_image_job_writes_the_cache_the_package_job_reads():
+    image = _verify_jobs()["image"]
+    (with_,) = _deb_image_steps(image).values()
+    assert with_["build-args"] == "ROS_DISTRO_TAG=${{ matrix.distro }}"
+    scope = "scope=deb-image-${{ matrix.distro }}-${{ steps.week.outputs.week }}"
+    assert with_["cache-from"] == "type=gha," + scope
+    assert with_["cache-to"] == "type=gha,mode=max,ignore-error=true," + scope
+    for distro, loaded in _deb_image_steps(_verify_jobs()["package"]).items():
+        assert loaded["cache-from"] == "type=gha,scope=deb-image-{}-{}".format(
+            distro, "${{ steps.week.outputs.week }}"
+        )
+
+
+def test_build_deb_reads_its_toolchain_off_dockerfile_deb():
+    # build-deb.sh installs this list into a bare ros:<distro>; the build
+    # image installs it at build time. One line, read by both.
+    toolchain = re.findall(
+        r'^ARG DEB_TOOLCHAIN="([^"]+)"$', (ROOT / "Dockerfile.package").read_text(), re.M
+    )
+    assert len(toolchain) == 1, "Dockerfile.package needs exactly one ARG DEB_TOOLCHAIN line"
+    assert "debhelper" in toolchain[0].split()
+    assert "Dockerfile.package" in (ROOT / "build-deb.sh").read_text()
+
+
 def _run_blocks():
     """Every `run:` of every step of every workflow, with its `${{ }}`
     expressions replaced by a word -- GitHub substitutes them before bash
