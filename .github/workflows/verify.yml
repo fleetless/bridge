@@ -209,13 +209,23 @@ jobs:
           package-manager-cache: false
       - run: node --test '.github/release/*.test.mjs'
 
+  # ruff's rules, ruff's format check and the size ceiling (lint.sh), on
+  # the host: ruff is a pinned, checksum-checked release binary, and the test
+  # image stays as it is. Runs beside the parts, and finishes long before
+  # them.
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./lint.sh
+
   # One check name a branch rule can require. The matrix's own checks are
   # `test (humble, 1)` to `test (lyrical, 7)` — they are named after
   # tools/distros.sh and the shard count and move with them, so a rule pinned
   # to them quietly stops protecting the part it can no longer find, and
   # covers nothing for one that arrives. This name does not move.
   verify:
-    needs: [image, test, shards, package, release-logic]
+    needs: [image, test, shards, package, release-logic, lint]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -226,9 +236,10 @@ jobs:
           SHARDS: ${{ needs.shards.result }}
           PACKAGE: ${{ needs.package.result }}
           RELEASE_LOGIC: ${{ needs.release-logic.result }}
+          LINT: ${{ needs.lint.result }}
         run: |
           set -euo pipefail
-          echo "image=$IMAGE test=$TEST shards=$SHARDS package=$PACKAGE release-logic=$RELEASE_LOGIC"
+          echo "image=$IMAGE test=$TEST shards=$SHARDS package=$PACKAGE release-logic=$RELEASE_LOGIC lint=$LINT"
           # `if: always()` above is the load-bearing half. Without it this job
           # is *skipped* when a dependency fails, and GitHub counts a skipped
           # required check as satisfied — this would report green exactly when
@@ -250,3 +261,5 @@ jobs:
           # `release-logic` needs nothing else, so it never skips: anything
           # but success is the release logic itself, not a knock-on failure.
           [ "$RELEASE_LOGIC" = success ] || { echo "the release logic's own tests did not pass" >&2; exit 1; }
+          # `lint` needs nothing else either.
+          [ "$LINT" = success ] || { echo "the lint found something (./lint.sh)" >&2; exit 1; }
