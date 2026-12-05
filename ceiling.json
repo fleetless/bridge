@@ -1,0 +1,252 @@
+{
+  "pending": {
+    "fleetless_bridge/ros_runtime.py": "split into modules of its own (fleetless/fleetless#1393)"
+  },
+  "modules": {
+    "fleetless_bridge/camera_sources.py": {
+      "lines": 1611
+    },
+    "fleetless_bridge/client.py": {
+      "lines": 2972
+    },
+    "fleetless_bridge/failsafe.py": {
+      "lines": 1072
+    },
+    "fleetless_bridge/failsafe_process.py": {
+      "lines": 1160
+    },
+    "fleetless_bridge/live.py": {
+      "lines": 1664
+    },
+    "fleetless_bridge/live_encoder.py": {
+      "lines": 1447
+    },
+    "fleetless_bridge/livekit_signal.py": {
+      "lines": 916
+    },
+    "fleetless_bridge/protocol.py": {
+      "lines": 2258
+    },
+    "fleetless_bridge/ros_runtime.py": {
+      "lines": 8461
+    },
+    "scripts/internal_markers.py": {
+      "lines": 2102
+    },
+    "test/test_camera_sources.py": {
+      "lines": 2346
+    },
+    "test/test_live.py": {
+      "lines": 2727
+    },
+    "test/test_protocol.py": {
+      "lines": 2199
+    },
+    "test/test_ros_runtime.py": {
+      "lines": 11391
+    }
+  },
+  "functions": {
+    "fleetless_bridge/camera.py": {
+      "jpeg_size": {
+        "lines": 88,
+        "complexity": 19
+      }
+    },
+    "fleetless_bridge/client.py": {
+      "BridgeClient.__init__": {
+        "lines": 133
+      },
+      "BridgeClient._converse": {
+        "lines": 234,
+        "complexity": 29
+      },
+      "BridgeClient._handle_config": {
+        "lines": 97
+      }
+    },
+    "fleetless_bridge/failsafe.py": {
+      "FailsafeWatchdog._handle": {
+        "lines": 165,
+        "complexity": 25
+      },
+      "FailsafeWatchdog._spawn_and_test": {
+        "lines": 85
+      }
+    },
+    "fleetless_bridge/h264.py": {
+      "parse_sps": {
+        "complexity": 19
+      }
+    },
+    "fleetless_bridge/live.py": {
+      "LivePublisher.__init__": {
+        "lines": 89
+      },
+      "LivePublisher.start": {
+        "lines": 157
+      }
+    },
+    "fleetless_bridge/live_encoder.py": {
+      "Pipeline.__init__": {
+        "lines": 92
+      }
+    },
+    "fleetless_bridge/livekit_signal.py": {
+      "parse_join": {
+        "complexity": 16
+      }
+    },
+    "fleetless_bridge/passthrough.py": {
+      "PassthroughStream.push": {
+        "lines": 106
+      }
+    },
+    "fleetless_bridge/protocol.py": {
+      "parse_cloud_message": {
+        "lines": 232,
+        "complexity": 58
+      }
+    },
+    "fleetless_bridge/ros_runtime.py": {
+      "RosRuntime.__init__": {
+        "lines": 332
+      },
+      "RosRuntime._apply_cameras": {
+        "lines": 99
+      },
+      "RosRuntime._asset_upload_headers": {
+        "lines": 83
+      },
+      "RosRuntime._cancel_job": {
+        "lines": 161,
+        "complexity": 17
+      },
+      "RosRuntime._check_action_server_liveness": {
+        "lines": 122
+      },
+      "RosRuntime._create_camera": {
+        "lines": 187
+      },
+      "RosRuntime._emit_job_heartbeats": {
+        "lines": 95
+      },
+      "RosRuntime._extract_dae_texture_references": {
+        "lines": 88
+      },
+      "RosRuntime._next_snapshot": {
+        "lines": 106
+      },
+      "RosRuntime._on_goal_response": {
+        "lines": 86
+      },
+      "RosRuntime._run_asset_sync": {
+        "lines": 460,
+        "complexity": 32
+      },
+      "RosRuntime._settle_orphaned_job": {
+        "lines": 89
+      },
+      "RosRuntime._start_live": {
+        "lines": 313,
+        "complexity": 17
+      },
+      "RosRuntime._upload_asset_bytes": {
+        "lines": 101
+      },
+      "RosRuntime._upload_asset_stream": {
+        "lines": 105
+      },
+      "RosRuntime.start": {
+        "lines": 136
+      }
+    },
+    "scripts/internal_markers.py": {
+      "detectors": {
+        "lines": 992
+      }
+    },
+    "test/rtsp_test_server.py": {
+      "RtspTestServer._serve": {
+        "lines": 100,
+        "complexity": 22
+      }
+    },
+    "test/test_camera_sources.py": {
+      "test_a_healthy_rtsp_camera_can_wait_behind_several_broken_ones_at_the_full_timeout": {
+        "lines": 106
+      },
+      "test_a_mixed_transport_fleet_keeps_same_transport_parallel_and_cross_transport_excluded": {
+        "lines": 87
+      }
+    },
+    "test/test_client_cameras.py": {
+      "test_a_snapshot_that_would_exceed_the_socket_ceiling_never_closes_it": {
+        "lines": 109
+      }
+    },
+    "test/test_early_stop.py": {
+      "_stop_at": {
+        "lines": 87
+      }
+    },
+    "test/test_live_passthrough.py": {
+      "test_a_real_sender_forwards_the_units_and_a_real_receiver_decodes_the_pictures": {
+        "lines": 125
+      }
+    },
+    "test/test_ros_runtime.py": {
+      "_start_fibonacci_server": {
+        "lines": 216,
+        "complexity": 16
+      },
+      "test_a_command_published_at_the_bridges_match_reaches_a_subscriber_in_another_process": {
+        "lines": 82
+      },
+      "test_a_restart_longer_than_the_result_bound_still_asks_the_server": {
+        "lines": 110
+      },
+      "test_a_restart_longer_than_the_result_bound_still_asks_the_server.body": {
+        "lines": 82
+      },
+      "test_dae_per_file_sentinels_share_the_sync_wide_reference_ceiling": {
+        "lines": 83
+      },
+      "test_run_asset_sync_caps_dae_references_across_the_whole_sync": {
+        "lines": 81
+      }
+    },
+    "tools/capture_camera_state.py": {
+      "_handle": {
+        "lines": 84
+      }
+    },
+    "tools/cpu-sample/cpu_sample.py": {
+      "main": {
+        "lines": 82
+      }
+    },
+    "tools/encoder-proof/encoder_proof.py": {
+      "_prove_colours": {
+        "lines": 85
+      },
+      "prove": {
+        "lines": 139,
+        "complexity": 18
+      },
+      "read_sps": {
+        "complexity": 19
+      }
+    },
+    "tools/live-proof/publish.py": {
+      "run": {
+        "lines": 87
+      }
+    },
+    "tools/live-proof/soak.py": {
+      "run": {
+        "lines": 141
+      }
+    }
+  }
+}
