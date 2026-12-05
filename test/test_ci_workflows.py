@@ -84,7 +84,7 @@ def test_the_image_job_writes_the_cache_the_package_job_reads():
         )
 
 
-def test_build_deb_reads_its_toolchain_off_dockerfile_deb():
+def test_build_deb_reads_its_toolchain_off_dockerfile_package():
     # build-deb.sh installs this list into a bare ros:<distro>; the build
     # image installs it at build time. One line, read by both.
     toolchain = re.findall(
