@@ -10,7 +10,7 @@ requirement that can be broken with the elements in the test image is broken
 here once.
 """
 
-import importlib.util
+import importlib.util  # noqa: I001
 import io
 import pathlib
 
@@ -187,7 +187,7 @@ def test_the_parameter_set_is_read_as_a_receiver_reads_it():
     """Against `h264parse`, for the stand-in's baseline stream, and for a
     high-profile stream with every colour field set, which takes the other
     branch through the syntax."""
-    import av
+    import av  # noqa: I001
     import numpy as np
     from fractions import Fraction
 
@@ -293,7 +293,7 @@ def test_the_command_for_a_robot_s_cameras_passes_the_stand_in(bitrate):
     them."""
     out = io.StringIO()
     code = proof.main(
-        ["--backend", "stand-in", "--width", "1024", "--height", "768", "--fps", "2"] + bitrate,
+        ["--backend", "stand-in", "--width", "1024", "--height", "768", "--fps", "2"] + bitrate,  # noqa: RUF005
         out=out,
     )
     said = out.getvalue()

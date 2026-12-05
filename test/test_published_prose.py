@@ -35,7 +35,7 @@ The last section of this file covers `scripts/verify_commit_messages.py`, which
 shipped with no test of any kind.
 """
 
-import os
+import os  # noqa: F401
 import pathlib
 import re
 import subprocess
@@ -46,7 +46,7 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import verify_commit_messages  # noqa: E402
+import verify_commit_messages  # noqa: E402, I001
 import internal_markers  # noqa: E402
 from internal_markers import (  # noqa: E402
     COMMIT_DETECTOR_FLOOR,
@@ -315,7 +315,7 @@ def test_the_cli_skips_the_exempt_files_and_reports_the_rest(monkeypatch, capsys
         (tmp_path / f).write_text((ROOT / f).read_text())
     (tmp_path / "extra.py").write_text("# {}\n".format(label.must_match[0]))
     files = FileSet()
-    files.readable = sorted(EXEMPT) + ["extra.py"]
+    files.readable = sorted(EXEMPT) + ["extra.py"]  # noqa: RUF005
     files.tracked, files.installed, files.vendored = list(files.readable), [], []
     monkeypatch.setattr(internal_markers, "ROOT", tmp_path)
     monkeypatch.setattr(internal_markers, "public_file_set", lambda: files)
@@ -716,7 +716,7 @@ def _throwaway_repo(tmp_path, messages):
 
     def run(*args):
         subprocess.run(
-            ["git"] + list(args),
+            ["git"] + list(args),  # noqa: RUF005
             cwd=str(root),
             check=True,
             stdout=subprocess.PIPE,
@@ -736,7 +736,7 @@ def _throwaway_repo(tmp_path, messages):
 
 def _run_main(monkeypatch, root, argv):
     monkeypatch.setattr(verify_commit_messages, "ROOT", root)
-    monkeypatch.setattr(sys, "argv", ["verify_commit_messages.py"] + argv)
+    monkeypatch.setattr(sys, "argv", ["verify_commit_messages.py"] + argv)  # noqa: RUF005
     for name in ("CI_COMMIT_BEFORE_SHA", "CI_COMMIT_SHA"):
         monkeypatch.delenv(name, raising=False)
     return verify_commit_messages.main()

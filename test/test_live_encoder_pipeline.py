@@ -145,7 +145,7 @@ def test_a_library_loaded_after_gstreamer_can_still_raise_an_error():
         "from fleetless_bridge import live_encoder\n"
         "from fleetless_bridge.live_encoder import Pipeline, STAND_IN\n"
         "import av, fractions\n"
-        "frame = av.VideoFrame.from_ndarray(numpy.zeros((48, 64, 3), numpy.uint8), format='rgb24')\n"
+        "frame = av.VideoFrame.from_ndarray(numpy.zeros((48, 64, 3), numpy.uint8), format='rgb24')\n"  # noqa: E501
         "frame.pts, frame.time_base = 0, fractions.Fraction(1, 90000)\n"
         "pipeline = Pipeline(STAND_IN, width=64, height=48, fps=15, bitrate_bps=500000)\n"
         "assert pipeline.encode(frame, False)\n"
@@ -286,7 +286,7 @@ def test_the_planes_are_copied_row_by_row_to_where_the_layout_puts_them():
     luma = np.arange(1, 25, dtype=np.uint8).reshape(4, 6)
     blue = np.arange(101, 107, dtype=np.uint8).reshape(2, 3)
     red = np.arange(201, 207, dtype=np.uint8).reshape(2, 3)
-    for plane, samples in zip(frame.planes, (luma, blue, red)):
+    for plane, samples in zip(frame.planes, (luma, blue, red)):  # noqa: B905
         rows = np.frombuffer(plane, np.uint8).reshape(-1, plane.line_size)
         rows[: samples.shape[0], : samples.shape[1]] = samples
 
@@ -583,7 +583,7 @@ def test_a_chain_that_delivers_nothing_fails_after_the_time_limit():
 def test_a_setting_the_installed_element_does_not_have_is_left_out():
     """The same encoder element has gained and lost properties between
     GStreamer versions. A missing tuning knob is not a missing encoder."""
-    chain = _variant(settings=STAND_IN.settings + (("no-such-property-894", "1"),))
+    chain = _variant(settings=STAND_IN.settings + (("no-such-property-894", "1"),))  # noqa: RUF005
     pipeline = _pipeline(chain)
     try:
         assert pipeline.encode(moving_frame(0), False)

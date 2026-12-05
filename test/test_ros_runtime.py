@@ -10,7 +10,7 @@ after `rt.start()` is enough for a helper publisher: publishing does not
 need the helper node to be spinning, only subscribing does.
 """
 
-import asyncio
+import asyncio  # noqa: I001
 import concurrent.futures
 import dataclasses
 import http.server
@@ -78,7 +78,7 @@ from fleetless_bridge.ros_runtime import (
     PARTING_FAILSAFE_ACK_TIMEOUT_S,
     WATCHDOG_INTERVAL_S,
     URDF_ASSET_NAME,
-    AssetProgress,
+    AssetProgress,  # noqa: F401
     CameraStateQueue,
     CameraStateUpdate,
     DAE_SCAN_MAX_BYTES,
@@ -189,7 +189,7 @@ _FIBONACCI_STOP_JOIN_TIMEOUT_S = 2.0
 _fibonacci_server_log = logging.getLogger("test_ros_runtime.fibonacci_server")
 
 
-def _start_fibonacci_server(
+def _start_fibonacci_server(  # noqa: C901
     *,
     action_name="/count",
     steps=5,
@@ -654,7 +654,7 @@ class _WitnessProcess:
     def wait_for(self, ev, timeout, what):
         # Stops waiting as soon as the process is gone: a dead witness will
         # not report anything, and its exit code says more than a timeout.
-        try:
+        try:  # noqa: SIM105
             wait_until(
                 lambda: self.first(ev) is not None or self.process.poll() is not None,
                 timeout=timeout,
@@ -683,7 +683,7 @@ class _WitnessProcess:
                 self.process.wait(timeout=WITNESS_PROCESS_STOP_TIMEOUT_S)
             except subprocess.TimeoutExpired:
                 self.process.kill()
-                try:
+                try:  # noqa: SIM105
                     self.process.wait(timeout=WITNESS_PROCESS_STOP_TIMEOUT_S)
                 except subprocess.TimeoutExpired:
                     pass
@@ -1299,7 +1299,7 @@ def test_the_datapoint_fields_the_runtime_reads_are_the_contracts_robot_fields()
         # datapoint would leave `_update_sampler` out of this test unseen.
         for name in ("_create", "_update_sampler"):
 
-            def spy(slug, dp, original=getattr(rt, name), name=name):
+            def spy(slug, dp, original=getattr(rt, name), name=name):  # noqa: B008
                 paths.append(name)
                 return original(slug, dp)
 
@@ -3495,7 +3495,7 @@ def test_an_external_goal_occupies_its_slug_and_can_be_cancelled():
         try:
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             rt.set_robot_id("robot-xyz")
-            goal_id, _goal_handle, stop_sender = _send_goal_directly("/count", order=5)
+            goal_id, _goal_handle, stop_sender = _send_goal_directly("/count", order=5)  # noqa: RUF059
             try:
                 first = await asyncio.wait_for(rt.jobs.updates.get(), timeout=3.0)
                 assert first.origin == "external"
@@ -5044,7 +5044,7 @@ def test_job_query_answers_an_external_job_the_same_way_as_an_own_one():
         try:
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             rt.set_robot_id("robot-xyz")
-            goal_id, _goal_handle, stop_sender = _send_goal_directly("/count", order=5)
+            goal_id, _goal_handle, stop_sender = _send_goal_directly("/count", order=5)  # noqa: RUF059
             try:
                 first = await asyncio.wait_for(rt.jobs.updates.get(), timeout=3.0)
                 jobs, unknown = await rt.job_query([first.job_id])
@@ -6127,7 +6127,7 @@ def test_a_command_published_at_the_bridges_match_reaches_a_subscriber_in_anothe
                 )
             except AssertionError:
                 raise AssertionError(
-                    "{}: the bridge's publisher never matched the witness process within {}s: {}".format(
+                    "{}: the bridge's publisher never matched the witness process within {}s: {}".format(  # noqa: E501
                         topic, WITNESS_PROCESS_READY_TIMEOUT_S, witness.describe()
                     )
                 ) from None
@@ -6136,7 +6136,7 @@ def test_a_command_published_at_the_bridges_match_reaches_a_subscriber_in_anothe
             rx = witness.wait_for(
                 "rx",
                 DELIVERY_TIMEOUT_S,
-                "the command published at the bridge's match never reached the subscriber in another process",
+                "the command published at the bridge's match never reached the subscriber in another process",  # noqa: E501
             )
             matched = witness.first("matched")
             # The witness polls for its match, so its `matched` event can come
@@ -6149,7 +6149,7 @@ def test_a_command_published_at_the_bridges_match_reaches_a_subscriber_in_anothe
                 order = "not resolved, the command arrived before the witness reported its match"
             else:
                 order = "publish before the witness's match"
-            print(
+            print(  # noqa: T201
                 "witness order: {} (t_pub={:.6f}, matched={}, rx={:.6f})".format(
                     order,
                     t_pub,
@@ -6904,7 +6904,7 @@ def test_a_real_config_apply_reports_a_source_failure_with_nobody_watching_end_t
     assert state.cause == "source"
     assert state.request_id is None  # unsolicited — answers no camera_start/camera_stop
     assert state.error is not None
-    code, message = state.error
+    code, message = state.error  # noqa: RUF059
     assert code == "source_unreachable"
 
 
@@ -7824,7 +7824,7 @@ class _FakeLivePublisher:
     reporting) is what these tests are for, not live.py's own mechanics
     (covered in test_live.py)."""
 
-    instances = []
+    instances = []  # noqa: RUF012
 
     #: Never paused: these tests are about the orchestration, and a fake that
     #: paused would stop the camera converting for live (`conversion_wanted`).
@@ -9678,7 +9678,7 @@ def test_a_rate_limited_upload_waits_the_retry_after_ms_it_was_told():
 
     async def body(rt):
         await _publish_urdf_and_wait(rt)
-        server, url, stop = _start_rate_limited_upload_server(
+        server, url, stop = _start_rate_limited_upload_server(  # noqa: RUF059
             rate_limit_names={_RESOLVABLE_MESH_URI}, retries_needed=1, retry_after_ms=retry_after_ms
         )
         try:
@@ -9933,7 +9933,7 @@ def test_run_asset_sync_uploads_a_dae_internal_texture_and_totals_it_upfront():
 def test_dae_internal_texture_file_refusal_retains_its_reference():
     dae_uri = "package://{}/meshes/arm.dae".format(_DAE_PACKAGE)
     texture_name = "package://{}/meshes/textures/skin.png".format(_DAE_PACKAGE)
-    urdf = '<robot name="test"><link name="base"><visual><geometry><mesh filename="{}"/></geometry></visual></link></robot>'.format(
+    urdf = '<robot name="test"><link name="base"><visual><geometry><mesh filename="{}"/></geometry></visual></link></robot>'.format(  # noqa: E501
         dae_uri
     )
 
@@ -10214,7 +10214,7 @@ def test_run_asset_sync_uploads_a_dae_with_no_internal_textures_normally():
   </link>
 </robot>""".format(dae_uri)
             await _publish_urdf_and_wait(rt, text=urdf_with_dae)
-            server, url, stop = _start_asset_upload_server()
+            server, url, stop = _start_asset_upload_server()  # noqa: RUF059
             try:
                 with _fake_share_dir_for(tmp_path):
                     await rt.sync_assets("sync-1", url, "upload-tok", (dae_uri,))
@@ -10279,7 +10279,7 @@ def test_run_asset_sync_skips_a_dae_internal_reference_carrying_its_own_scheme()
   </link>
 </robot>""".format(dae_uri)
             await _publish_urdf_and_wait(rt, text=urdf_with_dae)
-            server, url, stop = _start_asset_upload_server()
+            server, url, stop = _start_asset_upload_server()  # noqa: RUF059
             try:
                 with _fake_share_dir_for(tmp_path):
                     await rt.sync_assets("sync-1", url, "upload-tok", (dae_uri,))
@@ -10687,12 +10687,12 @@ def test_dae_per_file_sentinels_share_the_sync_wide_reference_ceiling():
 
     with tempfile.TemporaryDirectory() as tmp_path:
         os.makedirs(os.path.join(tmp_path, "meshes"))
-        for i, uri in enumerate(dae_uris):
+        for i, uri in enumerate(dae_uris):  # noqa: B007
             with open(os.path.join(tmp_path, "meshes", "d{}.dae".format(i)), "w") as f:
                 f.write(_dae_with_init_from(*refs_per_file))
 
         links = "".join(
-            '<link name="l{}"><visual><geometry><mesh filename="{}"/></geometry></visual></link>'.format(
+            '<link name="l{}"><visual><geometry><mesh filename="{}"/></geometry></visual></link>'.format(  # noqa: E501
                 i, uri
             )
             for i, uri in enumerate(dae_uris)
@@ -10808,7 +10808,7 @@ def test_terminal_frame_stays_schema_valid_at_the_combined_ceiling():
 def test_sync_assets_reports_progress_frames_with_increasing_done():
     async def body(rt):
         await _publish_urdf_and_wait(rt)
-        server, url, stop = _start_asset_upload_server()
+        server, url, stop = _start_asset_upload_server()  # noqa: RUF059
         try:
             await rt.sync_assets("sync-1", url, "upload-tok", (_RESOLVABLE_MESH_URI,))
             return await _drain_asset_progress_until(rt, {"finished"})
@@ -10857,7 +10857,7 @@ def test_sync_assets_reports_a_resolved_but_missing_file_as_failed():
 
     async def body(rt):
         await _publish_urdf_and_wait(rt)
-        server, url, stop = _start_asset_upload_server()
+        server, url, stop = _start_asset_upload_server()  # noqa: RUF059
         try:
             await rt.sync_assets(
                 "sync-1",
@@ -10960,7 +10960,7 @@ def test_resolve_package_uri_accepts_a_colcon_symlink_install(tmp_path):
         resolved = RosRuntime._resolve_package_uri("package://demo_pkg/urdf/meshes/part.stl")
     assert resolved is not None, "a symlink-installed mesh must resolve"
     assert os.path.isfile(resolved)
-    assert open(resolved, "rb").read().startswith(b"solid part")
+    assert open(resolved, "rb").read().startswith(b"solid part")  # noqa: SIM115
 
 
 def test_a_symlink_install_layout_still_refuses_a_traversal(tmp_path):
@@ -11027,7 +11027,7 @@ def test_sync_assets_never_reads_or_uploads_a_traversal_target():
 def test_sync_assets_reports_a_server_error_as_failed():
     async def body(rt):
         await _publish_urdf_and_wait(rt)
-        server, url, stop = _start_asset_upload_server(fail_names={_RESOLVABLE_MESH_URI})
+        server, url, stop = _start_asset_upload_server(fail_names={_RESOLVABLE_MESH_URI})  # noqa: RUF059
         try:
             await rt.sync_assets("sync-1", url, "upload-tok", (_RESOLVABLE_MESH_URI,))
             return await _drain_asset_progress_until(rt, {"finished"})
@@ -11062,7 +11062,7 @@ def test_sync_assets_with_no_meshes_requested_uploads_only_the_urdf():
 
 def test_sync_assets_with_no_urdf_ever_seen_reports_it_failed():
     async def body(rt):
-        server, url, stop = _start_asset_upload_server()
+        server, url, stop = _start_asset_upload_server()  # noqa: RUF059
         try:
             await rt.sync_assets("sync-1", url, "upload-tok", ())
             return await _drain_asset_progress_until(rt, {"finished"})
@@ -11084,7 +11084,7 @@ def test_a_second_sync_while_one_is_running_is_refused_busy():
 
     async def body(rt):
         await _publish_urdf_and_wait(rt)
-        server, url, stop = _start_asset_upload_server(delay_s=1.0)
+        server, url, stop = _start_asset_upload_server(delay_s=1.0)  # noqa: RUF059
         try:
             first = asyncio.ensure_future(
                 rt.sync_assets("sync-a", url, "upload-tok", (_RESOLVABLE_MESH_URI,))
@@ -11107,7 +11107,7 @@ def test_a_second_sync_while_one_is_running_is_refused_busy():
 def test_a_sync_frees_the_slot_for_the_next_one():
     async def body(rt):
         await _publish_urdf_and_wait(rt)
-        server, url, stop = _start_asset_upload_server()
+        server, url, stop = _start_asset_upload_server()  # noqa: RUF059
         try:
             await rt.sync_assets("sync-a", url, "upload-tok", ())
             await _drain_asset_progress_until(rt, {"finished"})
@@ -11171,7 +11171,7 @@ def test_an_exception_before_any_item_is_attempted_still_reports_every_item_fail
 
     async def body(rt):
         await _publish_urdf_and_wait(rt)
-        server, url, stop = _start_asset_upload_server()
+        server, url, stop = _start_asset_upload_server()  # noqa: RUF059
         try:
             with mock.patch.object(
                 RosRuntime, "_upload_asset_bytes", side_effect=RuntimeError("boom")
@@ -11199,7 +11199,7 @@ def test_a_sync_that_raised_still_frees_the_slot_for_the_next_one():
 
     async def body(rt):
         await _publish_urdf_and_wait(rt)
-        server, url, stop = _start_asset_upload_server()
+        server, url, stop = _start_asset_upload_server()  # noqa: RUF059
         try:
             with mock.patch.object(
                 RosRuntime, "_upload_mesh_file", side_effect=RuntimeError("boom")
@@ -11294,7 +11294,7 @@ def test_a_dae_over_the_scan_cap_is_uploaded_without_being_read():
         dae_file.write(b"x" * 200)
         dae_file.flush()
 
-        with mock.patch.object(
+        with mock.patch.object(  # noqa: SIM117
             RosRuntime, "_file_size_or_none", return_value=DAE_SCAN_MAX_BYTES + 1
         ):
             with mock.patch.object(
@@ -11308,7 +11308,7 @@ def test_a_dae_over_the_scan_cap_is_uploaded_without_being_read():
 
                     async def body(rt):
                         await _publish_urdf_and_wait(rt)
-                        server, url, stop = _start_asset_upload_server()
+                        server, url, stop = _start_asset_upload_server()  # noqa: RUF059
                         try:
                             with mock.patch.object(
                                 RosRuntime,
@@ -11363,7 +11363,7 @@ def test_a_dae_just_under_the_scan_cap_is_still_scanned():
         dae_file.write(b"x" * 200)
         dae_file.flush()
 
-        with mock.patch.object(RosRuntime, "_file_size_or_none", return_value=DAE_SCAN_MAX_BYTES):
+        with mock.patch.object(RosRuntime, "_file_size_or_none", return_value=DAE_SCAN_MAX_BYTES):  # noqa: SIM117
             with mock.patch.object(
                 RosRuntime, "_extract_dae_texture_references", return_value=[]
             ) as extract_mock:
@@ -11373,7 +11373,7 @@ def test_a_dae_just_under_the_scan_cap_is_still_scanned():
 
                     async def body(rt):
                         await _publish_urdf_and_wait(rt)
-                        server, url, stop = _start_asset_upload_server()
+                        server, url, stop = _start_asset_upload_server()  # noqa: RUF059
                         try:
                             with mock.patch.object(
                                 RosRuntime,

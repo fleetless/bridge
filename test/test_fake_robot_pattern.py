@@ -50,7 +50,7 @@ def test_a_frame_is_bgr8_in_the_size_the_seed_configures():
 
 def test_consecutive_frames_differ_so_a_frozen_stream_shows_as_one():
     frames = [camera_pattern.pattern_frame(i) for i in range(40)]
-    for before, after in zip(frames, frames[1:]):
+    for before, after in zip(frames, frames[1:]):  # noqa: B905, RUF007
         assert not np.array_equal(before, after)
 
 

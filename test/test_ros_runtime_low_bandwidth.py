@@ -9,7 +9,7 @@ stays unset, and that a capped sample lands in the backlog rather than
 nowhere.
 """
 
-import asyncio
+import asyncio  # noqa: I001
 import json
 import time
 
@@ -74,7 +74,7 @@ class _LivePublisher:
     lever is the only caller of `set_bitrate_kbps`, and a shared fake would
     put a method on every camera test that has no use for it."""
 
-    instances = []
+    instances = []  # noqa: RUF012
     #: Set by a test to hold `start()` open, so the mode can enter while a
     #: join is still in flight.
     gate = None
@@ -1051,7 +1051,7 @@ def test_a_409_store_refusal_keeps_its_three_numbers():
     assert result.details == {"store_bytes": 1000, "used_bytes": 999, "size_bytes": 200}
     assert result.file_limit is None
     assert messages == [
-        "Asset upload for 'x' refused: 200 bytes does not fit the robot's 1000-byte asset store, 999 of which is in use"
+        "Asset upload for 'x' refused: 200 bytes does not fit the robot's 1000-byte asset store, 999 of which is in use"  # noqa: E501
     ]
 
 

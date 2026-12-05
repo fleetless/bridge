@@ -448,7 +448,7 @@ class PassthroughStream:
             self._sps[sps.sps_id] = info.sps
             self._size = (sps.width, sps.height)
             self._check_size(now)
-        for identifier, nal in zip(pps_ids, info.pps):
+        for identifier, nal in zip(pps_ids, info.pps):  # noqa: B905
             self._pps[identifier] = nal
 
     def _check_size(self, now: float) -> None:
@@ -565,7 +565,7 @@ class PassthroughStream:
         loop, event = self._loop, self._event
         if loop is None or event is None:
             return
-        try:
+        try:  # noqa: SIM105
             loop.call_soon_threadsafe(event.set)
         except RuntimeError:
             pass  # the loop is closed; nobody is waiting on it

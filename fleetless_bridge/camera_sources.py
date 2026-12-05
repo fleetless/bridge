@@ -563,7 +563,7 @@ def _rtsp_describe(
             "source_unreachable", "connection dropped while probing: {}".format(type(exc).__name__)
         ) from None
     finally:
-        try:
+        try:  # noqa: SIM105
             sock.close()
         except OSError:
             pass
@@ -736,7 +736,7 @@ class _ValueGate:
                         set_value()
                     self._value = desired
                     self._holders += 1
-                    self._cond.notify_all()  # others waiting on this same new value can join right away
+                    self._cond.notify_all()  # others waiting on this same new value can join right away  # noqa: E501
                     return
                 self._cond.wait()
 
@@ -1046,7 +1046,7 @@ _V4L2_READ_TIMEOUT_MS = 3000
 def _default_v4l2_capture_factory(device: str):
     with _suppress_native_stderr():
         cap = cv2.VideoCapture(device, cv2.CAP_V4L2)
-    if cap.isOpened():
+    if cap.isOpened():  # noqa: SIM102
         # Only meaningful once a backend is actually attached — verified
         # separately (not asserted here) that CAP_PROP_READ_TIMEOUT_MSEC
         # returns False on an empty/unopened VideoCapture regardless of
@@ -1448,7 +1448,7 @@ class RtspPassthroughSourceAdapter(_ThreadedSourceAdapter):
     since there is nothing to read.
 
     PyAV's exceptions carry the URL they were opened with, credentials
-    included. None is chained, quoted or logged: type names only."""
+    included. None is chained, quoted or logged: type names only."""  # noqa: E501
 
     def __init__(
         self,

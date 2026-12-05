@@ -143,7 +143,7 @@ def test_a_template_that_can_build_the_message_type_passes():
 
 
 def test_a_template_naming_a_field_the_message_does_not_have_is_refused():
-    with pytest.raises(Exception):
+    with pytest.raises(Exception):  # noqa: B017
         validate_template(Twist, {"warp_factor": 9}, {}, shared={})
 
 
@@ -170,7 +170,7 @@ def test_an_undeclarable_parameter_type_is_refused_at_apply_time():
 def test_the_probe_value_type_is_what_decides_not_its_value():
     """A `string` parameter cannot fill a `float64` field, and apply time is
     where that is found out — not the first invoke."""
-    with pytest.raises(Exception):
+    with pytest.raises(Exception):  # noqa: B017
         validate_template(
             Twist,
             {"linear": {"x": "${speed}"}},
@@ -221,5 +221,5 @@ def test_a_placeholder_behind_a_shared_message_reference_is_refused():
 
 
 def test_an_unbuildable_failsafe_body_is_refused():
-    with pytest.raises(Exception):
+    with pytest.raises(Exception):  # noqa: B017
         resolve_failsafe_body(Twist, {"not_a_field": 1}, shared={})

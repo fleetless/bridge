@@ -155,7 +155,8 @@ def test_every_run_proof_script_starts_docker_containers_through_dollar_docker()
     # one line that decides which $DOCKER to use) is the sole exception.
     for script in ("run-proof.sh", "run-quality-proof.sh", "run-soak.sh", "run-relay-proof.sh"):
         for lineno, line in enumerate(
-            open(os.path.join(LIVE_PROOF, script)).read().splitlines(), start=1
+            open(os.path.join(LIVE_PROOF, script)).read().splitlines(),  # noqa: SIM115
+            start=1,
         ):
             stripped = line.strip()
             if stripped.startswith("#") or "docker info" in stripped:
@@ -172,7 +173,7 @@ def _quality_correlation_script():
     way this suite already extracts a function from a shell script -- so the
     pause/resume bounds below can be tested against synthetic logs without a
     real LiveKit, browser, or the 45-70s a live run costs."""
-    text = open(os.path.join(LIVE_PROOF, "run-quality-proof.sh")).read()
+    text = open(os.path.join(LIVE_PROOF, "run-quality-proof.sh")).read()  # noqa: SIM115
     body = re.search(r"^python3 - .*<<'PYEOF'\n(.*)\nPYEOF$", text, re.M | re.S)
     assert body, "run-quality-proof.sh's embedded python3 heredoc moved or was renamed"
     return body.group(1)
@@ -258,7 +259,7 @@ def test_the_scripts_themselves_poll_for_harness_failed_not_bare_failed():
     # future edit reverting to the bare pattern is caught here rather than
     # only in a 1-in-6 flaky live run.
     for script in ("run-proof.sh", "run-quality-proof.sh"):
-        text = open(os.path.join(LIVE_PROOF, script)).read()
+        text = open(os.path.join(LIVE_PROOF, script)).read()  # noqa: SIM115
         assert 'grep -q "HARNESS FAILED"' in text, "{} does not poll for HARNESS FAILED".format(
             script
         )
@@ -391,7 +392,7 @@ def test_relay_path_is_selected_when_host_and_srflx_are_blocked():
         verdict = _relay_attempt_verdict(result)
         if verdict == "pass":
             if attempt > 1:
-                warnings.warn(
+                warnings.warn(  # noqa: B028
                     "relay path selected only on attempt {} of 3 -- see this "
                     "test's own docstring for what a retry here can and "
                     "cannot rule out".format(attempt)

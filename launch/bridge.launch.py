@@ -15,7 +15,7 @@ reconnect that follows it, and a fleet needs both or a lockstep at one layer
 just re-creates it at the other.
 """
 
-from launch import LaunchDescription
+from launch import LaunchDescription  # noqa: I001
 from launch_ros.actions import Node
 
 # Long enough that a crash loop backs off visibly in the log instead of

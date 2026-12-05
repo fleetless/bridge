@@ -28,7 +28,7 @@ cloud that is killed rather than closed leaves no close code at all. Neither
 state had a test, and neither can come from a fake that hangs up politely.
 """
 
-import asyncio
+import asyncio  # noqa: I001
 import socket
 
 import aiohttp

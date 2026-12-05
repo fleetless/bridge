@@ -2,7 +2,7 @@
 """The entry point: what a supervisor learns from the exit code, and whether
 the bridge stops when the container tells it to."""
 
-import asyncio
+import asyncio  # noqa: I001
 import logging
 import os
 import signal

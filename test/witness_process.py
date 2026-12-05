@@ -86,7 +86,7 @@ def main(argv):
 
     timer = node.create_timer(MATCH_POLL_S, poll)
     emit("ready")
-    try:
+    try:  # noqa: SIM105
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         # SIGINT, or SIGTERM where rclpy's signal handler turns it into a

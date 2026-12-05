@@ -50,10 +50,10 @@ def _config(version):
 
 async def _one_session(ws, session_label):
     hello_raw = await ws.recv()
-    print("<<< [{}] hello (raw): {}".format(session_label, hello_raw))
+    print("<<< [{}] hello (raw): {}".format(session_label, hello_raw))  # noqa: T201
 
     async def send(obj):
-        print(">>> [{}] sending {} (raw): {}".format(session_label, obj["type"], json.dumps(obj)))
+        print(">>> [{}] sending {} (raw): {}".format(session_label, obj["type"], json.dumps(obj)))  # noqa: T201
         await ws.send(json.dumps(obj))
 
     await send({"type": "hello_ok", "robot_id": ROBOT_ID})
@@ -64,16 +64,16 @@ async def _one_session(ws, session_label):
         raw = await asyncio.wait_for(ws.recv(), timeout=20.0)
         if isinstance(raw, (bytes, bytearray)):
             continue
-        print("<<< [{}] raw: {}".format(session_label, raw))
+        print("<<< [{}] raw: {}".format(session_label, raw))  # noqa: T201
         try:
             msg = json.loads(raw)
         except json.JSONDecodeError:
             continue
         if msg.get("type") == "config_applied":
-            print("    [{}] (config_applied: ok={})".format(session_label, msg.get("ok")))
+            print("    [{}] (config_applied: ok={})".format(session_label, msg.get("ok")))  # noqa: T201
             continue
         if msg.get("type") == "camera_state" and msg.get("cause") == "source":
-            saw_unsolicited_report = True
+            saw_unsolicited_report = True  # noqa: F841
             return msg
 
 
@@ -86,19 +86,19 @@ async def main():
 
     async def handler(ws):
         if "first_msg" not in result:
-            print("\n=== SESSION 1 (fresh, wrong credential) ===")
+            print("\n=== SESSION 1 (fresh, wrong credential) ===")  # noqa: T201
             msg = await _one_session(ws, "session-1")
             result["first_msg"] = msg
-            print("\n*** session 1's error, as expected: {} ***".format(json.dumps(msg)))
-            print("\n=== closing to simulate the cloud restarting ===\n")
+            print("\n*** session 1's error, as expected: {} ***".format(json.dumps(msg)))  # noqa: T201
+            print("\n=== closing to simulate the cloud restarting ===\n")  # noqa: T201
             await ws.close(1001, "simulated cloud restart")
         else:
-            print(
+            print(  # noqa: T201
                 "\n=== SESSION 2 (fresh hello, SAME still-wrong config, nothing new happened) ==="
             )
             msg = await _one_session(ws, "session-2")
             result["second_msg"] = msg
-            print(
+            print(  # noqa: T201
                 "\n*** session 2's UNSOLICITED report, no new error occurred: {} ***".format(
                     json.dumps(msg)
                 )
@@ -106,7 +106,7 @@ async def main():
             await ws.close()
 
     server = await serve(handler, "127.0.0.1", args.port)
-    print("listening on ws://127.0.0.1:{}/bridge — point a real bridge at it".format(args.port))
+    print("listening on ws://127.0.0.1:{}/bridge — point a real bridge at it".format(args.port))  # noqa: T201
 
     while "second_msg" not in result:
         await asyncio.sleep(0.1)
@@ -114,13 +114,13 @@ async def main():
     server.close()
     await server.wait_closed()
 
-    print("\n\n========== RESULT ==========")
-    print("session 1 (the original failure):", json.dumps(result["first_msg"]))
-    print("session 2 (reconnect, re-stated unprompted):", json.dumps(result["second_msg"]))
+    print("\n\n========== RESULT ==========")  # noqa: T201
+    print("session 1 (the original failure):", json.dumps(result["first_msg"]))  # noqa: T201
+    print("session 2 (reconnect, re-stated unprompted):", json.dumps(result["second_msg"]))  # noqa: T201
     if result["first_msg"]["error"] == result["second_msg"]["error"]:
-        print("\nSAME error, re-sent on the fresh session's first config apply,")
-        print("with no new failure having occurred to trigger a transition.")
-        print("This is the reconnect-report fix working as intended.")
+        print("\nSAME error, re-sent on the fresh session's first config apply,")  # noqa: T201
+        print("with no new failure having occurred to trigger a transition.")  # noqa: T201
+        print("This is the reconnect-report fix working as intended.")  # noqa: T201
 
 
 if __name__ == "__main__":

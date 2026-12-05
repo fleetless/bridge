@@ -2,7 +2,7 @@
 """Coming back after a disconnect: how long the bridge waits, when it starts
 over, and when it stays down on purpose."""
 
-import asyncio
+import asyncio  # noqa: I001
 
 import pytest
 from fake_cloud import (

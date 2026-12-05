@@ -55,14 +55,14 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from aiortc import RTCConfiguration, RTCIceGatherer, RTCIceServer, RTCPeerConnection  # noqa: E402
+from aiortc import RTCConfiguration, RTCIceGatherer, RTCIceServer, RTCPeerConnection  # noqa: E402, RUF100
 
-from fleetless_bridge import live  # noqa: E402
-from fleetless_bridge.camera import LatestFrameHolder  # noqa: E402
+from fleetless_bridge import live  # noqa: E402, RUF100
+from fleetless_bridge.camera import LatestFrameHolder  # noqa: E402, RUF100
 
 
 def log(*args):
-    print(time.strftime("%H:%M:%S"), "RELAY-PROBE", *args, flush=True)
+    print(time.strftime("%H:%M:%S"), "RELAY-PROBE", *args, flush=True)  # noqa: T201
 
 
 def _b64(raw):

@@ -54,12 +54,12 @@ def _config(version, password):
 
 
 async def _handle(ws, done):
-    print("--- bridge connected ---")
+    print("--- bridge connected ---")  # noqa: T201
     hello_raw = await ws.recv()
-    print("<<< hello (raw):", hello_raw)
+    print("<<< hello (raw):", hello_raw)  # noqa: T201
 
     async def send(obj):
-        print(">>> sending {} (raw): {}".format(obj["type"], json.dumps(obj)))
+        print(">>> sending {} (raw): {}".format(obj["type"], json.dumps(obj)))  # noqa: T201
         await ws.send(json.dumps(obj))
 
     await send({"type": "hello_ok", "robot_id": ROBOT_ID})
@@ -74,16 +74,16 @@ async def _handle(ws, done):
     while True:
         raw = await asyncio.wait_for(ws.recv(), timeout=45.0)
         if isinstance(raw, (bytes, bytearray)):
-            print("<<< (binary snapshot frame, {} bytes, skipped)".format(len(raw)))
+            print("<<< (binary snapshot frame, {} bytes, skipped)".format(len(raw)))  # noqa: T201
             continue
-        print("<<< raw:", raw)
+        print("<<< raw:", raw)  # noqa: T201
         try:
             msg = json.loads(raw)
         except json.JSONDecodeError:
             continue
 
         if msg.get("type") == "config_applied":
-            print(
+            print(  # noqa: T201
                 "    (config_applied: version={} ok={})".format(msg.get("version"), msg.get("ok"))
             )
             continue
@@ -95,7 +95,7 @@ async def _handle(ws, done):
 
         if cause == "source" and error is not None and not saw_error:
             saw_error = True
-            print("\n*** wrong password confirmed: real auth failure, error={} ***\n".format(error))
+            print("\n*** wrong password confirmed: real auth failure, error={} ***\n".format(error))  # noqa: T201
             # Then: the correct password, in a fresh config — exactly
             # what a credential rotation on the cloud looks like on the
             # wire.
@@ -106,15 +106,15 @@ async def _handle(ws, done):
 
         if cause == "source" and error is None and fix_sent:
             elapsed = asyncio.get_event_loop().time() - fix_sent_at
-            print(
+            print(  # noqa: T201
                 "\n*** RECOVERY FRAME ARRIVED, {:.1f}s after the fix was sent ***".format(elapsed)
             )
-            print("*** {} ***\n".format(json.dumps(msg)))
+            print("*** {} ***\n".format(json.dumps(msg)))  # noqa: T201
             done.set_result(("recovered", msg))
             return
 
         if cause == "source" and fix_sent and error is not None:
-            print("\n*** something OTHER than a clean recovery: {} ***\n".format(json.dumps(msg)))
+            print("\n*** something OTHER than a clean recovery: {} ***\n".format(json.dumps(msg)))  # noqa: T201
             done.set_result(("unexpected", msg))
             return
 
@@ -136,19 +136,19 @@ async def main():
                 done.set_result(("timeout", None))
 
     server = await serve(handler, "127.0.0.1", args.port)
-    print("listening on ws://127.0.0.1:{}/bridge — point a real bridge at it".format(args.port))
+    print("listening on ws://127.0.0.1:{}/bridge — point a real bridge at it".format(args.port))  # noqa: T201
 
     outcome, msg = await done
     server.close()
     await server.wait_closed()
 
-    print("\n\n========== RESULT ==========")
+    print("\n\n========== RESULT ==========")  # noqa: T201
     if outcome == "recovered":
-        print("A recovery frame arrived: {}".format(json.dumps(msg)))
+        print("A recovery frame arrived: {}".format(json.dumps(msg)))  # noqa: T201
     elif outcome == "unexpected":
-        print("An unexpected frame arrived instead of a clean recovery: {}".format(json.dumps(msg)))
+        print("An unexpected frame arrived instead of a clean recovery: {}".format(json.dumps(msg)))  # noqa: T201
     else:
-        print("NO recovery frame arrived within the timeout.")
+        print("NO recovery frame arrived within the timeout.")  # noqa: T201
 
 
 if __name__ == "__main__":

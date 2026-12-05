@@ -199,7 +199,7 @@ def _skip_scaling_list(bits: _Bits, size: int) -> None:
         last = last if following == 0 else following
 
 
-def parse_sps(nal: bytes) -> Sps:
+def parse_sps(nal: bytes) -> Sps:  # noqa: C901
     """Profile, level and picture size of an SPS (7.3.2.1.1 and equation
     7-18 onward for the size). Everything else in it is skipped, field by
     field, because the size sits behind fields of variable length."""

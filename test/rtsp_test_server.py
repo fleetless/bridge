@@ -99,7 +99,7 @@ class RtspTestServer:
         with self._lock:
             clients, self._clients = self._clients, []
         for client in clients:
-            try:
+            try:  # noqa: SIM105
                 client.close()
             except OSError:
                 pass
@@ -200,7 +200,7 @@ class RtspTestServer:
             return 'WWW-Authenticate: Basic realm="test"'
         return 'WWW-Authenticate: Digest realm="test", nonce="0123456789abcdef"'
 
-    def _serve(self, client: socket.socket) -> None:
+    def _serve(self, client: socket.socket) -> None:  # noqa: C901
         write_lock = threading.Lock()
         sender: Optional[threading.Thread] = None
         done = threading.Event()
@@ -296,7 +296,7 @@ class RtspTestServer:
             done.set()
             if sender is not None:
                 sender.join(timeout=5.0)
-            try:
+            try:  # noqa: SIM105
                 client.close()
             except OSError:
                 pass

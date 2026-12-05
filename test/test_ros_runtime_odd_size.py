@@ -8,7 +8,7 @@ document; this is the bridge's own answer where the setting came from the
 ROS parameter, or the document from a cloud that does not know the rule.
 """
 
-import asyncio
+import asyncio  # noqa: F401, I001
 import logging
 
 import pytest
@@ -41,7 +41,7 @@ def _message(setting, width, height):
 class _Publisher:
     """What `start_live` builds, recording what it was handed."""
 
-    built = []
+    built = []  # noqa: RUF012
 
     def __init__(self, **kwargs):
         self.kwargs = kwargs
@@ -276,7 +276,9 @@ def test_the_snapshots_of_a_refused_camera_go_on(publishers):
 
 
 def test_a_passthrough_camera_of_odd_size_is_not_refused_here(
-    compressed_video, publishers, warnings
+    compressed_video,  # noqa: F811
+    publishers,
+    warnings,
 ):
     """`live.encoder` does not apply to a camera whose H.264 is passed
     through: nothing encodes it. Whatever is wrong with its size is the

@@ -185,7 +185,7 @@ _JPEG_SOF_ANY = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
 _JPEG_BEFORE_THE_SCAN = frozenset(range(0xE0, 0xF0)) | {0xFE, 0xDB, 0xC4, 0xDD, 0xCC}
 
 
-def jpeg_size(data: object) -> Optional[Tuple[int, int]]:
+def jpeg_size(data: object) -> Optional[Tuple[int, int]]:  # noqa: C901
     """`(width, height)` of a JPEG that every browser shows, read from its
     headers. `None` for anything else. Never decodes and never raises.
 

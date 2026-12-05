@@ -363,7 +363,7 @@ def test_an_unreadable_digest_is_one_line_and_the_run_goes_on(tmp_path):
     r, _ = _report(tmp_path, REPORT, FAKE_NO_DIGEST="1")
     assert r.returncode == 0, r.stderr
     assert r.stdout == "after\n"
-    lines = [l for l in r.stderr.splitlines() if "base image" in l]
+    lines = [l for l in r.stderr.splitlines() if "base image" in l]  # noqa: E741
     assert lines == [
         "run-tests.sh: base image ros:jazzy: digest unknown (no local copy with a registry digest)"
     ]
@@ -377,7 +377,7 @@ def test_unreadable_package_versions_are_one_line_and_the_run_goes_on(tmp_path):
     assert "run-tests.sh: package " not in r.stderr
     assert (
         r.stderr.count(
-            "run-tests.sh: ROS/DDS package versions of fleetless-bridge-dev-jazzy: could not be read"
+            "run-tests.sh: ROS/DDS package versions of fleetless-bridge-dev-jazzy: could not be read"  # noqa: E501
         )
         == 1
     )
@@ -416,7 +416,7 @@ def _codename(distro):
 
 #: Every string that names one ROS distribution or one Ubuntu release, in the
 #: only two spellings that reach a reader of an installed package.
-DISTRO_WORDS = SUPPORTED + ["kilted"]
+DISTRO_WORDS = SUPPORTED + ["kilted"]  # noqa: RUF005
 #: Derived from the table, not typed here a second time: a fourth
 #: distribution added to SUPPORTED and to tools/distros.sh used to leave this
 #: list unaware of its codename, so the sweep below stopped looking for it —

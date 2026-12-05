@@ -166,7 +166,7 @@ class _Process:
             self._popen.kill()
 
     def join(self, timeout_s: float) -> None:
-        try:
+        try:  # noqa: SIM105
             self._popen.wait(timeout_s)
         except subprocess.TimeoutExpired:
             pass
@@ -359,7 +359,7 @@ class FailsafeWatchdog:
             ):
                 # Retargeted while owed: the process parts the old writer, as
                 # a removal; recorded the same way, for a replacement.
-                self._parting[slug] = old + (seq,)
+                self._parting[slug] = old + (seq,)  # noqa: RUF005
                 self._owed[slug] = False
             self._armed[slug] = (topic, type_name, body, timeout_ms)
             self._owed.setdefault(slug, False)
@@ -373,7 +373,7 @@ class FailsafeWatchdog:
             if self._owed.pop(slug, False) and arm is not None:
                 # With the slug's last publish then: the failsafe answers that
                 # one, not a command of the slug re-added since.
-                self._parting[slug] = arm + (self._published_seq.get(slug, 0),)
+                self._parting[slug] = arm + (self._published_seq.get(slug, 0),)  # noqa: RUF005
         self._send(("disarm", slug))
 
     def publish(self, slug: str, msg: Any) -> bool:
@@ -768,7 +768,7 @@ class FailsafeWatchdog:
         except (OSError, EOFError):
             return False
 
-    def _handle(self, message) -> None:
+    def _handle(self, message) -> None:  # noqa: C901
         kind = message[0]
         if kind == "fired":
             _, slug, timeout_ms, lateness_ms, topic, seq = message
@@ -923,7 +923,7 @@ class FailsafeWatchdog:
             pass  # a late answer to a test already judged
         elif kind == "writers":
             pass  # an answer to a start already given up on
-        elif kind == "terminating":
+        elif kind == "terminating":  # noqa: SIM102
             # A SIGTERM the supervisor did not send (its own answer is read
             # in `_answered_term`): most often the bridge's own stop, sent
             # to the whole process group. The process fires every armed

@@ -67,7 +67,7 @@ terminal results (`_check_watchdogs`), and it exists only while one of them
 is due (`_watchdog_needed`).
 """
 
-from __future__ import annotations
+from __future__ import annotations  # noqa: I001
 
 import asyncio
 import concurrent.futures
@@ -888,7 +888,7 @@ def _settle_cancel_answer(answer: "concurrent.futures.Future", code: Optional[in
     executor thread."""
     if answer.done():
         return
-    try:
+    try:  # noqa: SIM105
         answer.set_result(code)
     except concurrent.futures.InvalidStateError:
         pass
@@ -1464,7 +1464,7 @@ class _WorkJob:
     Three clock reads and a few attribute writes per job, nothing else: what
     a job did is only ever put into words when its waiter has timed out."""
 
-    __slots__ = ("fn", "future", "enqueued_at", "taken_at", "done_at", "looks_at_enqueue", "by_net")
+    __slots__ = ("fn", "future", "enqueued_at", "taken_at", "done_at", "looks_at_enqueue", "by_net")  # noqa: RUF023
 
     def __init__(self, fn, future: "concurrent.futures.Future", enqueued_at: float) -> None:
         self.fn = fn
@@ -1942,7 +1942,7 @@ class RosRuntime:
         # The in-memory mirror of the persisted job_id -> (slug, goal_id)
         # mapping (`goal_state.py`) — read once at `start()`, written back
         # (merged, never overwritten wholesale) on every own-goal send and
-        # on every delivered terminal report (`_on_job_delivered`). Only Fleetless's own action jobs are ever entries
+        # on every delivered terminal report (`_on_job_delivered`). Only Fleetless's own action jobs are ever entries  # noqa: E501
         # here; see `goal_state.py`'s own docstring for why an external
         # goal's restart-survival is not a promise this makes.
         self._goal_mapping: Dict[str, Tuple[str, str]] = {}
@@ -2720,7 +2720,7 @@ class RosRuntime:
         callback = self._failsafe_state_callback
         loop = self._loop
         if callback is not None and loop is not None and not loop.is_closed():
-            try:
+            try:  # noqa: SIM105
                 loop.call_soon_threadsafe(callback, state, reason, lateness_ms)
             except RuntimeError:
                 pass  # the loop closed between the check and the call; nothing left to tell
@@ -3034,7 +3034,7 @@ class RosRuntime:
         if waiters and remaining > 0:
             await asyncio.wait(waiters, timeout=remaining)
         goals: List[CancelResultEntry] = []
-        for (target_job_id, goal_id, _), waiter in zip(targets, waiters):
+        for (target_job_id, goal_id, _), waiter in zip(targets, waiters):  # noqa: B905
             code = None
             if waiter.done() and not waiter.cancelled() and waiter.exception() is None:
                 code = waiter.result()
@@ -3362,7 +3362,7 @@ class RosRuntime:
             return self._enqueue(lambda: self._convert_newest_raw_frame(slug))
         except Exception:  # noqa: BLE001 - shutting down between the check and the wake-up
             log.debug(
-                "Could not hand the conversion of the newest camera frame for slug %r to the executor",
+                "Could not hand the conversion of the newest camera frame for slug %r to the executor",  # noqa: E501
                 slug,
                 exc_info=True,
             )
@@ -3424,7 +3424,7 @@ class RosRuntime:
             if left > 0:
                 self._live_starting[slug] = left
 
-    async def _start_live(
+    async def _start_live(  # noqa: C901
         self,
         slug: str,
         url: str,
@@ -4064,7 +4064,7 @@ class RosRuntime:
         is at most a few bytecodes wide under the GIL. Nobody has
         demonstrated it firing there. The guard exists because the check
         was simply absent, not because the race was measured — both facts
-        belong here so neither gets overclaimed later."""
+        belong here so neither gets overclaimed later."""  # noqa: E501
         # Every job held on the slug, not only the oldest: an action can
         # hold an own job and external goals, or several external goals,
         # at once, and each of them loses its tracker here.
@@ -4603,7 +4603,7 @@ class RosRuntime:
             lambda fut, job_id=job_id, slug=slug: self._on_goal_response(job_id, slug, fut)
         )
 
-    def _cancel_job(
+    def _cancel_job(  # noqa: C901
         self, slug: str, job_id: Optional[str], own_only: bool = False
     ) -> Tuple[List[Tuple[str, str, "concurrent.futures.Future"]], Optional[Tuple[str, str]]]:
         """Cancel by goal id, through the tracker — the one cancel
@@ -4989,7 +4989,7 @@ class RosRuntime:
             "lost",
             error=(
                 "job_lost",
-                "a terminal status was observed, but its result was unavailable within the bounded wait",
+                "a terminal status was observed, but its result was unavailable within the bounded wait",  # noqa: E501
             ),
         )
         self._end_reconciling(job_id)
@@ -6251,7 +6251,7 @@ class RosRuntime:
                     type(future.exception()).__name__,
                 )
 
-        try:
+        try:  # noqa: SIM105
             asyncio.run_coroutine_threadsafe(
                 self.stop_live(slug, cause=CAMERA_STATE_CAUSE_LIVE_LOST, error=error),
                 self._loop,
@@ -6739,7 +6739,7 @@ class RosRuntime:
         Whether somebody is watching live makes no difference: the encoded
         frame is kept on every message either way. A frame too long for
         this pull is not held against the next one, which may have more
-        room."""
+        room."""  # noqa: RUF002
         held = entry.encoded.get()
         if held is None:
             return None
@@ -6802,7 +6802,7 @@ class RosRuntime:
         size goes out as it came."""
         now = time.monotonic()
         for slug, entry in list(self._cameras.items()):
-            if entry.last_snapshot_at is not None:
+            if entry.last_snapshot_at is not None:  # noqa: SIM102
                 # Seconds throughout, and deliberately so: the 3.0 format renamed the
                 # wire field `snapshot_interval_ms` -> `snapshot_interval_
                 # seconds` and re-scaled it, and `time.monotonic()` has
@@ -7116,7 +7116,7 @@ class RosRuntime:
         finally:
             self._active_sync_id = None
 
-    async def _run_asset_sync(
+    async def _run_asset_sync(  # noqa: C901
         self, sync_id: str, upload_url: str, token: str, requested_meshes: Sequence[str]
     ) -> None:
         """Every exit path from this method reaches a **terminal** `asset_progress` frame.
@@ -7767,7 +7767,7 @@ class RosRuntime:
         self-contained; there is nothing to sync and nothing missing) —
         all report zero or fewer textures, never abort the sync; the mesh
         itself still uploads regardless of whether its internal
-        references parse."""
+        references parse."""  # noqa: E501
         package_name, dae_relative_path = RosRuntime._split_package_uri(dae_uri)
         if package_name is None:
             return []  # unreachable in practice: dae_uri already resolved to dae_path

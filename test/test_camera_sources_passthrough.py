@@ -10,7 +10,7 @@ session that refuses, stalls, ends or carries something else than H.264.
 No rclpy: the adapter lives in the rclpy-free half of the camera sources.
 """
 
-import contextlib
+import contextlib  # noqa: I001
 import logging
 import socket
 import threading
@@ -143,7 +143,7 @@ def test_parameter_sets_from_the_session_description_reach_the_stream(units):
     sps, pps = streams.parameter_sets(units[0])
     stream = passthrough.PassthroughStream(width=WIDTH, height=HEIGHT, slug="yard")
     reports = _Reports()
-    with RtspTestServer(units, fps=60.0, loop=True, in_band_parameter_sets=False) as server:
+    with RtspTestServer(units, fps=60.0, loop=True, in_band_parameter_sets=False) as server:  # noqa: SIM117
         with _running(server, stream, reports):
             wait_until(lambda: stream.newest_keyframe() is not None, timeout=10.0)
             keyframe = stream.newest_keyframe()
@@ -269,7 +269,7 @@ def test_accepted_credentials_play_the_stream(units):
 def test_a_challenge_the_preflight_does_not_classify_and_ffmpeg_fails_is_auth_unclassified(units):
     sink, reports = _Sink(), _Reports()
     credentials = Credentials(username="camuser", password=PASSWORD)
-    with RtspTestServer(units, auth="digest") as server:
+    with RtspTestServer(units, auth="digest") as server:  # noqa: SIM117
         with _running(server, sink, reports, credentials=credentials):
             wait_until(lambda: reports.errors, timeout=10.0)
     code, message = reports.errors[0]
@@ -329,7 +329,7 @@ def test_a_camera_that_falls_silent_is_source_unavailable(units):
 
     # Forty-five units in: well past what libavformat reads to describe the
     # stream, so the silence falls into a read and not into the open.
-    with RtspTestServer(units, fps=60.0, loop=True, stall_after=45) as server:
+    with RtspTestServer(units, fps=60.0, loop=True, stall_after=45) as server:  # noqa: SIM117
         with _running(server, sink, reports, demux_factory=demux):
             wait_until(lambda: reports.errors, timeout=10.0)
     code, message = reports.errors[0]
@@ -491,7 +491,7 @@ def test_a_size_only_the_session_description_names_is_checked_too(units):
     over."""
     stream = passthrough.PassthroughStream(width=640, height=480, slug="yard")
     reports = _Reports()
-    with RtspTestServer(units, fps=60.0, loop=True, in_band_parameter_sets=False) as server:
+    with RtspTestServer(units, fps=60.0, loop=True, in_band_parameter_sets=False) as server:  # noqa: SIM117
         with _running(server, stream, reports):
             wait_until(lambda: reports.errors, timeout=10.0)
     assert reports.errors[0][0] == "source_error"
@@ -570,7 +570,7 @@ def test_no_log_line_error_message_or_stderr_byte_carries_the_password(
         return camera_sources._default_rtsp_demux_factory(url, transport, timeout_s=0.5)
 
     try:
-        with RtspTestServer(stream_units, fps=60.0, **server_kwargs) as server:
+        with RtspTestServer(stream_units, fps=60.0, **server_kwargs) as server:  # noqa: SIM117
             with _running(
                 server,
                 sink,
@@ -584,7 +584,7 @@ def test_no_log_line_error_message_or_stderr_byte_carries_the_password(
                 wait_until(lambda: reports.errors, timeout=10.0)
                 time.sleep(0.3)
     finally:
-        for logger, level in zip(watched, levels):
+        for logger, level in zip(watched, levels):  # noqa: B905
             logger.removeHandler(handler)
             logger.setLevel(level)
 

@@ -21,7 +21,7 @@ any of it. Only a round trip against a running server answers that; no unit
 test stands in for one.
 """
 
-import asyncio
+import asyncio  # noqa: I001
 import json
 import logging
 from types import SimpleNamespace
@@ -505,7 +505,7 @@ def test_add_track_sends_the_publish_request_and_waits_for_its_own_cid():
         socket = FakeSocket()
         client = await joined(socket)
         task = asyncio.ensure_future(client.add_track("cid-a", "camera", 640, 480))
-        await wait_until(lambda: "addTrack" in socket.keys())
+        await wait_until(lambda: "addTrack" in socket.keys())  # noqa: SIM118
         # A reply for a track this call did not ask about must not resolve it.
         socket.deliver({"trackPublished": {"cid": "cid-b", "track": {"sid": "TR_wrong"}}})
         await asyncio.sleep(0.02)
@@ -540,7 +540,7 @@ def test_add_track_declares_one_layer_when_a_bitrate_is_given():
         socket = FakeSocket()
         client = await joined(socket)
         task = asyncio.ensure_future(client.add_track("cid-a", "camera", 640, 480, bitrate=800_000))
-        await wait_until(lambda: "addTrack" in socket.keys())
+        await wait_until(lambda: "addTrack" in socket.keys())  # noqa: SIM118
         socket.deliver({"trackPublished": {"cid": "cid-a", "track": {"sid": "TR_right"}}})
         await asyncio.wait_for(task, 1.0)
         await client.close()
@@ -571,7 +571,7 @@ def test_add_track_without_a_bitrate_sends_no_layers():
         socket = FakeSocket()
         client = await joined(socket)
         task = asyncio.ensure_future(client.add_track("cid-a", "camera", 640, 480))
-        await wait_until(lambda: "addTrack" in socket.keys())
+        await wait_until(lambda: "addTrack" in socket.keys())  # noqa: SIM118
         socket.deliver({"trackPublished": {"cid": "cid-a", "track": {"sid": "TR_right"}}})
         await asyncio.wait_for(task, 1.0)
         await client.close()
@@ -598,7 +598,7 @@ def test_send_offer_returns_the_answers_sdp():
         socket = FakeSocket()
         client = await joined(socket)
         task = asyncio.ensure_future(client.send_offer("v=0\r\nfake offer\r\n"))
-        await wait_until(lambda: "offer" in socket.keys())
+        await wait_until(lambda: "offer" in socket.keys())  # noqa: SIM118
         socket.deliver({"answer": {"type": "answer", "sdp": "v=0\r\nfake answer\r\n"}})
         sdp = await asyncio.wait_for(task, 1.0)
         await client.close()
@@ -614,7 +614,7 @@ def test_an_answer_with_no_sdp_is_refused():
         socket = FakeSocket()
         client = await joined(socket)
         task = asyncio.ensure_future(client.send_offer("v=0\r\n"))
-        await wait_until(lambda: "offer" in socket.keys())
+        await wait_until(lambda: "offer" in socket.keys())  # noqa: SIM118
         socket.deliver({"answer": {"type": "answer"}})
         with pytest.raises(SignalProtocolError):
             await asyncio.wait_for(task, 1.0)
@@ -778,7 +778,7 @@ def test_the_token_stays_out_of_the_logs_even_with_debug_turned_on():
         socket.deliver_binary(load("join-recorded.txt"))
         await client.connect()
         task = asyncio.ensure_future(client.add_track("cid-a", "camera", 640, 480))
-        await wait_until(lambda: "addTrack" in socket.keys())
+        await wait_until(lambda: "addTrack" in socket.keys())  # noqa: SIM118
         socket.deliver({"trackPublished": {"cid": "cid-a", "track": {"sid": "TR_a"}}})
         await asyncio.wait_for(task, 1.0)
         socket.fail(SignalClosed("the signalling socket failed (ClientError)"))
@@ -802,7 +802,7 @@ def test_an_unexpected_end_reports_it_once_and_fails_everything_waiting():
         socket = FakeSocket()
         client = await joined(socket, on_closed=closed.append)
         pending = asyncio.ensure_future(client.add_track("cid-a", "camera", 640, 480))
-        await wait_until(lambda: "addTrack" in socket.keys())
+        await wait_until(lambda: "addTrack" in socket.keys())  # noqa: SIM118
         socket.fail(SignalClosed("the signalling socket closed (CLOSED)"))
         with pytest.raises(SignalClosed):
             await asyncio.wait_for(pending, 1.0)
@@ -830,7 +830,7 @@ def test_an_unexpected_end_fails_the_answer_future_too():
         socket = FakeSocket()
         client = await joined(socket, on_closed=closed.append)
         pending = asyncio.ensure_future(client.send_offer("v=0\r\nsdp\r\n"))
-        await wait_until(lambda: "offer" in socket.keys())
+        await wait_until(lambda: "offer" in socket.keys())  # noqa: SIM118
         socket.fail(SignalClosed("the signalling socket closed (CLOSED)"))
         with pytest.raises(SignalClosed):
             await asyncio.wait_for(pending, 1.0)
@@ -855,7 +855,7 @@ def test_an_unexpected_end_fails_every_kind_of_pending_future_together():
         client = await joined(socket, on_closed=closed.append)
         track_pending = asyncio.ensure_future(client.add_track("cid-a", "camera", 640, 480))
         answer_pending = asyncio.ensure_future(client.send_offer("v=0\r\nsdp\r\n"))
-        await wait_until(lambda: "addTrack" in socket.keys() and "offer" in socket.keys())
+        await wait_until(lambda: "addTrack" in socket.keys() and "offer" in socket.keys())  # noqa: SIM118
         socket.fail(SignalClosed("the signalling socket closed (CLOSED)"))
         track_result = answer_result = None
         try:
@@ -925,7 +925,7 @@ def test_a_pong_keeps_the_session_alive_past_the_point_silence_would_end_it():
         socket = FakeSocket()
         client = await joined(socket, sleep=ticker, on_closed=closed.append)
         for round_number in range(10):
-            await wait_until(lambda: len(ticker.delays) == round_number + 1)
+            await wait_until(lambda: len(ticker.delays) == round_number + 1)  # noqa: B023
             socket.deliver({"pongResp": {"timestamp": "1"}})
             await asyncio.sleep(0.01)  # the reader consumes it before the next check
             ticker.tick()

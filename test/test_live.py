@@ -699,7 +699,7 @@ def test_the_configured_bitrate_reaches_add_track_in_bits_per_second():
     coincidence."""
 
     async def scenario():
-        pub, signal, connection, track = _started(bitrate_kbps=250)
+        pub, signal, connection, track = _started(bitrate_kbps=250)  # noqa: RUF059
         await pub.start("wss://media.example", "room-1", "tok-1")
         await pub.stop()
         return signal
@@ -1536,7 +1536,7 @@ def _quality(*enabled, track_sid="TR_camera"):
         # `enabled` key at all — which is what these fixtures reproduce.
         "subscribedQualities": [
             ({"quality": q, "enabled": True} if on else {"quality": q})
-            for q, on in zip(("LOW", "MEDIUM", "HIGH"), enabled)
+            for q, on in zip(("LOW", "MEDIUM", "HIGH"), enabled)  # noqa: B905
         ],
     }
 
@@ -1628,7 +1628,7 @@ def test_paused_says_whether_anybody_is_subscribed():
     has its first picture to send."""
 
     async def scenario():
-        pub, signal, connection, track = _started()
+        pub, signal, connection, track = _started()  # noqa: RUF059
         seen = [pub.paused]
         await pub.start("wss://media.example", "room-1", "tok-1")
         seen.append(pub.paused)
@@ -1649,7 +1649,7 @@ def test_a_resume_tells_whoever_asked_to_hear_of_it_once():
 
     async def scenario():
         resumes = []
-        pub, signal, connection, track = _started(on_resume=lambda: resumes.append(pub.paused))
+        pub, signal, connection, track = _started(on_resume=lambda: resumes.append(pub.paused))  # noqa: RUF059
         await pub.start("wss://media.example", "room-1", "tok-1")
         signal.fire("on_quality_update", _quality(False, False, True))  # already running
         at_start = list(resumes)
@@ -1702,7 +1702,7 @@ def test_a_resume_before_the_track_is_published_is_still_heard():
     "nobody" and then "somebody" while it is still joining has to end up
     unpaused, with the held message asked for."""
     resumes = []
-    pub, signal, connection, track = _started(on_resume=lambda: resumes.append(True))
+    pub, signal, connection, track = _started(on_resume=lambda: resumes.append(True))  # noqa: RUF059
     pub._set_paused(True)
     pub._set_paused(False)
     assert pub.paused is False
@@ -1770,7 +1770,7 @@ def _paused_with_a_held_message(*, fps=4, held=None, on_resume=None):
 
 def test_a_resume_hands_the_track_back_only_once_the_held_message_is_on_it():
     async def scenario():
-        pub, signal, sender, track, holder, held, order = _paused_with_a_held_message()
+        pub, signal, sender, track, holder, held, order = _paused_with_a_held_message()  # noqa: RUF059
         await pub.start("wss://media.example", "room-1", "tok-1")
         await asyncio.sleep(0.02)
         signal.fire("on_quality_update", _quality(False, False, False))
@@ -1799,7 +1799,7 @@ def test_a_resume_hands_the_track_back_only_once_the_held_message_is_on_it():
 def test_a_conversion_that_takes_too_long_does_not_hold_the_resume():
     async def scenario():
         # 10 fps: the wait is one frame interval, 100 ms.
-        pub, signal, sender, track, holder, held, order = _paused_with_a_held_message(fps=10)
+        pub, signal, sender, track, holder, held, order = _paused_with_a_held_message(fps=10)  # noqa: RUF059
         await pub.start("wss://media.example", "room-1", "tok-1")
         await asyncio.sleep(0.02)
         signal.fire("on_quality_update", _quality(False, False, False))
@@ -1832,7 +1832,7 @@ def test_the_wait_is_never_longer_than_a_quarter_second_however_slow_the_camera(
     async def scenario():
         # 1 fps: a frame interval is a whole second, and nobody who has just
         # come back should sit that long without a picture.
-        pub, signal, sender, track, holder, held, order = _paused_with_a_held_message(fps=1)
+        pub, signal, sender, track, holder, held, order = _paused_with_a_held_message(fps=1)  # noqa: RUF059
         await pub.start("wss://media.example", "room-1", "tok-1")
         await asyncio.sleep(0.02)
         signal.fire("on_quality_update", _quality(False, False, False))
@@ -1853,7 +1853,7 @@ def test_the_wait_is_never_longer_than_a_quarter_second_however_slow_the_camera(
 
 def test_a_conversion_that_fails_does_not_hold_the_resume():
     async def scenario():
-        pub, signal, sender, track, holder, held, order = _paused_with_a_held_message()
+        pub, signal, sender, track, holder, held, order = _paused_with_a_held_message()  # noqa: RUF059
         await pub.start("wss://media.example", "room-1", "tok-1")
         await asyncio.sleep(0.02)
         signal.fire("on_quality_update", _quality(False, False, False))
@@ -1880,7 +1880,7 @@ def test_a_conversion_that_fails_does_not_hold_the_resume():
 
 def test_a_pause_during_the_wait_takes_the_resume_back():
     async def scenario():
-        pub, signal, sender, track, holder, held, order = _paused_with_a_held_message()
+        pub, signal, sender, track, holder, held, order = _paused_with_a_held_message()  # noqa: RUF059
         await pub.start("wss://media.example", "room-1", "tok-1")
         await asyncio.sleep(0.02)
         signal.fire("on_quality_update", _quality(False, False, False))
@@ -1904,7 +1904,7 @@ def test_a_pause_during_the_wait_takes_the_resume_back():
 
 def test_a_stop_during_the_wait_hands_nothing_back():
     async def scenario():
-        pub, signal, sender, track, holder, held, order = _paused_with_a_held_message()
+        pub, signal, sender, track, holder, held, order = _paused_with_a_held_message()  # noqa: RUF059
         await pub.start("wss://media.example", "room-1", "tok-1")
         await asyncio.sleep(0.02)
         signal.fire("on_quality_update", _quality(False, False, False))
@@ -1923,7 +1923,7 @@ def test_a_second_resume_while_the_first_still_waits_hands_the_track_back_once()
     async def scenario():
         first, second = concurrent.futures.Future(), concurrent.futures.Future()
         answers = [first, second]
-        pub, signal, sender, track, holder, held, order = _paused_with_a_held_message(
+        pub, signal, sender, track, holder, held, order = _paused_with_a_held_message(  # noqa: RUF059
             on_resume=lambda: answers.pop(0)
         )
         await pub.start("wss://media.example", "room-1", "tok-1")
@@ -2723,5 +2723,5 @@ def test_without_requests_the_pacing_and_the_timestamps_are_what_they_were():
     # the frame was due at, not the moment the loop got round to it, which is
     # later by tens of clock units at the least. The one unit of slack is the
     # float arithmetic's, truncated to an integer.
-    gaps = [b - a for a, b in zip(pts, pts[1:])]
+    gaps = [b - a for a, b in zip(pts, pts[1:])]  # noqa: B905, RUF007
     assert all(abs(gap - 18000) <= 1 for gap in gaps), gaps

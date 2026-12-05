@@ -76,7 +76,7 @@ def _run(tree, *args, **env_extra):
         env.update(PATH=bin_dir + os.pathsep + env.get("PATH", ""), TMPDIR=tmpdir, STAND_IN_LOG=log)
         env.update(env_extra)
         r = subprocess.run(
-            ["bash", str(tree / "run-tests.sh")] + list(args),
+            ["bash", str(tree / "run-tests.sh")] + list(args),  # noqa: RUF005
             cwd=str(tree),
             env=env,
             capture_output=True,
@@ -124,7 +124,7 @@ def test_no_option_runs_the_whole_suite_on_humble(tmp_path):
         "Dockerfile.dev",
         ".",
     ] in calls
-    assert _pytest_run(calls) == ("fleetless-bridge-dev-humble", ["test/"] + BASE_ARGS)
+    assert _pytest_run(calls) == ("fleetless-bridge-dev-humble", ["test/"] + BASE_ARGS)  # noqa: RUF005
 
 
 @pytest.mark.parametrize(
@@ -144,7 +144,7 @@ def test_distro_picks_the_image_and_the_build(tmp_path, args):
         "Dockerfile.dev",
         ".",
     ] in calls
-    assert _pytest_run(calls) == ("fleetless-bridge-dev-jazzy", ["test/"] + BASE_ARGS)
+    assert _pytest_run(calls) == ("fleetless-bridge-dev-jazzy", ["test/"] + BASE_ARGS)  # noqa: RUF005
 
 
 def test_pytest_arguments_are_appended_to_test_dir_not_put_in_its_place(tmp_path):
@@ -153,7 +153,7 @@ def test_pytest_arguments_are_appended_to_test_dir_not_put_in_its_place(tmp_path
     assert r.returncode == 0, r.stderr
     assert _pytest_run(calls) == (
         "fleetless-bridge-dev-lyrical",
-        ["test/"] + BASE_ARGS + ["-k", "urdf", "test/test_a.py"],
+        ["test/"] + BASE_ARGS + ["-k", "urdf", "test/test_a.py"],  # noqa: RUF005
     )
 
 
@@ -162,7 +162,7 @@ def test_an_option_after_the_first_pytest_argument_is_pytest_s(tmp_path):
     assert r.returncode == 0, r.stderr
     assert _pytest_run(calls) == (
         "fleetless-bridge-dev-humble",
-        ["test/"] + BASE_ARGS + ["-k", "urdf", "--distro", "jazzy"],
+        ["test/"] + BASE_ARGS + ["-k", "urdf", "--distro", "jazzy"],  # noqa: RUF005
     )
 
 
@@ -171,7 +171,7 @@ def test_a_second_distro_is_pytest_s(tmp_path):
     assert r.returncode == 0, r.stderr
     assert _pytest_run(calls) == (
         "fleetless-bridge-dev-jazzy",
-        ["test/"] + BASE_ARGS + ["--distro", "lyrical"],
+        ["test/"] + BASE_ARGS + ["--distro", "lyrical"],  # noqa: RUF005
     )
 
 
@@ -245,7 +245,7 @@ def _shard_tree(tmp_path, weights=WEIGHTS):
 def _part(tree, spec, *extra):
     r, calls = _run(tree, "--shard", spec, *extra)
     assert r.returncode == 0, r.stderr
-    image, args = _pytest_run(calls)
+    image, args = _pytest_run(calls)  # noqa: RUF059
     at = args.index("-q")
     assert args[at : at + 3] == BASE_ARGS, args
     return args[:at], args[at + 3 :]
@@ -309,7 +309,7 @@ def test_a_split_file_is_collected_in_the_container_the_run_uses(tmp_path):
     assert r.returncode == 0, r.stderr
     collects = [c for c in calls if "--collect-only" in c]
     assert len(collects) == 1, calls
-    run = [c for c in calls if c[:1] == ["run"] and "python3" in c and "--collect-only" not in c][0]
+    run = [c for c in calls if c[:1] == ["run"] and "python3" in c and "--collect-only" not in c][0]  # noqa: RUF015
     # Same container up to the command: flags, mounts, environment, image.
     assert collects[0][: collects[0].index("python3")] == run[: run.index("python3")]
     assert collects[0][collects[0].index("python3") :] == [
@@ -342,11 +342,11 @@ def test_the_part_is_printed(tmp_path):
     ids=["shard-first", "distro-first", "joined"],
 )
 def test_shard_and_distro_in_either_order(tmp_path, args):
-    r, calls = _run(_shard_tree(tmp_path), *(args + ["-k", "urdf"]))
+    r, calls = _run(_shard_tree(tmp_path), *(args + ["-k", "urdf"]))  # noqa: RUF005
     assert r.returncode == 0, r.stderr
     assert _pytest_run(calls) == (
         "fleetless-bridge-dev-jazzy",
-        [
+        [  # noqa: RUF005
             "test/sub/test_deep.py",
             "test/test_a.py::test_4",
             "test/test_a.py::test_2",

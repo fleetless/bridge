@@ -16,7 +16,7 @@ its own, against the suite's fake cloud, and is stopped with
 test's.
 """
 
-import asyncio
+import asyncio  # noqa: I001
 import logging
 import os
 import pathlib

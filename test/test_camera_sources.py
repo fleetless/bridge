@@ -739,7 +739,7 @@ def test_report_once_never_logs_a_secret_chained_through_the_exception_it_is_han
             except ValueError:
                 # Deliberately not `from None` — this is the scenario
                 # under test: an implicit chain, not a suppressed one.
-                raise _SourceError("source_unavailable", "could not open device")
+                raise _SourceError("source_unavailable", "could not open device")  # noqa: B904
 
     def on_error(code, message):
         raise RuntimeError("on_error's own unrelated failure")
@@ -951,7 +951,7 @@ def test_v4l2_worker_main_counts_real_drops_when_the_consumer_falls_behind():
         outcome = ready_q.get(timeout=10.0)
         assert outcome == ("ok",)
         time.sleep(0.3)  # let the child race ahead, deliberately undrained
-        timestamp_ms, frame, dropped_total = frame_q.get(timeout=10.0)
+        timestamp_ms, frame, dropped_total = frame_q.get(timeout=10.0)  # noqa: RUF059
         assert dropped_total > 0
     finally:
         proc.terminate()
@@ -1284,7 +1284,7 @@ def _slow_drip_mjpeg_server(*, send_one_frame=False):
         except OSError:
             pass  # the client side closed on us — nothing left to send
         finally:
-            try:
+            try:  # noqa: SIM105
                 conn.close()
             except OSError:
                 pass
@@ -1294,7 +1294,7 @@ def _slow_drip_mjpeg_server(*, send_one_frame=False):
 
     def stop():
         stopped.set()
-        try:
+        try:  # noqa: SIM105
             srv.close()
         except OSError:
             pass
@@ -1592,7 +1592,7 @@ def test_rtsp_adapter_lets_ffmpeg_attempt_a_digest_challenge_and_succeeds_quietl
     assert rec.errors == []
 
 
-def test_rtsp_adapter_reports_scheme_not_classified_when_ffmpeg_also_fails_after_a_digest_challenge():
+def test_rtsp_adapter_reports_scheme_not_classified_when_ffmpeg_also_fails_after_a_digest_challenge():  # noqa: E501
     adapter, rec = _rtsp_adapter(
         credentials=Credentials(username="admin", password="hunter2"),
         socket_factory=_socket_factory(_RTSP_401_DIGEST),
@@ -1839,7 +1839,7 @@ def test_same_transport_rtsp_opens_now_run_genuinely_concurrently():
     intervals = sorted(((starts[i], finishes[i]) for i in range(n)), key=lambda pair: pair[0])
     any_overlap = any(
         finish_a > start_b
-        for (start_a, finish_a), (start_b, _finish_b) in zip(intervals, intervals[1:])
+        for (start_a, finish_a), (start_b, _finish_b) in zip(intervals, intervals[1:])  # noqa: B905, RUF007
     )
     assert any_overlap, "same-transport RTSP opens did not actually overlap -- still serialized"
 
@@ -1892,7 +1892,7 @@ def test_different_transport_rtsp_opens_still_exclude_each_other():
         udp_adapter.stop()
 
     assert set(starts) == {"tcp", "udp"}
-    (first_start, first_finish), (second_start, _second_finish) = sorted(
+    (first_start, first_finish), (second_start, _second_finish) = sorted(  # noqa: RUF059
         ((starts[k], finishes[k]) for k in starts), key=lambda pair: pair[0]
     )
     assert first_finish <= second_start, (
@@ -1976,7 +1976,7 @@ def test_a_mixed_transport_fleet_keeps_same_transport_parallel_and_cross_transpo
         intervals = sorted(((starts[k], finishes[k]) for k in keys), key=lambda pair: pair[0])
         assert any(
             finish_a > start_b
-            for (start_a, finish_a), (start_b, _fb) in zip(intervals, intervals[1:])
+            for (start_a, finish_a), (start_b, _fb) in zip(intervals, intervals[1:])  # noqa: B905, RUF007
         ), "{} cameras did not overlap with each other inside a mixed fleet".format(transport)
 
     # Across transports, no overlap at all -- correctness must survive
@@ -2099,7 +2099,7 @@ def test_a_healthy_rtsp_camera_can_wait_behind_several_broken_ones_at_the_full_t
     # anywhere near doubling the wait -- generous margin (2.5x, not 2.0x)
     # for real scheduling noise between two separate real-thread runs.
     assert wait_14 <= max(wait_7 * 2.5, delay_s * 1.5), (
-        "wait grew with n_broken ({:.2f}s at 7 -> {:.2f}s at 14) -- looks linear, not the fixed behaviour".format(
+        "wait grew with n_broken ({:.2f}s at 7 -> {:.2f}s at 14) -- looks linear, not the fixed behaviour".format(  # noqa: E501
             wait_7, wait_14
         )
     )

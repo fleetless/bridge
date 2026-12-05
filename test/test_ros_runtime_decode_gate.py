@@ -17,7 +17,7 @@ also confirm frames genuinely arrived (the raw slot is non-empty) or that a
 real, correctly decoded image came back.
 """
 
-import asyncio
+import asyncio  # noqa: I001
 import logging
 import time
 

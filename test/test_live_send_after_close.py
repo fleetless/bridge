@@ -22,7 +22,7 @@ Not `caplog`: pytest disables propagation for every logger in this suite
 two loggers themselves.
 """
 
-import asyncio
+import asyncio  # noqa: I001
 import contextlib
 import functools
 import gc
@@ -326,7 +326,7 @@ def test_an_abandoned_request_is_recognised_whichever_the_collector_finalises_fi
     logs = _abandoned(silent_address, order)
     assert logs.asyncio_errors() == []
     retransmission = [] if order == "task-first" else [DROPPED.format("Transaction.__retry")]
-    assert logs.dropped() == retransmission + [ABANDONED.format(name)]
+    assert logs.dropped() == retransmission + [ABANDONED.format(name)]  # noqa: RUF005
 
 
 def test_a_request_waited_on_from_outside_aioice_keeps_its_error_line(silent_address):

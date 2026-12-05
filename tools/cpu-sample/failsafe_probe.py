@@ -30,7 +30,7 @@ ever appear.
 The last line is the summary: count, median, p99 and max of each clock.
 """
 
-import argparse
+import argparse  # noqa: I001
 import json
 import math
 import signal
@@ -160,7 +160,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     topic, type_name, timeout_ms, body = publisher_from_config(args.config, args.publisher)
-    out = open(args.out, "a") if args.out else sys.stdout
+    out = open(args.out, "a") if args.out else sys.stdout  # noqa: SIM115
     rclpy.init()
     probe = Probe(topic, type_name, timeout_ms, body, out, args.silences)
     stopping = []

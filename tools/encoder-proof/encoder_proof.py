@@ -48,10 +48,10 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-import av  # noqa: E402
+import av  # noqa: E402, I001, RUF100
 
-from fleetless_bridge import live_encoder  # noqa: E402
-from fleetless_bridge.live_encoder import (  # noqa: E402
+from fleetless_bridge import live_encoder  # noqa: E402, RUF100
+from fleetless_bridge.live_encoder import (  # noqa: E402, RUF100
     STAND_IN,
     ChainFailed,
     ChainMemory,
@@ -186,7 +186,7 @@ def _payload(unit):
     return bytes(payload)
 
 
-def read_sps(unit):
+def read_sps(unit):  # noqa: C901
     """What a sequence parameter set says that a viewer acts on: profile,
     constraint flags and level, and how the colours are to be converted.
     `colours` is `(primaries, transfer, matrix)` or `None` when the stream
@@ -278,7 +278,7 @@ def bars(width, height):
     begins and the last ends."""
     picture = np.zeros((height, width, 3), dtype=np.uint8)
     edges = [width * index // len(BARS) for index in range(len(BARS) + 1)]
-    for colour, left, right in zip(BARS, edges, edges[1:]):
+    for colour, left, right in zip(BARS, edges, edges[1:]):  # noqa: B905
         picture[:, left:right] = colour
     return picture, edges
 
@@ -329,7 +329,7 @@ class Report:
         return ok
 
 
-def prove(chain, args, out):
+def prove(chain, args, out):  # noqa: C901
     """Run one chain through every check. Returns `pass`, `fail`, or
     `absent` when the chain cannot be built on this machine at all."""
     report = Report(out)
@@ -416,7 +416,7 @@ def prove(chain, args, out):
         if sizes:
             ordered = sorted(times)
             report.say(
-                "  per frame: median {:.1f} ms, 95th percentile {:.1f} ms, slowest {:.1f} ms".format(
+                "  per frame: median {:.1f} ms, 95th percentile {:.1f} ms, slowest {:.1f} ms".format(  # noqa: E501
                     ordered[len(ordered) // 2] * 1000,
                     ordered[int(len(ordered) * 0.95) - 1] * 1000,
                     ordered[-1] * 1000,
@@ -533,7 +533,7 @@ def _prove_colours(pipeline, decoder, sps, args, report, index):
     rows = slice(args.height // 4, max(args.height // 4 + 1, args.height * 3 // 4))
     half_rows = slice(rows.start // 2, max(rows.start // 2 + 1, rows.stop // 2))
     worst, worst_bar = 0.0, None
-    for colour, left, right in zip(BARS, edges, edges[1:]):
+    for colour, left, right in zip(BARS, edges, edges[1:]):  # noqa: B905
         inset = (right - left) // 4
         columns = slice(left + inset, max(left + inset + 1, right - inset))
         half_columns = slice(columns.start // 2, max(columns.start // 2 + 1, columns.stop // 2))
@@ -544,9 +544,9 @@ def _prove_colours(pipeline, decoder, sps, args, report, index):
             matrix,
             sps["full_range"],
         )
-        off = max(abs(was - now) for was, now in zip(colour, seen))
+        off = max(abs(was - now) for was, now in zip(colour, seen))  # noqa: B905
         if off > worst:
-            worst, worst_bar = off, (colour, tuple(int(round(channel)) for channel in seen))
+            worst, worst_bar = off, (colour, tuple(int(round(channel)) for channel in seen))  # noqa: RUF046
     report.check(
         worst <= COLOUR_TOLERANCE,
         what,
@@ -593,7 +593,7 @@ def _prove_bitrate(pipeline, args, report, index):
         report.check(False, "the bitrate follows the target", failed.reason)
         return
     report.say(
-        "  measured: {:.0f} kbps at {} kbps, {:.0f} kbps at {} kbps, {:.0f} kbps back at {} kbps".format(
+        "  measured: {:.0f} kbps at {} kbps, {:.0f} kbps at {} kbps, {:.0f} kbps back at {} kbps".format(  # noqa: E501
             high / 1000, target // 1000, low / 1000, target // 4000, back / 1000, target // 1000
         )
     )

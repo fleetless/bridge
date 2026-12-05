@@ -4,7 +4,7 @@ never vanish into the server task. Reproduces the masking that cost a day
 of debugging — a test passed while its assertion never ran; see
 fake_cloud.py's __aexit__ docstring."""
 
-import asyncio
+import asyncio  # noqa: I001
 
 import aiohttp
 import pytest
@@ -15,7 +15,7 @@ from fake_cloud import FakeCloud
 async def _connect_once(cloud: FakeCloud) -> None:
     """A behaviour only runs once a client connects — this is the minimal
     client both tests need, standing in for a real BridgeClient."""
-    async with aiohttp.ClientSession() as session:
+    async with aiohttp.ClientSession() as session:  # noqa: SIM117
         async with session.ws_connect(cloud.url):
             await asyncio.sleep(0.05)  # give the handler a moment to run and raise
 
