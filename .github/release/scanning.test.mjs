@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { GITLEAKS_CONFIG, SCANNERS, auditFindings, auditIgnores, checkPinTags, checkPins, evaluate, findingLine, gitleaksArgs, grypeFindings, readAllowlist, readPins, scannerFile, secretRange, verifyArchive } from './scanning.mjs'
+import { GITLEAKS_CONFIG, SCANNERS, auditFindings, auditIgnores, checkPinTags, checkPins, evaluate, findingLine, gitleaksArgs, grypeFindings, logOpts, readAllowlist, readPins, scannerFile, secretRange, verifyArchive } from './scanning.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const script = join(here, 'scanning.mjs')
@@ -148,6 +148,14 @@ test('image: an entry with a location excuses only findings under it', () => {
   assert.deepEqual(readAllowlist(list(entry({ location: '/a/' }), entry({ location: '/b/' }), entry()), { now: NOW, locations: true }).problems, [])
   assert.match(readAllowlist(list(entry({ location: '/a/' })), { now: NOW }).problems[0], /location applies to image findings only/)
   assert.match(readAllowlist(list(entry({ location: 'usr/lib' })), { now: NOW, locations: true }).problems[0], /not an absolute path/)
+  // A location is a directory: it holds its own paths, never a sibling that shares its prefix.
+  for (const loc of ['/usr/local/lib/node_modules/npm', npm]) {
+    const by = list(entry({ id: 'GHSA-9239-v992-p74f', package: 'tar', location: loc }))
+    assert.deepEqual(evaluate([f(`${npm}node_modules/tar/package.json`)], by, { now: NOW, locations: true }).problems, [], loc)
+    assert.match(evaluate([f('/usr/local/lib/node_modules/npm-foo/node_modules/tar/package.json')], by, { now: NOW, locations: true, staleFails: false }).problems[0], /^unlisted GHSA-9239-v992-p74f tar .* at \/usr\/local\/lib\/node_modules\/npm-foo\//, loc)
+  }
+  const file = list(entry({ id: 'GHSA-9239-v992-p74f', package: 'tar', location: '/usr/bin/node' }))
+  assert.deepEqual(evaluate([f('/usr/bin/node')], file, { now: NOW, locations: true }).problems, [], 'the path itself')
 })
 
 test('pins: a SHA with its release tag passes, anything else fails', () => {
@@ -402,6 +410,23 @@ test('leaks: the range is what git log reads, in a real repository', () => {
   }
 })
 
+test('leaks: a file .gitattributes keeps out of diffs is still shown to gitleaks', () => {
+  const { dir, g, commit } = repo()
+  try {
+    const base = commit('.gitattributes', '*.secret -diff\n*.bin binary\n', 'attributes')
+    const value = ['planted', randomUUID()].join('-')
+    commit('app.secret', `token=${value}\n`, 'marked -diff')
+    commit('blob.bin', `token=${value}-bin\n`, 'marked binary')
+    const range = `${base}..HEAD`
+    assert.doesNotMatch(g('log', '-p', range), new RegExp(value), 'plain git log -p hides both')
+    const shown = g('log', '-p', ...logOpts(range).split(' '))
+    assert.match(shown, new RegExp(`token=${value}(?!-bin)`))
+    assert.match(shown, new RegExp(`token=${value}-bin`))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('leaks: a clean push on top of a leaky one still reads the leaky commit', () => {
   const { dir, g, commit, io } = repo()
   try {
@@ -439,7 +464,7 @@ test('leaks: the CLI refuses a head it does not have, before any download', () =
 test('leaks: gitleaks always redacts, reads the range with merges and reports to a file, not the log', () => {
   const args = gitleaksArgs('/repo', 'a..b', '/tmp/g.toml', '/tmp/r.json')
   assert.deepEqual(args.slice(0, 2), ['git', '/repo'])
-  for (const want of ['--redact', '--no-color', '--log-opts=--remerge-diff a..b', '--config', '/tmp/g.toml', '--exit-code', '--report-path', '/tmp/r.json']) assert.ok(args.includes(want), want)
+  for (const want of ['--redact', '--no-color', '--log-opts=--text --remerge-diff a..b', '--config', '/tmp/g.toml', '--exit-code', '--report-path', '/tmp/r.json']) assert.ok(args.includes(want), want)
   assert.equal(args[args.indexOf('--exit-code') + 1], '1')
   assert.equal(args[args.indexOf('--report-format') + 1], 'json')
   assert.ok(!args.includes('--verbose'), '--verbose prints the line around a finding')
@@ -500,6 +525,8 @@ test('leaks: gitleaks with these rules finds UUID-shaped keys and leaves UUID id
     assert.deepEqual(findings('netbird.env', `${name('NB', 'SETUP', 'KEY')}=${u().toUpperCase()}\n`).filter((r) => r === 'netbird-setup-key'), ['netbird-setup-key'])
     assert.deepEqual(findings('ids.ts', `const ${name('client', 'id')} = "${u()}"\nconst apiKey = "${u()}"\nconst ${name('client', 'secret')} = '${u()}'\n`), [], 'lowercase UUID ids stay quiet')
     assert.deepEqual(findings('fixture.ts', `const ${name('api', 'key')} = "fixture-${u().replaceAll('-', '')}"\n`), [], 'a value that says it is a fixture')
+    commit('.gitattributes', '*.secret -diff\n', 'attributes')
+    assert.deepEqual(findings('app.secret', `${name('HEROKU', 'API', 'KEY')}="${u()}"\n`), ['heroku-api-key'], 'a -diff file is read too')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
