@@ -84,7 +84,10 @@ case "${FLEETLESS_APT_VERIFY_SERIAL:-}" in
 esac
 
 # The install check's container for one distribution: this run's, by its PID,
-# so that two runs on one machine never remove each other's.
+# so that two runs on one machine never remove each other's install
+# containers. Only those: the server, the network, the repository build
+# ($REPO_C) and build-deb.sh's build containers keep fixed names, and a second
+# run's opening cleanup removes the first run's server and network.
 install_container() {
     printf 'fleetless-apt-verify-%s-%s' "$1" "$$"
 }
