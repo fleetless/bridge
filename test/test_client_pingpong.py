@@ -67,3 +67,32 @@ def test_frames_the_bridge_does_not_understand_do_not_break_the_connection():
     ts_ms, connections = asyncio.run(scenario())
     assert ts_ms == 99
     assert connections == 1  # the same connection survived all of it
+
+
+def test_a_ping_whose_gauges_are_nan_or_infinite_is_answered_and_the_session_goes_on():
+    """Python's decoder reads NaN and the infinities, though `JSON.stringify`
+    never writes them. A gauge that held one used to raise out of `run()`;
+    now it reads as nothing measured, like any gauge the parser cannot use,
+    and the ping is answered."""
+
+    async def scenario():
+        async def sends_unreadable_gauges(session):
+            await session.recv_hello()
+            await session.accept(ROBOT_ID)
+            for ts_ms, gauge in ((1, "NaN"), (2, "Infinity"), (3, "-Infinity")):
+                await session.send_raw(
+                    '{"type":"ping","ts_ms":%d,"latency_ms":%s,"lag_ms":%s}' % (ts_ms, gauge, gauge)
+                )
+                await session.recv_pong()
+            await session.ping(99)
+            await session.recv_pong()
+            await session.drain()
+
+        async with FakeCloud(sends_unreadable_gauges) as cloud:
+            client = make_client(cloud)
+            await run_until(client, lambda: len(cloud.pongs) == 4)
+            return cloud.pongs, cloud.connections
+
+    pongs, connections = asyncio.run(scenario())
+    assert [pong["ts_ms"] for pong in pongs] == [1, 2, 3, 99]
+    assert connections == 1
