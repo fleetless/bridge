@@ -26,6 +26,7 @@ both files from the parser in the tree; a pull request whose diff touches
 them has changed what the bridge does with a frame, and says so.
 """
 
+import ast
 import base64
 import contextlib
 import copy
@@ -44,8 +45,81 @@ CONFIG_SCHEMA = pathlib.Path(__file__).parent / "contracts" / "schema" / "cloud-
 WRITE = os.environ.get("FLEETLESS_WRITE_CLOUD_FRAME_GOLDENS") == "1"
 
 # A value of every JSON type and each edge the parser tests for: empty,
-# negative, zero, fractional, a list with and without an empty string.
+# negative, zero, fractional, a list with and without an empty string. NaN and
+# the infinities are JSON to Python's decoder, though not to the standard.
 ODD_VALUES = [None, True, False, 0, -1, 1.5, "", "x", [], ["x"], [""], [1], {}, {"x": 1}]
+ODD_VALUES += [float("nan"), float("inf"), float("-inf")]
+
+# The frame types this bridge speaks, as the cloud spells them.
+FRAME_TYPES = [
+    "hello_ok",
+    "hello_error",
+    "ping",
+    "config",
+    "invoke",
+    "cancel",
+    "publish",
+    "camera_start",
+    "camera_stop",
+    "asset_request",
+    "introspect_request",
+    "type_request",
+    "job_query",
+]
+
+# Latin letters and the Cyrillic letters drawn the same.
+_LOOK_ALIKES = {"a": "\u0430", "c": "\u0441", "e": "\u0435", "o": "\u043e", "p": "\u0440"}
+
+# Every sentence the parser refuses a frame with. Only the unsupported type is
+# named in its sentence; it stands here as `{!r}`.
+REFUSALS = {
+    "asset_request without a usable meshes list",
+    "asset_request without a usable sync_id",
+    "asset_request without a usable token",
+    "asset_request without a usable upload_url",
+    "camera_start without a usable request_id",
+    "camera_start without a usable room",
+    "camera_start without a usable slug",
+    "camera_start without a usable token",
+    "camera_start without a usable url",
+    "camera_stop without a usable request_id",
+    "camera_stop without a usable slug",
+    "cancel with own_only but no job_id",
+    "cancel without a usable job_id",
+    "cancel without a usable own_only",
+    "cancel without a usable request_id",
+    "cancel without a usable slug",
+    "config whose doc is not a fleetless format document",
+    "config with a malformed action entry",
+    "config with a malformed camera entry",
+    "config with a malformed datapoint entry",
+    "config with a malformed live section",
+    "config with a malformed low_bandwidth section",
+    "config with a malformed publisher entry",
+    "config with a malformed service entry",
+    "config with a malformed shared message",
+    "config without a usable doc",
+    "config without a usable version",
+    "frame is not UTF-8",
+    "frame is not a JSON object",
+    "frame is not text",
+    "frame is not valid JSON",
+    "hello_error without a usable code and message",
+    "hello_ok without a usable robot_id",
+    "introspect_request without a usable request_id",
+    "invoke without a usable job_id",
+    "invoke without a usable patience_ms",
+    "invoke without a usable slug",
+    "invoke without usable params",
+    "job_query without a usable request_id",
+    "job_query without usable job_ids",
+    "ping without a usable ts_ms",
+    "publish without a usable message",
+    "publish without a usable slug",
+    "type_request without a usable request_id",
+    "type_request without usable type_names",
+    "unsupported message type {!r}",
+}
 
 
 def decode(case):
@@ -217,6 +291,33 @@ def odd_inputs():
     return cases
 
 
+def near_miss_types(seeds):
+    """The shortest seed of each frame type, under a `type` that is one
+    keystroke or one glyph away from its own: a parser that found its type
+    case-blind, trimmed, or up to a look-alike would take these."""
+    out = []
+    for kind in FRAME_TYPES:
+        seed = min(
+            (s for s in seeds if isinstance(s, dict) and s.get("type") == kind),
+            key=lambda f: (len(json.dumps(f)), json.dumps(f)),
+        )
+        look_alike = next(c for c in kind if c in _LOOK_ALIKES)
+        misses = [
+            kind.upper(),
+            kind.capitalize(),
+            " " + kind,
+            kind + " ",
+            kind + "\n",
+            kind + "\u0000",
+            kind.replace(look_alike, _LOOK_ALIKES[look_alike], 1),
+            kind.replace("_", "-"),
+            kind + "s",
+            kind[:-1],
+        ]
+        out.extend({**seed, "type": miss} for miss in dict.fromkeys(misses) if miss != kind)
+    return out
+
+
 def build_corpus(captured):
     """The whole corpus, from the captured frames (text) and the schema."""
     seeds = []
@@ -228,6 +329,7 @@ def build_corpus(captured):
     cases += [{"text": json.dumps(f)} for f in generated]
     cases += [{"text": json.dumps(f)} for f in malformed_frames(seeds + generated)]
     cases += odd_inputs()
+    cases += [{"text": json.dumps(f)} for f in near_miss_types(seeds + generated)]
     unique = {}
     for case in cases:
         unique.setdefault(json.dumps(case, sort_keys=True), case)
@@ -294,8 +396,35 @@ def test_the_corpus_reaches_every_message_type_and_every_refusal():
         "CloudAssetRequest(",
     ):
         assert any(g.startswith(name) for g in golden), name
-    reasons = {g.split("reason=", 1)[1] for g in golden if g.startswith("Unknown(")}
-    assert len(reasons) >= 60, sorted(reasons)
+    reasons = {
+        ast.literal_eval(g.split("reason=", 1)[1][: -len(")")])
+        for g in golden
+        if g.startswith("Unknown(")
+    }
+    unsupported = "unsupported message type "
+    sentences = {unsupported + "{!r}" if r.startswith(unsupported) else r for r in reasons}
+    assert sentences == REFUSALS
+
+
+def test_the_corpus_has_near_misses_of_every_type_and_refuses_them():
+    """A frame whose `type` is one keystroke or one glyph away from a type
+    this bridge speaks is refused as unsupported, not parsed as that type."""
+    corpus = _load(CORPUS)["cases"]
+    golden = _load(GOLDEN)
+    refused = set()
+    for case, expected in zip(corpus, golden, strict=True):
+        try:
+            kind = json.loads(case["text"])["type"]
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not isinstance(kind, str) or kind in FRAME_TYPES:
+            continue
+        near = kind.strip().lower().replace("-", "_")
+        if near in FRAME_TYPES:
+            reason = "unsupported message type {!r}".format(kind)
+            assert expected == {"message": repr(Unknown("<input>", reason))}, case
+            refused.add(near)
+    assert refused == set(FRAME_TYPES)
 
 
 def test_the_captured_part_is_the_suites_own_frames():
