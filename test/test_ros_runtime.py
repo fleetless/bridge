@@ -40,7 +40,7 @@ from action_msgs.msg import GoalInfo, GoalStatus, GoalStatusArray
 from example_interfaces.action import Fibonacci
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from conftest import wait_until
-from helpers import by_slug, drain_until_terminal
+from helpers import by_slug, drain_until, drain_until_settled, drain_until_terminal
 from cv_bridge import CvBridge
 from geometry_msgs.msg import Twist
 from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
@@ -421,13 +421,6 @@ def _send_goal_directly(action_name="/count", order=5):
     thread = threading.Thread(target=executor.spin, daemon=True)
     thread.start()
     client = ActionClient(node, Fibonacci, action_name)
-    wait_until(lambda: client.server_is_ready())
-    goal = Fibonacci.Goal()
-    goal.order = order
-    send_future = client.send_goal_async(goal)
-    wait_until(lambda: send_future.done())
-    goal_handle = send_future.result()
-    assert goal_handle.accepted
 
     def stop():
         client.destroy()
@@ -435,6 +428,17 @@ def _send_goal_directly(action_name="/count", order=5):
         node.destroy_node()
         thread.join(timeout=5.0)
 
+    try:  # a goal never sent or not accepted leaves no client, node or thread
+        wait_until(lambda: client.server_is_ready())
+        goal = Fibonacci.Goal()
+        goal.order = order
+        send_future = client.send_goal_async(goal)
+        wait_until(lambda: send_future.done())
+        goal_handle = send_future.result()
+        assert goal_handle.accepted
+    except BaseException:
+        stop()
+        raise
     return str(uuid.UUID(bytes=bytes(goal_handle.goal_id.uuid))), goal_handle, stop
 
 
@@ -1657,10 +1661,8 @@ def test_a_genuinely_running_job_still_settles_lost_on_a_config_change():
             assert rt.jobs.state_of("job-1") == "running"
 
             await rt.apply_actions(by_slug([]))  # the config change that orphans it
-            settled = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
-            while settled.state == "running":  # skip any further feedback updates
-                settled = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
-            return settled
+            # skipping any further feedback updates
+            return (await drain_until(rt, lambda us: us[-1].state != "running"))[-1]
         finally:
             stop_server()
 
@@ -1968,11 +1970,7 @@ def test_cancel_by_a_non_matching_job_id_falls_back_to_the_external_goals_only()
                 external = external_job_id("robot-xyz", "count", goal_id)
                 wait_until(lambda: external in rt.jobs.job_ids_on("count"), timeout=3.0)
                 outcome = await rt.cancel_job("count", "11111111-1111-4111-8111-111111111111")
-                ended = None
-                while ended is None:
-                    update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
-                    if update.state in ("succeeded", "failed", "cancelled", "lost"):
-                        ended = update
+                ended = (await drain_until_terminal(rt))[-1]
                 own_state = rt.jobs.state_of("job-1")
                 cancelled_goals = [
                     str(uuid.UUID(bytes=bytes(h.goal_id.uuid))) for h in stop_server.cancel_requests
@@ -2079,11 +2077,7 @@ def test_an_own_only_cancel_of_a_held_own_job_cancels_that_goal_alone():
                 external = external_job_id("robot-xyz", "count", goal_id)
                 wait_until(lambda: external in rt.jobs.job_ids_on("count"), timeout=3.0)
                 outcome = await rt.cancel_job("count", "job-1", own_only=True)
-                ended = None
-                while ended is None:
-                    update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
-                    if update.state in ("succeeded", "failed", "cancelled", "lost"):
-                        ended = update
+                ended = (await drain_until_terminal(rt))[-1]
                 cancelled_goals = [
                     str(uuid.UUID(bytes=bytes(h.goal_id.uuid))) for h in stop_server.cancel_requests
                 ]
@@ -2879,30 +2873,34 @@ def test_an_action_server_vanishing_for_3s_straight_settles_lost_and_frees_the_s
 
     async def body(rt):
         stop_server = _start_fibonacci_server(steps=60, step_delay=0.05, action_name=_VANISHING)
-        await rt.apply_actions(by_slug([_action_cfg("count", ros_name=_VANISHING)]))
-        await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
-        first = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
-        assert first.state == "running"  # accepted — now genuinely in flight
+        try:
+            await rt.apply_actions(by_slug([_action_cfg("count", ros_name=_VANISHING)]))
+            await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
+            first = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
+            assert first.state == "running"  # accepted — now genuinely in flight
 
-        # Confirmed ready, not merely accepted: goal acceptance only needs the
-        # goal-service entity matched, and the liveness check's own debounce
-        # deliberately does not start counting until server_is_ready() has
-        # read True at least once (see `_ActionEntry.liveness_confirmed_
-        # ready`'s doc comment) — server_is_ready() additionally waits on the
-        # cancel/result services and the feedback/status topics, which can
-        # take an unpredictable extra stretch to finish matching on a loaded
-        # machine. Waited for through the bridge's own watchdog, not seeded
-        # by hand: a hand seed here raced the tracker's own status view (its
-        # `active_goal_ids()` can still be empty right after acceptance,
-        # before the first `_action/status` snapshot arrives) and could be
-        # wiped again before `stop_server()` ever ran — turning this test's
-        # 3-8s debounce into `ACTION_SERVER_DISCOVERY_GRACE_S` + debounce,
-        # 33s, on a loaded machine (fleetless#92).
-        wait_until(
-            lambda: rt._actions["count"].liveness_confirmed_ready,
-            timeout=15.0,
-            message="action 'count' never reached liveness_confirmed_ready within 15.0s",
-        )
+            # Confirmed ready, not merely accepted: goal acceptance only needs the
+            # goal-service entity matched, and the liveness check's own debounce
+            # deliberately does not start counting until server_is_ready() has
+            # read True at least once (see `_ActionEntry.liveness_confirmed_
+            # ready`'s doc comment) — server_is_ready() additionally waits on the
+            # cancel/result services and the feedback/status topics, which can
+            # take an unpredictable extra stretch to finish matching on a loaded
+            # machine. Waited for through the bridge's own watchdog, not seeded
+            # by hand: a hand seed here raced the tracker's own status view (its
+            # `active_goal_ids()` can still be empty right after acceptance,
+            # before the first `_action/status` snapshot arrives) and could be
+            # wiped again before `stop_server()` ever ran — turning this test's
+            # 3-8s debounce into `ACTION_SERVER_DISCOVERY_GRACE_S` + debounce,
+            # 33s, on a loaded machine (fleetless#92).
+            wait_until(
+                lambda: rt._actions["count"].liveness_confirmed_ready,
+                timeout=15.0,
+                message="action 'count' never reached liveness_confirmed_ready within 15.0s",
+            )
+        except BaseException:
+            stop_server()
+            raise
 
         # Started here, not after stop_server() returns: a node destroyed
         # while its callback thread is mid-`time.sleep` (the
@@ -2948,21 +2946,25 @@ def test_an_action_server_that_recovers_within_1s_is_never_declared_lost():
 
     async def body(rt):
         stop_server = _start_fibonacci_server(steps=60, step_delay=0.05, action_name=_VANISHING)
-        await rt.apply_actions(by_slug([_action_cfg("count", ros_name=_VANISHING)]))
-        await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
-        first = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
-        assert first.state == "running"
+        try:
+            await rt.apply_actions(by_slug([_action_cfg("count", ros_name=_VANISHING)]))
+            await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
+            first = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
+            assert first.state == "running"
 
-        # Confirmed ready first — see the sibling test above for why: the
-        # debounce does not start counting until this has read True once,
-        # waited for through the bridge's own watchdog rather than seeded
-        # by hand — see the sibling test above for why a hand seed here
-        # is unsound.
-        wait_until(
-            lambda: rt._actions["count"].liveness_confirmed_ready,
-            timeout=15.0,
-            message="action 'count' never reached liveness_confirmed_ready within 15.0s",
-        )
+            # Confirmed ready first — see the sibling test above for why: the
+            # debounce does not start counting until this has read True once,
+            # waited for through the bridge's own watchdog rather than seeded
+            # by hand — see the sibling test above for why a hand seed here
+            # is unsound.
+            wait_until(
+                lambda: rt._actions["count"].liveness_confirmed_ready,
+                timeout=15.0,
+                message="action 'count' never reached liveness_confirmed_ready within 15.0s",
+            )
+        except BaseException:
+            stop_server()
+            raise
 
         # Started here, not after stop_server() returns — see the sibling
         # test above: a node destroyed while its callback thread is
@@ -2972,6 +2974,17 @@ def test_an_action_server_that_recovers_within_1s_is_never_declared_lost():
         # topping up to 1.0s *total* since the outage began keeps this test's
         # own "about 1s, a third of the debounce" premise true regardless of
         # how long stop_server() itself takes.
+        # The watchdog's own reads from here on: a witness that the outage
+        # happened at all. A leftover `/count` server once answered for the
+        # stopped one, and this test passed with no outage (fleetless#1393).
+        reads, ready = [], rt._actions["count"].client.server_is_ready
+
+        def read_by_watchdog():
+            value = ready()
+            reads.append(value)
+            return value
+
+        rt._actions["count"].client.server_is_ready = read_by_watchdog
         outage_started = time.monotonic()
         stop_server()
         remaining = 1.0 - (time.monotonic() - outage_started)
@@ -2992,11 +3005,12 @@ def test_an_action_server_that_recovers_within_1s_is_never_declared_lost():
                 if update is None:
                     break
                 pending.append(update)
-            return pending
+            return pending, reads
         finally:
             stop_new_server()
 
-    pending = run(body)
+    pending, reads = run(body)
+    assert False in reads, "the watchdog never read the server as gone: no outage happened"
     assert all(u.state != "lost" for u in pending)
 
 
@@ -3018,29 +3032,33 @@ def test_a_running_own_job_survives_a_momentary_gap_in_active_goal_ids():
     `elapsed` a shrunk grace period could quietly let back in."""
 
     async def body(rt):
-        stop_server = _start_fibonacci_server(steps=60, step_delay=0.05)
-        await rt.apply_actions(by_slug([_action_cfg("count")]))
-        await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
-        first = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
-        assert first.state == "running"
+        stop_server = _start_fibonacci_server(steps=60, step_delay=0.05, action_name=_VANISHING)
+        try:
+            await rt.apply_actions(by_slug([_action_cfg("count", ros_name=_VANISHING)]))
+            await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
+            first = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
+            assert first.state == "running"
 
-        entry = rt._actions["count"]
-        wait_until(
-            lambda: entry.liveness_confirmed_ready,
-            timeout=15.0,
-            message="action 'count' never reached liveness_confirmed_ready within 15.0s",
-        )
+            entry = rt._actions["count"]
+            wait_until(
+                lambda: entry.liveness_confirmed_ready,
+                timeout=15.0,
+                message="action 'count' never reached liveness_confirmed_ready within 15.0s",
+            )
 
-        # The tracker's status view momentarily loses sight of job-1's
-        # goal — as if a status snapshot had not (yet, or again) named it
-        # — while the bridge still holds job-1 for this slug throughout.
-        goal_id = rt._job_goal_ids["job-1"]
-        saved_status = entry.tracker._status.pop(goal_id, None)
-        assert saved_status is not None  # the tracker did see it active, or this proves nothing
-        assert not entry.tracker.active_goal_ids()  # the gap this test is about
-        await asyncio.sleep(0.1)  # several ticks at FAILSAFE_CHECK_INTERVAL_S (10ms)
-        assert entry.liveness_confirmed_ready  # not wiped by the gap alone
-        entry.tracker._status[goal_id] = saved_status
+            # The tracker's status view momentarily loses sight of job-1's
+            # goal — as if a status snapshot had not (yet, or again) named it
+            # — while the bridge still holds job-1 for this slug throughout.
+            goal_id = rt._job_goal_ids["job-1"]
+            saved_status = entry.tracker._status.pop(goal_id, None)
+            assert saved_status is not None  # the tracker did see it active, or this proves nothing
+            assert not entry.tracker.active_goal_ids()  # the gap this test is about
+            await asyncio.sleep(0.1)  # several ticks at FAILSAFE_CHECK_INTERVAL_S (10ms)
+            assert entry.liveness_confirmed_ready  # not wiped by the gap alone
+            entry.tracker._status[goal_id] = saved_status
+        except BaseException:
+            stop_server()
+            raise
 
         settle_started = time.monotonic()
         stop_server()  # the action server vanishes mid-goal, deliberately
@@ -3114,16 +3132,20 @@ def test_a_late_result_after_action_server_lost_is_silently_ignored():
     raise or reconstruct a second frame."""
 
     async def body(rt):
-        stop_server = _start_fibonacci_server(steps=60, step_delay=0.05)
-        await rt.apply_actions(by_slug([_action_cfg("count")]))
-        await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
-        first = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
-        assert first.state == "running"
+        stop_server = _start_fibonacci_server(steps=60, step_delay=0.05, action_name=_VANISHING)
+        try:
+            await rt.apply_actions(by_slug([_action_cfg("count", ros_name=_VANISHING)]))
+            await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
+            first = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
+            assert first.state == "running"
 
-        # Confirmed ready first — see the vanishing-server test above for why
-        # (seeded directly, not polled for real — same reasoning there).
-        rt._actions["count"].liveness_confirmed_ready = True
+            # Confirmed ready first — see the vanishing-server test above for why
+            # (seeded directly, not polled for real — same reasoning there).
+            rt._actions["count"].liveness_confirmed_ready = True
 
+        except BaseException:
+            stop_server()
+            raise
         stop_server()
         updates = await drain_until_terminal(rt, timeout=10.0)
         assert updates[-1].state == "lost"
@@ -3551,11 +3573,7 @@ def test_cancel_by_slug_cancels_every_goal_active_on_the_action():
             try:
                 wait_until(lambda: len(rt.jobs.job_ids_on("count")) == 2, timeout=3.0)
                 outcome = await rt.cancel_job("count", None)
-                ended = {}
-                while len(ended) < 2:
-                    update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
-                    if update.state in ("succeeded", "failed", "cancelled", "lost"):
-                        ended[update.goal_id] = update.state
+                ended = {u.goal_id: u.state for u in (await drain_until_settled(rt, 2)).values()}
             finally:
                 stop_a()
                 stop_b()
@@ -3587,11 +3605,8 @@ def test_removing_an_action_settles_every_job_running_on_it():
             try:
                 wait_until(lambda: len(rt.jobs.job_ids_on("count")) == 2, timeout=3.0)
                 await rt.apply_actions({})
-                ended = {}
-                while len(ended) < 2:
-                    update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
-                    if update.state in ("succeeded", "failed", "cancelled", "lost"):
-                        ended[update.goal_id] = (update.state, update.error[0])
+                settled = await drain_until_settled(rt, 2)
+                ended = {u.goal_id: (u.state, u.error[0]) for u in settled.values()}
             finally:
                 stop_a()
                 stop_b()
@@ -3816,12 +3831,12 @@ def test_external_goals_are_dropped_as_lost_when_their_action_server_is_lost(mon
     monkeypatch.setattr(ros_runtime, "ACTION_SERVER_LIVENESS_DEBOUNCE_S", 0.5)
 
     async def body(rt):
-        stop_server = _start_fibonacci_server(steps=200, step_delay=0.05)
+        stop_server = _start_fibonacci_server(steps=200, step_delay=0.05, action_name=_VANISHING)
         stopped = False
         try:
-            await rt.apply_actions(by_slug([_action_cfg("count")]))
+            await rt.apply_actions(by_slug([_action_cfg("count", ros_name=_VANISHING)]))
             rt.set_robot_id("robot-xyz")
-            goal_id, _goal_handle, stop_sender = _send_goal_directly("/count", order=5)
+            goal_id, _goal_handle, stop_sender = _send_goal_directly(_VANISHING, order=5)
             try:
                 first = await asyncio.wait_for(rt.jobs.updates.get(), timeout=3.0)
                 assert first.origin == "external"
@@ -3864,21 +3879,16 @@ def test_two_goals_on_one_disappearing_action_server_settle_together(monkeypatch
                 wait_until(lambda: entry.liveness_confirmed_ready, timeout=5.0)
                 stop_server()
                 stopped = True
-                terminal = {}
-                while len(terminal) < 2:
-                    update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=10.0)
-                    if update.state == "lost":
-                        terminal[update.job_id] = update
-                return terminal, external_goal_id
+                return await drain_until_settled(rt, 2, timeout=10.0), external_goal_id
             finally:
                 stop_sender()
         finally:
             if not stopped:
                 stop_server()
 
-    terminal, external_goal_id = run(body)
-    assert set(terminal) == {"job-1", external_job_id("robot-xyz", "count", external_goal_id)}
-    assert all(update.error[0] == "action_server_lost" for update in terminal.values())
+    lost, external_goal_id = run(body)
+    assert set(lost) == {"job-1", external_job_id("robot-xyz", "count", external_goal_id)}
+    assert all(update.error[0] == "action_server_lost" for update in lost.values())
 
 
 def test_an_unwritable_state_directory_neither_kills_the_executor_nor_the_job():
@@ -5170,12 +5180,7 @@ def test_a_second_service_invoke_of_a_running_slug_is_refused_busy():
             await rt.apply_services(by_slug([_service_cfg("do_it")]))
             await rt.invoke("job-1", "do_it", {}, patience_ms=15000)
             await rt.invoke("job-2", "do_it", {}, patience_ms=15000)
-            updates = []
-            while True:
-                update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
-                updates.append(update)
-                if update.job_id == "job-2":
-                    return updates
+            return await drain_until(rt, lambda us: us[-1].job_id == "job-2")
         finally:
             stop_server()
 
@@ -5442,13 +5447,17 @@ def test_the_watchdog_tick_exists_only_while_an_action_server_is_watched(monkeyp
             return settle(slug, entry, goal_ids)
 
         rt._settle_action_server_lost = recording
-        stop_server = _start_fibonacci_server(steps=60, step_delay=0.05)
-        await rt.apply_actions(by_slug([_action_cfg("count")]))
-        await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
-        first = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
-        assert first.state == "running"
-        wait_until(lambda: rt._actions["count"].liveness_confirmed_ready, timeout=15.0)
-        due = rt._watchdog_timer is not None
+        stop_server = _start_fibonacci_server(steps=60, step_delay=0.05, action_name=_VANISHING)
+        try:
+            await rt.apply_actions(by_slug([_action_cfg("count", ros_name=_VANISHING)]))
+            await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
+            first = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
+            assert first.state == "running"
+            wait_until(lambda: rt._actions["count"].liveness_confirmed_ready, timeout=15.0)
+            due = rt._watchdog_timer is not None
+        except BaseException:
+            stop_server()
+            raise
         stop_server()  # the server vanishes mid-goal
         updates = await drain_until_terminal(rt, timeout=10.0)
         rt.jobs.mark_delivered(updates[-1])
@@ -5681,11 +5690,8 @@ def test_the_bound_is_on_admission_not_on_the_update_queue_itself():
             await rt.invoke("job-2", "svc-2", {}, patience_ms=15000)
             await rt.invoke("job-3", "svc-3", {}, patience_ms=15000)
             await rt.invoke("job-4", "svc-4", {}, patience_ms=15000)  # refused
-            seen_terminal = set()
-            while len(seen_terminal) < 4:
-                update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
-                if update.state in ("succeeded", "failed"):
-                    seen_terminal.add(update.job_id)
+            done = {"succeeded", "failed"}
+            await drain_until(rt, lambda us: len({u.job_id for u in us if u.state in done}) == 4)
             return None
 
         finally:
@@ -5705,9 +5711,8 @@ def test_delivering_a_tracked_job_frees_a_slot_for_a_new_invoke():
         try:
             await rt.apply_services(by_slug([_service_cfg("svc-1"), _service_cfg("svc-2")]))
             await rt.invoke("job-1", "svc-1", {}, patience_ms=15000)
-            update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
-            while update.state != "succeeded":  # skip the "running" update first
-                update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
+            # skipping the "running" update first
+            update = (await drain_until(rt, lambda us: us[-1].state == "succeeded"))[-1]
             assert update.job_id == "job-1"  # sanity
 
             # Still refused — job-1 finished, but its update was only
@@ -5720,10 +5725,8 @@ def test_delivering_a_tracked_job_frees_a_slot_for_a_new_invoke():
             # Now deliver job-1's update for real — the slot it held frees.
             rt.jobs.mark_delivered(update)
             await rt.invoke("job-3", "svc-2", {}, patience_ms=15000)
-            admitted = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
-            while admitted.state != "succeeded":  # skip its own "running" update
-                admitted = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
-            return admitted
+            # skipping its own "running" update
+            return (await drain_until(rt, lambda us: us[-1].state == "succeeded"))[-1]
         finally:
             stop_server()
 

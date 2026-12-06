@@ -86,39 +86,65 @@ def by_slug(entries):
     return {entry.slug: entry for entry in entries}
 
 
-#: How long `drain_until_terminal` waits for a terminal update in all. The
-#: bridge's heartbeat repeats `running` every second, so a job that never
-#: settles never runs out the per-update `timeout`; this fails it with what
-#: it last said instead of hanging the suite (fleetless#1393). A bound on a
-#: failure only, so generous: a passing drain takes what the job takes.
+#: How long `drain_until` waits in all. The bridge's heartbeat repeats
+#: `running` every second, so a job that never settles never runs out the
+#: per-update `timeout`; this fails it with what it last said instead of
+#: hanging the suite (fleetless#1393). A bound on a failure only, so generous:
+#: a passing drain takes what the job takes.
 DRAIN_DEADLINE_S = 30.0
 
+TERMINAL_STATES = ("succeeded", "failed", "cancelled", "lost")
 
-async def drain_until_terminal(rt, timeout=5.0):
-    """Collects `rt`'s job updates until one with a terminal state arrives.
-    `lost` is terminal too (jobs.py's `_TERMINAL_STATES`) — the point is a
-    job settling as `lost` rather than never settling.
+
+def terminal(updates):
+    """The updates among `updates` with a terminal state (jobs.py's
+    `_TERMINAL_STATES`; `lost` is terminal too)."""
+    return [u for u in updates if u.state in TERMINAL_STATES]
+
+
+async def drain_until(rt, done, timeout=5.0):
+    """Collects `rt`'s job updates until `done(updates)` holds, and returns
+    them all.
 
     Each update may take `timeout`, the whole drain `DRAIN_DEADLINE_S` or
     `timeout` if that is longer: a caller that waits longer for a single
-    update cannot mean less for all of them."""
+    update cannot mean less for all of them. Either bound running out fails
+    with the same message, naming which one and the last update seen."""
     updates = []
-    deadline = time.monotonic() + max(timeout, DRAIN_DEADLINE_S)
+    started = time.monotonic()
+    bound = max(timeout, DRAIN_DEADLINE_S)
     while True:
-        left = deadline - time.monotonic()
+        left = started + bound - time.monotonic()
         try:
             update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=min(timeout, left))
         except asyncio.TimeoutError:
-            if time.monotonic() < deadline:
-                raise
             last = updates[-1] if updates else None
             raise AssertionError(
-                "no terminal job update within {:.0f}s; {} updates, the last {}".format(
-                    max(timeout, DRAIN_DEADLINE_S),
+                "the job updates never settled: {} after {:.1f}s of {:.0f}s; "
+                "{} updates, the last {}".format(
+                    "nothing new for {:g}s".format(timeout) if left > timeout else "out of time",
+                    time.monotonic() - started,
+                    bound,
                     len(updates),
                     "{} {!r}".format(last.job_id, last.state) if last else "none",
                 )
             ) from None
         updates.append(update)
-        if update.state in ("succeeded", "failed", "cancelled", "lost"):
+        if done(updates):
             return updates
+
+
+async def drain_until_terminal(rt, timeout=5.0):
+    """Drains until an update with a terminal state arrives — the point is
+    a job settling, as `lost` too, rather than never settling."""
+    return await drain_until(rt, lambda updates: updates[-1].state in TERMINAL_STATES, timeout)
+
+
+async def drain_until_settled(rt, jobs, timeout=5.0):
+    """Drains until `jobs` different jobs have each reached a terminal state,
+    and returns each one's first terminal update by job id."""
+
+    def done(updates):
+        return len({u.job_id for u in terminal(updates)}) >= jobs
+
+    return {u.job_id: u for u in reversed(terminal(await drain_until(rt, done, timeout)))}
