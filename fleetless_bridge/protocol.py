@@ -2278,7 +2278,7 @@ _CLOUD_MESSAGE_PARSERS: Dict[str, Callable[[str, dict], CloudMessage]] = {
 }
 
 
-def parse_cloud_message(raw: object) -> CloudMessage:  # noqa: C901
+def parse_cloud_message(raw: object) -> CloudMessage:
     """Turn a received frame into a message object; never raises."""
     if isinstance(raw, (bytes, bytearray)):
         try:

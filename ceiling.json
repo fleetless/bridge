@@ -7,7 +7,7 @@
       "lines": 1611
     },
     "fleetless_bridge/client.py": {
-      "lines": 2972
+      "lines": 3027
     },
     "fleetless_bridge/failsafe.py": {
       "lines": 1072
@@ -25,7 +25,7 @@
       "lines": 916
     },
     "fleetless_bridge/protocol.py": {
-      "lines": 2258
+      "lines": 2304
     },
     "fleetless_bridge/ros_runtime.py": {
       "lines": 7367
@@ -58,8 +58,7 @@
         "lines": 133
       },
       "BridgeClient._converse": {
-        "lines": 234,
-        "complexity": 29
+        "lines": 89
       },
       "BridgeClient._handle_config": {
         "lines": 97
@@ -100,12 +99,6 @@
     "fleetless_bridge/passthrough.py": {
       "PassthroughStream.push": {
         "lines": 106
-      }
-    },
-    "fleetless_bridge/protocol.py": {
-      "parse_cloud_message": {
-        "lines": 232,
-        "complexity": 58
       }
     },
     "fleetless_bridge/ros_runtime.py": {
