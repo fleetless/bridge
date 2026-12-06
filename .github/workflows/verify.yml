@@ -333,7 +333,7 @@ jobs:
           # than left to `needs:`.
           # `shards` skips itself when an image fails, and would read below
           # as parts that do not add up.
-          [ "$IMAGE" = success ] || { echo "the test images did not build" >&2; exit 1; }
+          [ "$IMAGE" = success ] || { echo "the test or .deb build images did not build" >&2; exit 1; }
           [ "$TEST" = success ] || { echo "the suite did not pass" >&2; exit 1; }
           # A green suite whose parts miss a file is green about less than
           # the suite.
