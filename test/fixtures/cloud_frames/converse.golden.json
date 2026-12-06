@@ -1385,6 +1385,351 @@
   "ros": null,
   "returned": "<StopReason.SHUTDOWN: 'shutdown'>"
  },
+ "a config, then a reconnect with a ping before any config": {
+  "frames": [
+   [
+    "connect",
+    0
+   ],
+   [
+    "out",
+    {
+     "type": "hello",
+     "protocol_version": 5,
+     "token": "frt_test_token",
+     "bridge_version": "<bridge_version>",
+     "active_jobs": []
+    }
+   ],
+   [
+    "in",
+    "{\"type\": \"hello_ok\", \"robot_id\": \"2c89f740-49a6-437e-bfdc-8895a057b347\"}"
+   ],
+   [
+    "in",
+    "{\"type\": \"config\", \"version\": 1, \"doc\": {\"fleetless\": 1, \"datapoints\": {}}}"
+   ],
+   [
+    "out",
+    {
+     "type": "link_mode",
+     "low_bandwidth": false,
+     "reason": "recovered",
+     "at_ms": "<epoch ms>"
+    }
+   ],
+   [
+    "out",
+    {
+     "type": "failsafe_watchdog",
+     "state": "ok",
+     "reason": null,
+     "lateness_ms": 0.5,
+     "at_ms": "<epoch ms>"
+    }
+   ],
+   [
+    "out",
+    {
+     "type": "config_applied",
+     "version": 1,
+     "ok": true,
+     "errors": []
+    }
+   ],
+   [
+    "in",
+    "{\"type\": \"ping\", \"ts_ms\": 1, \"latency_ms\": null, \"lag_ms\": null}"
+   ],
+   [
+    "out",
+    {
+     "type": "pong",
+     "ts_ms": 1
+    }
+   ],
+   [
+    "close",
+    1011,
+    "recorded close"
+   ],
+   [
+    "connect",
+    1
+   ],
+   [
+    "out",
+    {
+     "type": "hello",
+     "protocol_version": 5,
+     "token": "frt_test_token",
+     "bridge_version": "<bridge_version>",
+     "active_jobs": []
+    }
+   ],
+   [
+    "in",
+    "{\"type\": \"hello_ok\", \"robot_id\": \"2c89f740-49a6-437e-bfdc-8895a057b347\"}"
+   ],
+   [
+    "in",
+    "{\"type\": \"ping\", \"ts_ms\": 1, \"latency_ms\": null, \"lag_ms\": null}"
+   ],
+   [
+    "out",
+    {
+     "type": "link_mode",
+     "low_bandwidth": false,
+     "reason": "recovered",
+     "at_ms": "<epoch ms>"
+    }
+   ],
+   [
+    "out",
+    {
+     "type": "failsafe_watchdog",
+     "state": "ok",
+     "reason": null,
+     "lateness_ms": 0.5,
+     "at_ms": "<epoch ms>"
+    }
+   ],
+   [
+    "out",
+    {
+     "type": "pong",
+     "ts_ms": 1
+    }
+   ],
+   [
+    "in",
+    "{\"type\": \"ping\", \"ts_ms\": 2, \"latency_ms\": null, \"lag_ms\": null}"
+   ],
+   [
+    "out",
+    {
+     "type": "pong",
+     "ts_ms": 2
+    }
+   ],
+   [
+    "in",
+    "{\"type\": \"config\", \"version\": 1, \"doc\": {\"fleetless\": 1, \"datapoints\": {}}}"
+   ],
+   [
+    "out",
+    {
+     "type": "config_applied",
+     "version": 1,
+     "ok": true,
+     "errors": []
+    }
+   ]
+  ],
+  "log": [
+   [
+    "info",
+    "Connected to <cloud url>"
+   ],
+   [
+    "info",
+    "Connected as robot 2c89f740-49a6-437e-bfdc-8895a057b347"
+   ],
+   [
+    "info",
+    "The cloud closed the connection (code 1011)"
+   ],
+   [
+    "info",
+    "Reconnecting in <delay>"
+   ],
+   [
+    "info",
+    "Connected to <cloud url>"
+   ],
+   [
+    "info",
+    "Connected as robot 2c89f740-49a6-437e-bfdc-8895a057b347"
+   ],
+   [
+    "info",
+    "No config arrived before the first ping; backfilling under the config already applied"
+   ]
+  ],
+  "ros": {
+   "applied_action_calls": "[{}, {}]",
+   "applied_calls": "[{}, {}]",
+   "applied_camera_calls": "[{}, {}]",
+   "applied_publisher_calls": "[{}, {}]",
+   "applied_service_calls": "[{}, {}]",
+   "cancel_calls": "[]",
+   "cancel_own_only": "[]",
+   "check_urdf_availability_now_calls": "2",
+   "connected_calls": "[True, False, True, False]",
+   "introspect_calls": "0",
+   "invoke_calls": "[]",
+   "job_query_calls": "[]",
+   "live_settings_calls": "[]",
+   "low_bandwidth_calls": "[(False, LowBandwidthSettings(mode='auto', enter_lag_ms=2000, enter_after_s=10, exit_lag_ms=500, exit_after_s=60, datapoint_max_hz=1, camera='reduce', camera_bitrate_kbps=300)), (False, LowBandwidthSettings(mode='auto', enter_lag_ms=2000, enter_after_s=10, exit_lag_ms=500, exit_after_s=60, datapoint_max_hz=1, camera='reduce', camera_bitrate_kbps=300))]",
+   "publish_calls": "[]",
+   "report_current_camera_health_calls": "2",
+   "report_current_urdf_availability_calls": "2",
+   "resolve_calls": "[]",
+   "robot_id_calls": "['2c89f740-49a6-437e-bfdc-8895a057b347', '2c89f740-49a6-437e-bfdc-8895a057b347']",
+   "start_live_calls": "[]",
+   "stop_all_live_calls": "2",
+   "stop_live_calls": "[]",
+   "sync_assets_calls": "[]"
+  },
+  "returned": "<StopReason.SHUTDOWN: 'shutdown'>"
+ },
+ "a greeting, then a reconnect the cloud does not answer": {
+  "frames": [
+   [
+    "connect",
+    0
+   ],
+   [
+    "out",
+    {
+     "type": "hello",
+     "protocol_version": 5,
+     "token": "frt_test_token",
+     "bridge_version": "<bridge_version>",
+     "active_jobs": []
+    }
+   ],
+   [
+    "in",
+    "{\"type\": \"hello_ok\", \"robot_id\": \"2c89f740-49a6-437e-bfdc-8895a057b347\"}"
+   ],
+   [
+    "in",
+    "{\"type\": \"ping\", \"ts_ms\": 1, \"latency_ms\": null, \"lag_ms\": null}"
+   ],
+   [
+    "out",
+    {
+     "type": "link_mode",
+     "low_bandwidth": false,
+     "reason": "recovered",
+     "at_ms": "<epoch ms>"
+    }
+   ],
+   [
+    "out",
+    {
+     "type": "pong",
+     "ts_ms": 1
+    }
+   ],
+   [
+    "close",
+    1011,
+    "recorded close"
+   ],
+   [
+    "connect",
+    1
+   ],
+   [
+    "out",
+    {
+     "type": "hello",
+     "protocol_version": 5,
+     "token": "frt_test_token",
+     "bridge_version": "<bridge_version>",
+     "active_jobs": []
+    }
+   ],
+   [
+    "connect",
+    2
+   ],
+   [
+    "out",
+    {
+     "type": "hello",
+     "protocol_version": 5,
+     "token": "frt_test_token",
+     "bridge_version": "<bridge_version>",
+     "active_jobs": []
+    }
+   ],
+   [
+    "in",
+    "{\"type\": \"hello_ok\", \"robot_id\": \"2c89f740-49a6-437e-bfdc-8895a057b347\"}"
+   ],
+   [
+    "in",
+    "{\"type\": \"ping\", \"ts_ms\": 99, \"latency_ms\": null, \"lag_ms\": null}"
+   ],
+   [
+    "out",
+    {
+     "type": "link_mode",
+     "low_bandwidth": false,
+     "reason": "recovered",
+     "at_ms": "<epoch ms>"
+    }
+   ],
+   [
+    "out",
+    {
+     "type": "pong",
+     "ts_ms": 99
+    }
+   ]
+  ],
+  "log": [
+   [
+    "info",
+    "Connected to <cloud url>"
+   ],
+   [
+    "info",
+    "Connected as robot 2c89f740-49a6-437e-bfdc-8895a057b347"
+   ],
+   [
+    "info",
+    "No config arrived before the first ping; backfilling under the config already applied"
+   ],
+   [
+    "info",
+    "The cloud closed the connection (code 1011)"
+   ],
+   [
+    "info",
+    "Reconnecting in <delay>"
+   ],
+   [
+    "info",
+    "Connected to <cloud url>"
+   ],
+   [
+    "warning",
+    "The cloud did not answer the hello within 0 s"
+   ],
+   [
+    "info",
+    "Reconnecting in <delay>"
+   ],
+   [
+    "info",
+    "Connected to <cloud url>"
+   ],
+   [
+    "info",
+    "Connected as robot 2c89f740-49a6-437e-bfdc-8895a057b347"
+   ],
+   [
+    "info",
+    "No config arrived before the first ping; backfilling under the config already applied"
+   ]
+  ],
+  "ros": null,
+  "returned": "<StopReason.SHUTDOWN: 'shutdown'>"
+ },
  "slow config": {
   "frames": [
    [

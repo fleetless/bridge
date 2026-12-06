@@ -27,6 +27,7 @@ reshapes `_converse` must leave it as it is.
 """
 
 import asyncio
+import contextlib
 import json
 import os
 import pathlib
@@ -38,6 +39,7 @@ from fake_cloud import FakeCloud, sequence
 from helpers import make_client, run_until
 from test_client_datapoints import FakeRos
 from test_client_slow_config import CAMERA, BlockingRos
+from test_cloud_frame_goldens import CORPUS, decode
 
 import fleetless_bridge.client as client_module
 from fleetless_bridge.protocol import (
@@ -46,6 +48,8 @@ from fleetless_bridge.protocol import (
     CLOSE_CODE_TOKEN_ROTATED,
     ApplyError,
     CancelOutcome,
+    Unknown,
+    parse_cloud_message,
 )
 
 GOLDEN = pathlib.Path(__file__).parent / "fixtures" / "cloud_frames" / "converse.golden.json"
@@ -281,6 +285,19 @@ def _accept_and_finish(rec):
     return script
 
 
+def _config_then_close(rec):
+    async def script(s):
+        await s.recv_hello()
+        await s.accept()
+        await s.send_config(1, {})
+        await s.recv_config_applied()
+        await s.ping(1)
+        await s.recv_pong()
+        await s.close(1011, "recorded close")
+
+    return script
+
+
 def _say_nothing(rec):
     async def script(s):
         await s.recv_hello()
@@ -414,6 +431,20 @@ def _scenarios():
             lambda: None,
             quick,
         ),
+        # The two flags a session keeps start over on each connection: the
+        # second session's ping before its config is still the first.
+        "a config, then a reconnect with a ping before any config": (
+            [_config_then_close, _ping_before_config],
+            FakeRos,
+            {},
+        ),
+        # A session greeted before the reconnect still waits for its own
+        # greeting by the handshake's clock, not the idle one.
+        "a greeting, then a reconnect the cloud does not answer": (
+            [_close_after_greeting(1011), _say_nothing, _accept_and_finish],
+            lambda: None,
+            {"handshake_timeout": 0.3, "idle_timeout": 5.0},
+        ),
         "slow config": (None, BlockingRos, {}),
         "job frames": ([_jobs], lambda: FakeRos(cancel_outcome=CancelOutcome(goals=[])), {}),
         "job frames without a runtime": ([_jobs_without_ros], lambda: None, {}),
@@ -459,3 +490,15 @@ def test_the_session_goes_as_recorded(monkeypatch, name):
 
 def test_every_scenario_has_a_golden_and_every_golden_a_scenario():
     assert sorted(_load()) == sorted(SCENARIOS)
+
+
+def test_every_frame_class_the_parser_returns_has_a_handler_of_its_own():
+    """The session finds a frame's handler by its exact class, so a frame
+    class without an entry, a subclass of one included, is ignored as if it
+    were `Unknown`. Every class the corpus parses to has its entry."""
+    returned = set()
+    for case in json.loads(CORPUS.read_text())["cases"]:
+        with contextlib.suppress(Exception):
+            returned.add(type(parse_cloud_message(decode(case))))
+    assert len(returned) == 14
+    assert returned - set(client_module._FRAME_HANDLERS) == {Unknown}
