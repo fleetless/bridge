@@ -3969,7 +3969,10 @@ class _FakeResultService:
 
 
 #: An injected clock this far after the real one finds the real tick with
-#: nothing due while a test steps through its values.
+#: nothing due while a test steps through its values. It starts on a whole
+#: second, so adding the bridge's whole-second bounds cannot round: started at
+#: `monotonic() + 100`, 255.71 on a CI machine, `+ 10.0` crossed 256 and rounded
+#: down, and the bound was not due at its own value (fleetless#1393).
 _INJECTED_CLOCK_AHEAD_S = 100.0
 
 #: How long a restart test against a real action server waits for each
@@ -4117,18 +4120,14 @@ def test_a_restarted_bridge_that_asked_and_heard_nothing_settles_job_lost_at_the
     async def body():
         state_dir = pathlib.Path(tempfile.mkdtemp())
         goal_id = "11111111-1111-4111-8111-111111111111"
-        save_mapping(
-            mapping_path(state_dir),
-            {"job-1": ("count", goal_id)},
-            {"job-1": time.time()},
-        )
+        save_mapping(mapping_path(state_dir), {"job-1": ("count", goal_id)}, {"job-1": time.time()})
         rt = RosRuntime(node_name="test_restart_heard_nothing", goal_state_dir=state_dir)
         try:
             rt.start(asyncio.get_event_loop())
             rt.set_connected(True)
             await rt.apply_actions(by_slug([cfg]))
             tracker = rt._actions["count"].tracker
-            first = time.monotonic() + _INJECTED_CLOCK_AHEAD_S
+            first = int(time.monotonic()) + _INJECTED_CLOCK_AHEAD_S
 
             def match_and_ask():
                 service = _FakeResultService(tracker)
