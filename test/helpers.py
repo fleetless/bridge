@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Small utilities the client tests share."""
+"""Small utilities the client and runtime tests share."""
 
 import asyncio
 import time
@@ -84,3 +84,41 @@ def by_slug(entries):
     `[_dp("battery"), _dp("speed")]` without repeating each slug as a dict
     key too."""
     return {entry.slug: entry for entry in entries}
+
+
+#: How long `drain_until_terminal` waits for a terminal update in all. The
+#: bridge's heartbeat repeats `running` every second, so a job that never
+#: settles never runs out the per-update `timeout`; this fails it with what
+#: it last said instead of hanging the suite (fleetless#1393). A bound on a
+#: failure only, so generous: a passing drain takes what the job takes.
+DRAIN_DEADLINE_S = 30.0
+
+
+async def drain_until_terminal(rt, timeout=5.0):
+    """Collects `rt`'s job updates until one with a terminal state arrives.
+    `lost` is terminal too (jobs.py's `_TERMINAL_STATES`) — the point is a
+    job settling as `lost` rather than never settling.
+
+    Each update may take `timeout`, the whole drain `DRAIN_DEADLINE_S` or
+    `timeout` if that is longer: a caller that waits longer for a single
+    update cannot mean less for all of them."""
+    updates = []
+    deadline = time.monotonic() + max(timeout, DRAIN_DEADLINE_S)
+    while True:
+        left = deadline - time.monotonic()
+        try:
+            update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=min(timeout, left))
+        except asyncio.TimeoutError:
+            if time.monotonic() < deadline:
+                raise
+            last = updates[-1] if updates else None
+            raise AssertionError(
+                "no terminal job update within {:.0f}s; {} updates, the last {}".format(
+                    max(timeout, DRAIN_DEADLINE_S),
+                    len(updates),
+                    "{} {!r}".format(last.job_id, last.state) if last else "none",
+                )
+            ) from None
+        updates.append(update)
+        if update.state in ("succeeded", "failed", "cancelled", "lost"):
+            return updates
