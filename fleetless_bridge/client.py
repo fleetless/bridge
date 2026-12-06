@@ -2181,7 +2181,7 @@ class BridgeClient:
         self._last_writer = writer
         return writer
 
-    async def _converse(self, ws) -> Optional[StopReason]:  # noqa: C901
+    async def _converse(self, ws) -> Optional[StopReason]:
         """Say hello and serve the connection until it ends.
 
         Nothing in here calls `ws.send()`. Every frame this session emits
