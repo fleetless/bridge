@@ -1538,11 +1538,9 @@ def _is_int(value: object) -> bool:
 def _parse_link_measurement(payload: object) -> Optional[int]:
     """One of the ping's two cloud-measured millisecond gauges, or `None`.
 
-    Milliseconds, so the fractional part of the `number` the schema allows is
-    below anything the mode decides on — rounded rather than refused, because
-    a cloud sending `1200.5` has told this bridge everything it needs. A
-    negative reading is not a duration and reads as nothing measured."""
-    if not _is_number(payload) or payload < 0:
+    A fraction is rounded, not refused: `1200.5` ms tells the mode all it needs.
+    A negative reading, NaN or an infinity is no duration: nothing measured."""
+    if not (_is_number(payload) and 0 <= payload < float("inf")):
         return None
     return int(round(payload))  # noqa: RUF046
 
