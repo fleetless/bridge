@@ -2024,7 +2024,261 @@ def _parse_config_section(
     return parsed
 
 
-def parse_cloud_message(raw: object) -> CloudMessage:  # noqa: C901
+def _parse_hello_ok(raw: str, payload: dict) -> CloudMessage:
+    robot_id = payload.get("robot_id")
+    if not (isinstance(robot_id, str) and robot_id):
+        return Unknown(raw, "hello_ok without a usable robot_id")
+    # Each field is taken only if it is the type it should be: a window
+    # the cloud garbled is worth less than no window, and never worth
+    # losing the binding this frame carries.
+    protocol = payload.get("protocol") if isinstance(payload.get("protocol"), dict) else {}
+    bridge = payload.get("bridge") if isinstance(payload.get("bridge"), dict) else {}
+    status = protocol.get("status")
+    sunset = protocol.get("sunset_at")
+    latest = bridge.get("latest_version")
+    return HelloOk(
+        robot_id=robot_id,
+        protocol_status=status if isinstance(status, str) else None,
+        sunset_at=sunset if isinstance(sunset, str) else None,
+        latest_bridge_version=latest if isinstance(latest, str) else None,
+    )
+
+
+def _parse_hello_error(raw: str, payload: dict) -> CloudMessage:
+    code = payload.get("code")
+    message = payload.get("message")
+    if isinstance(code, str) and code and isinstance(message, str):
+        return HelloError(code=code, message=message)
+    return Unknown(raw, "hello_error without a usable code and message")
+
+
+def _parse_ping(raw: str, payload: dict) -> CloudMessage:
+    ts_ms = payload.get("ts_ms")
+    if isinstance(ts_ms, int) and not isinstance(ts_ms, bool) and ts_ms >= 0:
+        # A measurement this parser cannot read is dropped, not promoted
+        # to `Unknown`: the ping's job is the round trip, and a bridge
+        # that stopped answering because a gauge arrived malformed would
+        # take itself off the air over a diagnostic. `None` then means
+        # what it means everywhere else here — nothing measured.
+        return Ping(
+            ts_ms=ts_ms,
+            latency_ms=_parse_link_measurement(payload.get("latency_ms")),
+            lag_ms=_parse_link_measurement(payload.get("lag_ms")),
+        )
+    return Unknown(raw, "ping without a usable ts_ms")
+
+
+def _parse_config(raw: str, payload: dict) -> CloudMessage:
+    version = payload.get("version")
+    doc = payload.get("doc")
+    if not (isinstance(version, int) and not isinstance(version, bool) and version >= 0):
+        return Unknown(raw, "config without a usable version")
+    if not isinstance(doc, dict):
+        return Unknown(raw, "config without a usable doc")
+    # `fleetless` is the format version — the one field the document
+    # can't be read without, since every section below is now optional.
+    # Unchecked, arbitrary JSON would parse as a valid empty config.
+    if doc.get("fleetless") != FLEETLESS_FORMAT_VERSION:
+        return Unknown(raw, "config whose doc is not a fleetless format document")
+
+    messages = _parse_messages(doc.get("messages"))
+    if messages is None:
+        return Unknown(raw, "config with a malformed shared message")
+
+    # Read whole, not field by field: the settings inside are resolved
+    # against `LOW_BANDWIDTH_DEFAULTS` in `link_mode.py`, and a parser
+    # that rejected an unknown key here would take the bridge off the air
+    # over a setting a newer console happened to write. That it is a
+    # mapping at all is the one thing the caller cannot check for itself.
+    low_bandwidth = doc.get("low_bandwidth")
+    if low_bandwidth is not None and not isinstance(low_bandwidth, dict):
+        return Unknown(raw, "config with a malformed low_bandwidth section")
+
+    # The same reading for `live`: whole, unknown keys included, so a
+    # console that writes a newer key does not take this bridge off the
+    # air. Only "is it a mapping" is checked here.
+    live = doc.get("live")
+    if live is not None and not isinstance(live, dict):
+        return Unknown(raw, "config with a malformed live section")
+
+    sections = {}
+    for key, parser in (
+        ("datapoints", _parse_datapoint_config),
+        ("actions", _parse_action_config),
+        ("services", _parse_service_config),
+        ("publishers", _parse_publisher_config),
+        ("cameras", _parse_camera_config),
+    ):
+        parsed = _parse_config_section(doc, key, parser)
+        if parsed is None:
+            # One malformed entry taints the whole frame: a cloud that
+            # sends this has a bug, and there is no safe partial parse
+            # at the wire level — that tolerance belongs to config.py,
+            # once the frame is known to be well-formed.
+            return Unknown(raw, "config with a malformed {} entry".format(key[:-1]))
+        sections[key] = parsed
+
+    return Config(
+        version=version,
+        messages=messages,
+        low_bandwidth=low_bandwidth or {},
+        live=live or {},
+        **sections,
+    )
+
+
+def _parse_invoke(raw: str, payload: dict) -> CloudMessage:
+    job_id = payload.get("job_id")
+    slug = payload.get("slug")
+    params = payload.get("params")
+    patience_ms = payload.get("patience_ms")
+    if not (isinstance(job_id, str) and job_id):
+        return Unknown(raw, "invoke without a usable job_id")
+    if not (isinstance(slug, str) and slug):
+        return Unknown(raw, "invoke without a usable slug")
+    if not isinstance(params, dict):
+        return Unknown(raw, "invoke without usable params")
+    # Required — structural check only (a positive int), same as
+    # every other bounded numeric field this parser reads; the cloud
+    # enforces the actual ceiling (MAX_PATIENCE_MS).
+    if not (isinstance(patience_ms, int) and not isinstance(patience_ms, bool) and patience_ms > 0):
+        return Unknown(raw, "invoke without a usable patience_ms")
+    return CloudInvoke(job_id=job_id, slug=slug, params=params, patience_ms=patience_ms)
+
+
+def _parse_cancel(raw: str, payload: dict) -> CloudMessage:
+    request_id = payload.get("request_id")
+    slug = payload.get("slug")
+    # Required since protocol 5: the `cancel_result` answering this
+    # frame echoes it, and an answer nobody can correlate is none.
+    if not (isinstance(request_id, str) and request_id):
+        return Unknown(raw, "cancel without a usable request_id")
+    if not (isinstance(slug, str) and slug):
+        return Unknown(raw, "cancel without a usable slug")
+    # `job_id` is required-and-nullable: the key must be present —
+    # `null` is a real, distinct meaning ("whatever is running"), not
+    # the same as the key being absent from an old-shaped frame.
+    if "job_id" not in payload:
+        return Unknown(raw, "cancel without a usable job_id")
+    job_id = payload["job_id"]
+    if job_id is not None and not (isinstance(job_id, str) and job_id):
+        return Unknown(raw, "cancel without a usable job_id")
+    own_only = payload.get("own_only", False)
+    if not isinstance(own_only, bool):
+        return Unknown(raw, "cancel without a usable own_only")
+    if own_only and job_id is None:
+        return Unknown(raw, "cancel with own_only but no job_id")
+    return CloudCancel(request_id=request_id, slug=slug, job_id=job_id, own_only=own_only)
+
+
+def _parse_publish(raw: str, payload: dict) -> CloudMessage:
+    slug = payload.get("slug")
+    message = payload.get("message")
+    if not (isinstance(slug, str) and slug):
+        return Unknown(raw, "publish without a usable slug")
+    if not isinstance(message, dict):
+        return Unknown(raw, "publish without a usable message")
+    return CloudPublish(slug=slug, message=message)
+
+
+def _parse_camera_start(raw: str, payload: dict) -> CloudMessage:
+    slug = payload.get("slug")
+    url = payload.get("url")
+    room = payload.get("room")
+    token = payload.get("token")
+    request_id = payload.get("request_id")
+    if not (isinstance(slug, str) and slug):
+        return Unknown(raw, "camera_start without a usable slug")
+    if not (isinstance(url, str) and url):
+        return Unknown(raw, "camera_start without a usable url")
+    if not (isinstance(room, str) and room):
+        return Unknown(raw, "camera_start without a usable room")
+    if not (isinstance(token, str) and token):
+        return Unknown(raw, "camera_start without a usable token")
+    if not (isinstance(request_id, str) and request_id):
+        return Unknown(raw, "camera_start without a usable request_id")
+    return CloudCameraStart(slug=slug, url=url, room=room, token=token, request_id=request_id)
+
+
+def _parse_camera_stop(raw: str, payload: dict) -> CloudMessage:
+    slug = payload.get("slug")
+    request_id = payload.get("request_id")
+    if not (isinstance(slug, str) and slug):
+        return Unknown(raw, "camera_stop without a usable slug")
+    if not (isinstance(request_id, str) and request_id):
+        return Unknown(raw, "camera_stop without a usable request_id")
+    return CloudCameraStop(slug=slug, request_id=request_id)
+
+
+def _parse_asset_request(raw: str, payload: dict) -> CloudMessage:
+    sync_id = payload.get("sync_id")
+    upload_url = payload.get("upload_url")
+    token = payload.get("token")
+    meshes = payload.get("meshes")
+    if not (isinstance(sync_id, str) and sync_id):
+        return Unknown(raw, "asset_request without a usable sync_id")
+    if not (isinstance(upload_url, str) and upload_url):
+        return Unknown(raw, "asset_request without a usable upload_url")
+    if not (isinstance(token, str) and token):
+        return Unknown(raw, "asset_request without a usable token")
+    if not (isinstance(meshes, list) and all(isinstance(m, str) and m for m in meshes)):
+        return Unknown(raw, "asset_request without a usable meshes list")
+    return CloudAssetRequest(
+        sync_id=sync_id, upload_url=upload_url, token=token, meshes=tuple(meshes)
+    )
+
+
+def _parse_introspect_request(raw: str, payload: dict) -> CloudMessage:
+    request_id = payload.get("request_id")
+    if isinstance(request_id, str) and request_id:
+        return IntrospectRequest(request_id=request_id)
+    return Unknown(raw, "introspect_request without a usable request_id")
+
+
+def _parse_type_request(raw: str, payload: dict) -> CloudMessage:
+    request_id = payload.get("request_id")
+    type_names = payload.get("type_names")
+    if not (isinstance(request_id, str) and request_id):
+        return Unknown(raw, "type_request without a usable request_id")
+    if not (
+        isinstance(type_names, list)
+        and type_names
+        and all(isinstance(name, str) and name for name in type_names)
+    ):
+        return Unknown(raw, "type_request without usable type_names")
+    return TypeRequest(request_id=request_id, type_names=tuple(type_names))
+
+
+def _parse_job_query(raw: str, payload: dict) -> CloudMessage:
+    request_id = payload.get("request_id")
+    job_ids = payload.get("job_ids")
+    if not (isinstance(request_id, str) and request_id):
+        return Unknown(raw, "job_query without a usable request_id")
+    if not (
+        isinstance(job_ids, list) and job_ids and all(isinstance(j, str) and j for j in job_ids)
+    ):
+        return Unknown(raw, "job_query without usable job_ids")
+    return CloudJobQuery(request_id=request_id, job_ids=tuple(job_ids))
+
+
+_CLOUD_MESSAGE_PARSERS: Dict[str, Callable[[str, dict], CloudMessage]] = {
+    "hello_ok": _parse_hello_ok,
+    "hello_error": _parse_hello_error,
+    "ping": _parse_ping,
+    "config": _parse_config,
+    "invoke": _parse_invoke,
+    "cancel": _parse_cancel,
+    "publish": _parse_publish,
+    "camera_start": _parse_camera_start,
+    "camera_stop": _parse_camera_stop,
+    "asset_request": _parse_asset_request,
+    "introspect_request": _parse_introspect_request,
+    "type_request": _parse_type_request,
+    "job_query": _parse_job_query,
+}
+
+
+def parse_cloud_message(raw: object) -> CloudMessage:
     """Turn a received frame into a message object; never raises."""
     if isinstance(raw, (bytes, bytearray)):
         try:
@@ -2042,217 +2296,9 @@ def parse_cloud_message(raw: object) -> CloudMessage:  # noqa: C901
         return Unknown(raw, "frame is not a JSON object")
 
     kind = payload.get("type")
-    if kind == "hello_ok":
-        robot_id = payload.get("robot_id")
-        if not (isinstance(robot_id, str) and robot_id):
-            return Unknown(raw, "hello_ok without a usable robot_id")
-        # Each field is taken only if it is the type it should be: a window
-        # the cloud garbled is worth less than no window, and never worth
-        # losing the binding this frame carries.
-        protocol = payload.get("protocol") if isinstance(payload.get("protocol"), dict) else {}
-        bridge = payload.get("bridge") if isinstance(payload.get("bridge"), dict) else {}
-        status = protocol.get("status")
-        sunset = protocol.get("sunset_at")
-        latest = bridge.get("latest_version")
-        return HelloOk(
-            robot_id=robot_id,
-            protocol_status=status if isinstance(status, str) else None,
-            sunset_at=sunset if isinstance(sunset, str) else None,
-            latest_bridge_version=latest if isinstance(latest, str) else None,
-        )
-    if kind == "hello_error":
-        code = payload.get("code")
-        message = payload.get("message")
-        if isinstance(code, str) and code and isinstance(message, str):
-            return HelloError(code=code, message=message)
-        return Unknown(raw, "hello_error without a usable code and message")
-    if kind == "ping":
-        ts_ms = payload.get("ts_ms")
-        if isinstance(ts_ms, int) and not isinstance(ts_ms, bool) and ts_ms >= 0:
-            # A measurement this parser cannot read is dropped, not promoted
-            # to `Unknown`: the ping's job is the round trip, and a bridge
-            # that stopped answering because a gauge arrived malformed would
-            # take itself off the air over a diagnostic. `None` then means
-            # what it means everywhere else here — nothing measured.
-            return Ping(
-                ts_ms=ts_ms,
-                latency_ms=_parse_link_measurement(payload.get("latency_ms")),
-                lag_ms=_parse_link_measurement(payload.get("lag_ms")),
-            )
-        return Unknown(raw, "ping without a usable ts_ms")
-    if kind == "config":
-        version = payload.get("version")
-        doc = payload.get("doc")
-        if not (isinstance(version, int) and not isinstance(version, bool) and version >= 0):
-            return Unknown(raw, "config without a usable version")
-        if not isinstance(doc, dict):
-            return Unknown(raw, "config without a usable doc")
-        # `fleetless` is the format version — the one field the document
-        # can't be read without, since every section below is now optional.
-        # Unchecked, arbitrary JSON would parse as a valid empty config.
-        if doc.get("fleetless") != FLEETLESS_FORMAT_VERSION:
-            return Unknown(raw, "config whose doc is not a fleetless format document")
-
-        messages = _parse_messages(doc.get("messages"))
-        if messages is None:
-            return Unknown(raw, "config with a malformed shared message")
-
-        # Read whole, not field by field: the settings inside are resolved
-        # against `LOW_BANDWIDTH_DEFAULTS` in `link_mode.py`, and a parser
-        # that rejected an unknown key here would take the bridge off the air
-        # over a setting a newer console happened to write. That it is a
-        # mapping at all is the one thing the caller cannot check for itself.
-        low_bandwidth = doc.get("low_bandwidth")
-        if low_bandwidth is not None and not isinstance(low_bandwidth, dict):
-            return Unknown(raw, "config with a malformed low_bandwidth section")
-
-        # The same reading for `live`: whole, unknown keys included, so a
-        # console that writes a newer key does not take this bridge off the
-        # air. Only "is it a mapping" is checked here.
-        live = doc.get("live")
-        if live is not None and not isinstance(live, dict):
-            return Unknown(raw, "config with a malformed live section")
-
-        sections = {}
-        for key, parser in (
-            ("datapoints", _parse_datapoint_config),
-            ("actions", _parse_action_config),
-            ("services", _parse_service_config),
-            ("publishers", _parse_publisher_config),
-            ("cameras", _parse_camera_config),
-        ):
-            parsed = _parse_config_section(doc, key, parser)
-            if parsed is None:
-                # One malformed entry taints the whole frame: a cloud that
-                # sends this has a bug, and there is no safe partial parse
-                # at the wire level — that tolerance belongs to config.py,
-                # once the frame is known to be well-formed.
-                return Unknown(raw, "config with a malformed {} entry".format(key[:-1]))
-            sections[key] = parsed
-
-        return Config(
-            version=version,
-            messages=messages,
-            low_bandwidth=low_bandwidth or {},
-            live=live or {},
-            **sections,
-        )
-    if kind == "invoke":
-        job_id = payload.get("job_id")
-        slug = payload.get("slug")
-        params = payload.get("params")
-        patience_ms = payload.get("patience_ms")
-        if not (isinstance(job_id, str) and job_id):
-            return Unknown(raw, "invoke without a usable job_id")
-        if not (isinstance(slug, str) and slug):
-            return Unknown(raw, "invoke without a usable slug")
-        if not isinstance(params, dict):
-            return Unknown(raw, "invoke without usable params")
-        # Required — structural check only (a positive int), same as
-        # every other bounded numeric field this parser reads; the cloud
-        # enforces the actual ceiling (MAX_PATIENCE_MS).
-        if not (
-            isinstance(patience_ms, int) and not isinstance(patience_ms, bool) and patience_ms > 0
-        ):
-            return Unknown(raw, "invoke without a usable patience_ms")
-        return CloudInvoke(job_id=job_id, slug=slug, params=params, patience_ms=patience_ms)
-    if kind == "cancel":
-        request_id = payload.get("request_id")
-        slug = payload.get("slug")
-        # Required since protocol 5: the `cancel_result` answering this
-        # frame echoes it, and an answer nobody can correlate is none.
-        if not (isinstance(request_id, str) and request_id):
-            return Unknown(raw, "cancel without a usable request_id")
-        if not (isinstance(slug, str) and slug):
-            return Unknown(raw, "cancel without a usable slug")
-        # `job_id` is required-and-nullable: the key must be present —
-        # `null` is a real, distinct meaning ("whatever is running"), not
-        # the same as the key being absent from an old-shaped frame.
-        if "job_id" not in payload:
-            return Unknown(raw, "cancel without a usable job_id")
-        job_id = payload["job_id"]
-        if job_id is not None and not (isinstance(job_id, str) and job_id):
-            return Unknown(raw, "cancel without a usable job_id")
-        own_only = payload.get("own_only", False)
-        if not isinstance(own_only, bool):
-            return Unknown(raw, "cancel without a usable own_only")
-        if own_only and job_id is None:
-            return Unknown(raw, "cancel with own_only but no job_id")
-        return CloudCancel(request_id=request_id, slug=slug, job_id=job_id, own_only=own_only)
-    if kind == "publish":
-        slug = payload.get("slug")
-        message = payload.get("message")
-        if not (isinstance(slug, str) and slug):
-            return Unknown(raw, "publish without a usable slug")
-        if not isinstance(message, dict):
-            return Unknown(raw, "publish without a usable message")
-        return CloudPublish(slug=slug, message=message)
-    if kind == "camera_start":
-        slug = payload.get("slug")
-        url = payload.get("url")
-        room = payload.get("room")
-        token = payload.get("token")
-        request_id = payload.get("request_id")
-        if not (isinstance(slug, str) and slug):
-            return Unknown(raw, "camera_start without a usable slug")
-        if not (isinstance(url, str) and url):
-            return Unknown(raw, "camera_start without a usable url")
-        if not (isinstance(room, str) and room):
-            return Unknown(raw, "camera_start without a usable room")
-        if not (isinstance(token, str) and token):
-            return Unknown(raw, "camera_start without a usable token")
-        if not (isinstance(request_id, str) and request_id):
-            return Unknown(raw, "camera_start without a usable request_id")
-        return CloudCameraStart(slug=slug, url=url, room=room, token=token, request_id=request_id)
-    if kind == "camera_stop":
-        slug = payload.get("slug")
-        request_id = payload.get("request_id")
-        if not (isinstance(slug, str) and slug):
-            return Unknown(raw, "camera_stop without a usable slug")
-        if not (isinstance(request_id, str) and request_id):
-            return Unknown(raw, "camera_stop without a usable request_id")
-        return CloudCameraStop(slug=slug, request_id=request_id)
-    if kind == "asset_request":
-        sync_id = payload.get("sync_id")
-        upload_url = payload.get("upload_url")
-        token = payload.get("token")
-        meshes = payload.get("meshes")
-        if not (isinstance(sync_id, str) and sync_id):
-            return Unknown(raw, "asset_request without a usable sync_id")
-        if not (isinstance(upload_url, str) and upload_url):
-            return Unknown(raw, "asset_request without a usable upload_url")
-        if not (isinstance(token, str) and token):
-            return Unknown(raw, "asset_request without a usable token")
-        if not (isinstance(meshes, list) and all(isinstance(m, str) and m for m in meshes)):
-            return Unknown(raw, "asset_request without a usable meshes list")
-        return CloudAssetRequest(
-            sync_id=sync_id, upload_url=upload_url, token=token, meshes=tuple(meshes)
-        )
-    if kind == "introspect_request":
-        request_id = payload.get("request_id")
-        if isinstance(request_id, str) and request_id:
-            return IntrospectRequest(request_id=request_id)
-        return Unknown(raw, "introspect_request without a usable request_id")
-    if kind == "type_request":
-        request_id = payload.get("request_id")
-        type_names = payload.get("type_names")
-        if not (isinstance(request_id, str) and request_id):
-            return Unknown(raw, "type_request without a usable request_id")
-        if not (
-            isinstance(type_names, list)
-            and type_names
-            and all(isinstance(name, str) and name for name in type_names)
-        ):
-            return Unknown(raw, "type_request without usable type_names")
-        return TypeRequest(request_id=request_id, type_names=tuple(type_names))
-    if kind == "job_query":
-        request_id = payload.get("request_id")
-        job_ids = payload.get("job_ids")
-        if not (isinstance(request_id, str) and request_id):
-            return Unknown(raw, "job_query without a usable request_id")
-        if not (
-            isinstance(job_ids, list) and job_ids and all(isinstance(j, str) and j for j in job_ids)
-        ):
-            return Unknown(raw, "job_query without usable job_ids")
-        return CloudJobQuery(request_id=request_id, job_ids=tuple(job_ids))
-    return Unknown(raw, "unsupported message type {!r}".format(kind))
+    # Looked up by a string only: a `type` that is a list or an object cannot
+    # be hashed, and is refused like any other type this bridge does not speak.
+    parse = _CLOUD_MESSAGE_PARSERS.get(kind) if isinstance(kind, str) else None
+    if parse is None:
+        return Unknown(raw, "unsupported message type {!r}".format(kind))
+    return parse(raw, payload)

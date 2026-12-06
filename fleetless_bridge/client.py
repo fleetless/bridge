@@ -65,6 +65,7 @@ import random
 import re
 import time
 from collections import OrderedDict, deque
+from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Collection, Deque, Dict, List, Optional, Set, Tuple
 
 import aiohttp
@@ -1518,6 +1519,33 @@ def _referenced_names(message: Config) -> Dict[str, Collection[str]]:
     }
 
 
+# What a frame handler returns to keep the session going; anything else ends
+# the session and is what `_converse` returns.
+_GO_ON = object()
+
+
+@dataclass
+class _Session:
+    """One session's state, shared by `_converse` and its frame handlers."""
+
+    writer: PrioritizedWriter
+    control_queue: "asyncio.Queue"
+    deadline: float
+    greeted: bool = False
+    config_seen: bool = False
+
+
+def _command(dispatch: Callable[..., None]) -> Callable[..., Awaitable[Any]]:
+    """A command frame's handler: its dispatcher starts the work in a task of
+    its own and returns at once, so the session goes on."""
+
+    async def handle(client: "BridgeClient", message: Any, session: _Session) -> Any:
+        dispatch(client, message, session)
+        return _GO_ON
+
+    return handle
+
+
 class BridgeClient:
     """Keeps the robot connected to the cloud for as long as that makes sense.
 
@@ -2153,7 +2181,7 @@ class BridgeClient:
         self._last_writer = writer
         return writer
 
-    async def _converse(self, ws) -> Optional[StopReason]:  # noqa: C901
+    async def _converse(self, ws) -> Optional[StopReason]:
         """Say hello and serve the connection until it ends.
 
         Nothing in here calls `ws.send()`. Every frame this session emits
@@ -2169,7 +2197,6 @@ class BridgeClient:
         ends the writer, which ends the socket, which `recv()` below sees
         as the end of the session — the outcome every one of those call
         sites already produced."""
-        greeted = False
         # reset once per session, same as `greeted` — see
         # `_handle_config`'s use of it and `self._first_config_since_hello`'s
         # own docstring in `__init__`.
@@ -2180,7 +2207,6 @@ class BridgeClient:
         # `_backfill_released` in `__init__`. `config_seen` is what a `ping`
         # reads to tell "no config is coming" from "one is being applied".
         self._backfill_released = False
-        config_seen = False
         # Started at `hello_ok`, cancelled in `finally` — one per session, the
         # same lifecycle the control pump has.
         self._link_mode_task = None
@@ -2206,156 +2232,13 @@ class BridgeClient:
             hello_message(self._config.token, self._bridge_version, self._active_jobs()),
         )
 
+        session = _Session(writer, control_queue, deadline)
+
         try:
             while True:
-                timeout = self._idle_timeout if greeted else max(0.0, deadline - time.monotonic())
-                try:
-                    frame = await self._recv(ws, timeout)
-                except ConnectionClosed:
-                    # `ws.close_code` rather than anything on the exception:
-                    # the socket is what carries the peer's code, and
-                    # `_Socket` deliberately keeps only one copy of it.
-                    #
-                    # This branch has to come first and that is not stylistic:
-                    # `ConnectionClosed` is an `aiohttp.ClientConnectionError`
-                    # and so is caught by the one below as well. Reversed,
-                    # every close code — supersede and robot-deleted
-                    # included — would be read as "retry", and the two bridges
-                    # would trade the robot back and forth forever.
-                    return self._reason_for_close(ws.close_code)
-                except (OSError, aiohttp.ClientError) as exc:
-                    # The socket did not close, it broke: a frame over
-                    # `MAX_INCOMING_FRAME_BYTES`, a protocol error, a write
-                    # that failed. Nothing here says the cloud refused us, so
-                    # the session ends and the next one is tried.
-                    log.warning("The connection failed: %s", exc)
-                    return None
-
-                if frame is _STOPPED:
-                    return StopReason.SHUTDOWN
-                if frame is _TIMED_OUT:
-                    if greeted:
-                        log.warning(
-                            "Nothing received for %.0f s — treating the connection as dead",
-                            timeout,
-                        )
-                    else:
-                        log.warning(
-                            "The cloud did not answer the hello within %.0f s",
-                            self._handshake_timeout,
-                        )
-                    return None
-
-                message = parse_cloud_message(frame)
-                if isinstance(message, HelloOk):
-                    greeted = True
-                    self.robot_id = message.robot_id
-                    if self._ros is not None:
-                        # The goal tracker's external-job ids are derived
-                        # from `(robot_id, slug, goal_id)` — the cloud
-                        # only ever learns this robot's id from `hello_ok`,
-                        # same as this session does, so this is the first
-                        # point either side can name one.
-                        self._ros.set_robot_id(message.robot_id)
-                    # Only a handshake that actually succeeded proves the cloud is
-                    # healthy, so only that resets the backoff.
-                    self._backoff.reset()
-                    self._last_refused_for_version = False
-                    log.info("Connected as robot %s", message.robot_id)
-                    if message.protocol_status == "deprecated" and not self._warned_deprecated:
-                        self._warned_deprecated = True
-                        log.warning(
-                            "This bridge speaks protocol %s, which the cloud stops serving on %s. "
-                            "Upgrade before then: apt-get install --only-upgrade "
-                            "ros-$ROS_DISTRO-fleetless-bridge (latest is %s).",
-                            PROTOCOL_VERSION,
-                            message.sunset_at or "an unannounced date",
-                            message.latest_bridge_version or "unknown",
-                        )
-                    if self._ros is not None:
-                        self._log_dropped_samples()
-                        self._ros.set_connected(True)
-                    # Opened after `set_connected(True)`, not before: a
-                    # source must never be able to answer with something
-                    # the runtime still believes nobody is connected for.
-                    self._session_open = True
-                    writer.wake()
-                    if self._ros is not None:
-                        # The node exists by now, so this is the first moment
-                        # the parameter layer can be read: before any
-                        # `camera_start` this session can carry.
-                        try:
-                            self._on_live_params(self._ros.live_params())
-                        except Exception:  # noqa: BLE001 - a packet size must not cost the greeting
-                            log.exception("Unexpected error reading the live parameters")
-                    await self._start_link_mode()
-                    if self._ros is not None:
-                        self._report_failsafe_watchdog(*self._ros.failsafe_state())
-                elif isinstance(message, HelloError):
-                    if message.terminal:
-                        log.error(
-                            "The cloud rejected this bridge (%s): %s. This will not "
-                            "change on its own — fix the configuration and start "
-                            "the bridge again.",
-                            message.code,
-                            message.message,
-                        )
-                        return StopReason.REJECTED
-                    if message.code == VERSION_REFUSED_CODE:
-                        if not self._last_refused_for_version:
-                            log.error(
-                                "The cloud refused this bridge's protocol version (%s). "
-                                "Waiting, then exiting so a restart can pick up an "
-                                "upgraded package.",
-                                message.message,
-                            )
-                        self._last_refused_for_version = True
-                        return None
-                    log.warning(
-                        "The cloud refused the hello for now (%s): %s",
-                        message.code,
-                        message.message,
-                    )
-                    return None
-                elif isinstance(message, Ping):
-                    # The ping carries the cloud's two measurements; the
-                    # controller takes them both and uses `lag_ms`. Handed
-                    # over before the pong only because nothing here awaits —
-                    # the pong is still the first thing enqueued after the
-                    # frame was read.
-                    self._last_lag_ms = message.lag_ms
-                    self._link_mode.observe_cloud(message.lag_ms, message.latency_ms, self._now())
-                    # Tier 0, and the reason the tier exists: the cloud
-                    # closes the socket after three unanswered pings, so
-                    # this must overtake whatever bulk is queued rather
-                    # than wait its turn behind it.
-                    writer.enqueue(_TIER_SESSION, pong_message(message.ts_ms))
-                    if greeted and not config_seen and not self._backfill_released:
-                        log.info(
-                            "No config arrived before the first ping; backfilling "
-                            "under the config already applied"
-                        )
-                        self._backfill_released = True
-                        writer.wake()
-                elif isinstance(message, (Config, IntrospectRequest, TypeRequest, CloudJobQuery)):
-                    if isinstance(message, Config):
-                        config_seen = True
-                    # Queued, never awaited here: see `_pump_control`.
-                    control_queue.put_nowait(message)
-                elif isinstance(message, CloudInvoke):
-                    self._dispatch_invoke(message)
-                elif isinstance(message, CloudCancel):
-                    self._dispatch_cancel(writer, message)
-                elif isinstance(message, CloudPublish):
-                    self._dispatch_publish(message)
-                elif isinstance(message, CloudCameraStart):
-                    self._dispatch_camera_start(message)
-                elif isinstance(message, CloudCameraStop):
-                    self._dispatch_camera_stop(message)
-                elif isinstance(message, CloudAssetRequest):
-                    self._dispatch_asset_request(message)
-                else:
-                    log.debug("Ignoring a frame from the cloud: %s", message.reason)
+                outcome = await self._serve_next_frame(ws, session)
+                if outcome is not _GO_ON:
+                    return outcome
         finally:
             # Unconditional and first: however this session ends — a clean
             # close, a timeout, an exception — the very next sample must
@@ -2387,6 +2270,159 @@ class BridgeClient:
             self._link_mode_task = None
             await self._cancel_pump(control_task, "control")
             await self._cancel_pump(writer_task, "writer")
+
+    async def _serve_next_frame(self, ws, session: _Session) -> Any:
+        """Reads one frame and hands it to its handler. Returns `_GO_ON`, or
+        what `_converse` returns when this frame ends the session."""
+        timeout = (
+            self._idle_timeout if session.greeted else max(0.0, session.deadline - time.monotonic())
+        )
+        try:
+            frame = await self._recv(ws, timeout)
+        except ConnectionClosed:
+            # `ws.close_code` rather than anything on the exception:
+            # the socket is what carries the peer's code, and
+            # `_Socket` deliberately keeps only one copy of it.
+            #
+            # This branch has to come first and that is not stylistic:
+            # `ConnectionClosed` is an `aiohttp.ClientConnectionError`
+            # and so is caught by the one below as well. Reversed,
+            # every close code — supersede and robot-deleted
+            # included — would be read as "retry", and the two bridges
+            # would trade the robot back and forth forever.
+            return self._reason_for_close(ws.close_code)
+        except (OSError, aiohttp.ClientError) as exc:
+            # The socket did not close, it broke: a frame over
+            # `MAX_INCOMING_FRAME_BYTES`, a protocol error, a write
+            # that failed. Nothing here says the cloud refused us, so
+            # the session ends and the next one is tried.
+            log.warning("The connection failed: %s", exc)
+            return None
+
+        if frame is _STOPPED:
+            return StopReason.SHUTDOWN
+        if frame is _TIMED_OUT:
+            if session.greeted:
+                log.warning(
+                    "Nothing received for %.0f s — treating the connection as dead",
+                    timeout,
+                )
+            else:
+                log.warning(
+                    "The cloud did not answer the hello within %.0f s",
+                    self._handshake_timeout,
+                )
+            return None
+
+        message = parse_cloud_message(frame)
+        handler = _FRAME_HANDLERS.get(type(message), BridgeClient._ignore_frame)
+        return await handler(self, message, session)
+
+    async def _on_hello_ok(self, message: HelloOk, session: _Session) -> Any:
+        session.greeted = True
+        self.robot_id = message.robot_id
+        if self._ros is not None:
+            # The goal tracker's external-job ids are derived
+            # from `(robot_id, slug, goal_id)` — the cloud
+            # only ever learns this robot's id from `hello_ok`,
+            # same as this session does, so this is the first
+            # point either side can name one.
+            self._ros.set_robot_id(message.robot_id)
+        # Only a handshake that actually succeeded proves the cloud is
+        # healthy, so only that resets the backoff.
+        self._backoff.reset()
+        self._last_refused_for_version = False
+        log.info("Connected as robot %s", message.robot_id)
+        if message.protocol_status == "deprecated" and not self._warned_deprecated:
+            self._warned_deprecated = True
+            log.warning(
+                "This bridge speaks protocol %s, which the cloud stops serving on %s. "
+                "Upgrade before then: apt-get install --only-upgrade "
+                "ros-$ROS_DISTRO-fleetless-bridge (latest is %s).",
+                PROTOCOL_VERSION,
+                message.sunset_at or "an unannounced date",
+                message.latest_bridge_version or "unknown",
+            )
+        if self._ros is not None:
+            self._log_dropped_samples()
+            self._ros.set_connected(True)
+        # Opened after `set_connected(True)`, not before: a
+        # source must never be able to answer with something
+        # the runtime still believes nobody is connected for.
+        self._session_open = True
+        session.writer.wake()
+        if self._ros is not None:
+            # The node exists by now, so this is the first moment
+            # the parameter layer can be read: before any
+            # `camera_start` this session can carry.
+            try:
+                self._on_live_params(self._ros.live_params())
+            except Exception:  # noqa: BLE001 - a packet size must not cost the greeting
+                log.exception("Unexpected error reading the live parameters")
+        await self._start_link_mode()
+        if self._ros is not None:
+            self._report_failsafe_watchdog(*self._ros.failsafe_state())
+        return _GO_ON
+
+    async def _on_hello_error(self, message: HelloError, session: _Session) -> Any:
+        if message.terminal:
+            log.error(
+                "The cloud rejected this bridge (%s): %s. This will not "
+                "change on its own — fix the configuration and start "
+                "the bridge again.",
+                message.code,
+                message.message,
+            )
+            return StopReason.REJECTED
+        if message.code == VERSION_REFUSED_CODE:
+            if not self._last_refused_for_version:
+                log.error(
+                    "The cloud refused this bridge's protocol version (%s). "
+                    "Waiting, then exiting so a restart can pick up an "
+                    "upgraded package.",
+                    message.message,
+                )
+            self._last_refused_for_version = True
+            return None
+        log.warning(
+            "The cloud refused the hello for now (%s): %s",
+            message.code,
+            message.message,
+        )
+        return None
+
+    async def _on_ping(self, message: Ping, session: _Session) -> Any:
+        # The ping carries the cloud's two measurements; the
+        # controller takes them both and uses `lag_ms`. Handed
+        # over before the pong only because nothing here awaits —
+        # the pong is still the first thing enqueued after the
+        # frame was read.
+        self._last_lag_ms = message.lag_ms
+        self._link_mode.observe_cloud(message.lag_ms, message.latency_ms, self._now())
+        # Tier 0, and the reason the tier exists: the cloud
+        # closes the socket after three unanswered pings, so
+        # this must overtake whatever bulk is queued rather
+        # than wait its turn behind it.
+        session.writer.enqueue(_TIER_SESSION, pong_message(message.ts_ms))
+        if session.greeted and not session.config_seen and not self._backfill_released:
+            log.info(
+                "No config arrived before the first ping; backfilling "
+                "under the config already applied"
+            )
+            self._backfill_released = True
+            session.writer.wake()
+        return _GO_ON
+
+    async def _on_control_frame(self, message: Any, session: _Session) -> Any:
+        if isinstance(message, Config):
+            session.config_seen = True
+        # Queued, never awaited here: see `_pump_control`.
+        session.control_queue.put_nowait(message)
+        return _GO_ON
+
+    async def _ignore_frame(self, message: Any, session: _Session) -> Any:
+        log.debug("Ignoring a frame from the cloud: %s", message.reason)
+        return _GO_ON
 
     async def _cancel_pump(self, task: Optional["asyncio.Task"], label: str) -> None:
         """Ends one of the session's pumps and reports how it ended.
@@ -2970,3 +3006,22 @@ async def _cancel(task: "asyncio.Future") -> None:
         pass
     except Exception:  # noqa: BLE001 - the result is deliberately discarded
         pass
+
+
+# By exact class: each frame class is a frozen dataclass with no subclasses, and
+# a frame with no handler of its own, `Unknown` among them, is ignored.
+_FRAME_HANDLERS: Dict[type, Callable[..., Awaitable[Any]]] = {
+    HelloOk: BridgeClient._on_hello_ok,
+    HelloError: BridgeClient._on_hello_error,
+    Ping: BridgeClient._on_ping,
+    Config: BridgeClient._on_control_frame,
+    IntrospectRequest: BridgeClient._on_control_frame,
+    TypeRequest: BridgeClient._on_control_frame,
+    CloudJobQuery: BridgeClient._on_control_frame,
+    CloudInvoke: _command(lambda client, m, s: client._dispatch_invoke(m)),
+    CloudCancel: _command(lambda client, m, s: client._dispatch_cancel(s.writer, m)),
+    CloudPublish: _command(lambda client, m, s: client._dispatch_publish(m)),
+    CloudCameraStart: _command(lambda client, m, s: client._dispatch_camera_start(m)),
+    CloudCameraStop: _command(lambda client, m, s: client._dispatch_camera_stop(m)),
+    CloudAssetRequest: _command(lambda client, m, s: client._dispatch_asset_request(m)),
+}
