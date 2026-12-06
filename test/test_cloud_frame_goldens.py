@@ -407,8 +407,11 @@ def test_the_corpus_reaches_every_message_type_and_every_refusal():
 
 
 def test_the_corpus_has_near_misses_of_every_type_and_refuses_them():
-    """A frame whose `type` is one keystroke or one glyph away from a type
-    this bridge speaks is refused as unsupported, not parsed as that type."""
+    """A frame whose `type` is a type this bridge speaks in another case,
+    with whitespace around it, or with `-` for `_`, is refused as unsupported,
+    not parsed as that type, and every type has such a near miss. The other
+    near misses (a trailing NUL, a Cyrillic look-alike, a letter more or one
+    less) are pinned by the golden alone."""
     corpus = _load(CORPUS)["cases"]
     golden = _load(GOLDEN)
     refused = set()
