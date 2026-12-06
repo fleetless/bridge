@@ -2290,6 +2290,8 @@ def parse_cloud_message(raw: object) -> CloudMessage:
         payload = json.loads(raw)
     except ValueError:
         return Unknown(raw, "frame is not valid JSON")
+    except RecursionError:
+        return Unknown(raw, "frame is nested too deep to decode")
     if not isinstance(payload, dict):
         return Unknown(raw, "frame is not a JSON object")
 
