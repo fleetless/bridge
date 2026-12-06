@@ -40,10 +40,16 @@ def test_graph_snapshot_reports_an_action_and_hides_its_backing_topics_and_servi
         goal_handle.succeed()
         return Fibonacci.Result()
 
-    ActionServer(spun_node, Fibonacci, "count", execute)
-    wait_until(lambda: any(a["name"] == "/count" for a in graph_snapshot(spun_node)["actions"]))
+    # Destroyed by hand: `spun_node`'s `destroy_node()` leaves an action
+    # server to the garbage collector, and until it runs, `/count` stays
+    # served for every test after this one in the process (fleetless#1393).
+    server = ActionServer(spun_node, Fibonacci, "count", execute)
+    try:
+        wait_until(lambda: any(a["name"] == "/count" for a in graph_snapshot(spun_node)["actions"]))
+        graph = graph_snapshot(spun_node)
+    finally:
+        server.destroy()
 
-    graph = graph_snapshot(spun_node)
     actions = {a["name"]: a["types"] for a in graph["actions"]}
     assert actions["/count"] == ["example_interfaces/action/Fibonacci"]
     # Backing topics/services also exist on the real graph but must not double

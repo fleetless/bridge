@@ -40,7 +40,7 @@ from action_msgs.msg import GoalInfo, GoalStatus, GoalStatusArray
 from example_interfaces.action import Fibonacci
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from conftest import wait_until
-from helpers import by_slug
+from helpers import by_slug, drain_until_terminal
 from cv_bridge import CvBridge
 from geometry_msgs.msg import Twist
 from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
@@ -796,18 +796,6 @@ def _wait_until_matched(publisher, witness, timeout=5.0):
         ) from None
 
 
-async def _drain_until_terminal(rt, timeout=5.0):
-    """Collects job updates until one with a terminal state arrives. `lost`
-    is terminal too (jobs.py's `_TERMINAL_STATES`) — the point is a job
-    settling as `lost` rather than never settling."""
-    updates = []
-    while True:
-        update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=timeout)
-        updates.append(update)
-        if update.state in ("succeeded", "failed", "cancelled", "lost"):
-            return updates
-
-
 async def _with_runtime(body, wait_for_failsafe=True, **runtime_kwargs):
     # B3: every test gets its own, empty persisted-goal-mapping directory
     # unless it names its own — countless tests below reuse the same
@@ -1459,7 +1447,7 @@ def test_removing_an_actions_slug_while_a_job_is_running_settles_it_lost():
             # The config change that orphans it — the slug is removed
             # outright, taking its ActionClient with it.
             await rt.apply_actions(by_slug([]))
-            updates += await _drain_until_terminal(rt)
+            updates += await drain_until_terminal(rt)
 
             # (a) a terminal update was emitted, not silence.
             settled = updates[-1]
@@ -1487,7 +1475,7 @@ def test_removing_an_actions_slug_while_a_job_is_running_settles_it_lost():
             try:
                 await rt.apply_actions(by_slug([_action_cfg("count")]))
                 await rt.invoke("job-2", "count", {"order": 3}, patience_ms=15000)
-                retry_updates = await _drain_until_terminal(rt)
+                retry_updates = await drain_until_terminal(rt)
             finally:
                 stop_server_2()
 
@@ -1518,7 +1506,7 @@ def test_retargeting_an_actions_slug_while_a_job_is_running_settles_it_lost():
 
             # Retargeted, not removed — still configured, but a new client.
             await rt.apply_actions(by_slug([_action_cfg("count", ros_name="/count2")]))
-            return await _drain_until_terminal(rt)
+            return await drain_until_terminal(rt)
         finally:
             stop_server()
 
@@ -1550,7 +1538,7 @@ def test_removing_a_services_slug_while_a_call_is_running_settles_it_lost():
 
             await rt.apply_services(by_slug([_service_cfg("do_it")]))
             await rt.invoke("job-2", "do_it", {}, patience_ms=15000)
-            retry_updates = await _drain_until_terminal(rt)
+            retry_updates = await drain_until_terminal(rt)
             return baseline, after_delivery, retry_updates
         finally:
             stop_server()
@@ -1636,7 +1624,7 @@ def test_a_genuinely_succeeded_undelivered_job_survives_a_config_change():
         try:
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
-            succeeded_update = await _drain_until_terminal(rt)
+            succeeded_update = await drain_until_terminal(rt)
             assert succeeded_update[-1].state == "succeeded"  # sanity
 
             assert rt.jobs.running_job_id("count") == "job-1"  # undelivered
@@ -1695,7 +1683,7 @@ def test_invoking_a_configured_action_runs_a_real_goal_with_feedback_and_result(
         try:
             assert await rt.apply_actions(by_slug([_action_cfg("count")])) == []
             await rt.invoke("job-1", "count", {"order": 3}, patience_ms=15000)
-            return await _drain_until_terminal(rt)
+            return await drain_until_terminal(rt)
         finally:
             stop_server()
 
@@ -1776,7 +1764,7 @@ def test_a_goal_runs_to_completion_even_if_nobody_drains_its_updates():
             await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
             # Deliberately not reading rt.jobs.updates while the goal runs.
             await asyncio.sleep(0.5)
-            return await _drain_until_terminal(rt)
+            return await drain_until_terminal(rt)
         finally:
             stop_server()
 
@@ -1840,7 +1828,7 @@ def test_cancel_by_slug_issues_a_real_ros_goal_cancel():
             while len([u for u in updates if u.state == "running"]) < 2:
                 updates.append(await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0))
             outcome = await rt.cancel_job("count", None)
-            updates += await _drain_until_terminal(rt)
+            updates += await drain_until_terminal(rt)
             return updates, outcome, updates[-1].goal_id
         finally:
             stop_server()
@@ -1901,7 +1889,7 @@ def test_a_refused_cancel_is_reported_as_rejected():
             while len([u for u in updates if u.state == "running"]) < 2:
                 updates.append(await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0))
             outcome = await rt.cancel_job("count", "job-1")
-            updates += await _drain_until_terminal(rt)
+            updates += await drain_until_terminal(rt)
             return updates, outcome, updates[-1].goal_id
         finally:
             stop_server()
@@ -1925,7 +1913,7 @@ def test_a_cancel_the_server_does_not_answer_in_time_is_reported_with_a_null_cod
                 started = time.monotonic()
                 outcome = await rt.cancel_job("count", "job-1")
                 elapsed = time.monotonic() - started
-            updates = await _drain_until_terminal(rt)
+            updates = await drain_until_terminal(rt)
             return outcome, elapsed, updates[-1].goal_id
         finally:
             stop_server()
@@ -1946,7 +1934,7 @@ def test_cancel_by_the_matching_job_id_issues_a_real_ros_goal_cancel():
             while len([u for u in updates if u.state == "running"]) < 2:
                 updates.append(await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0))
             outcome = await rt.cancel_job("count", "job-1")
-            updates += await _drain_until_terminal(rt)
+            updates += await drain_until_terminal(rt)
             return updates, outcome, updates[-1].goal_id
         finally:
             stop_server()
@@ -2154,7 +2142,7 @@ def test_an_own_only_cancel_of_an_own_job_not_yet_accepted_is_remembered():
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
             outcome = await rt.cancel_job("count", "job-1", own_only=True)  # not accepted yet
-            updates = await _drain_until_terminal(rt)
+            updates = await drain_until_terminal(rt)
             return updates, outcome, updates[-1].goal_id
         finally:
             stop_server()
@@ -2271,7 +2259,7 @@ def test_a_cancel_arriving_before_acceptance_is_remembered_and_applied():
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
             outcome = await rt.cancel_job("count", "job-1")  # the goal is not accepted yet
-            updates = await _drain_until_terminal(rt)
+            updates = await drain_until_terminal(rt)
             return updates, outcome, updates[-1].goal_id
         finally:
             stop_server()
@@ -2296,7 +2284,7 @@ def test_two_cancels_before_acceptance_share_one_cancel_request():
             first, second = await asyncio.gather(
                 rt.cancel_job("count", "job-1"), rt.cancel_job("count", "job-1")
             )
-            updates = await _drain_until_terminal(rt)
+            updates = await drain_until_terminal(rt)
             return updates, first, second, len(stop_server.cancel_requests)
         finally:
             stop_server()
@@ -2342,7 +2330,7 @@ def test_a_cancel_by_slug_before_acceptance_is_also_remembered():
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
             outcome = await rt.cancel_job("count", None)
-            updates = await _drain_until_terminal(rt)
+            updates = await drain_until_terminal(rt)
             return updates, outcome, updates[-1].goal_id
         finally:
             stop_server()
@@ -2365,7 +2353,7 @@ def test_a_pre_acceptance_cancel_for_a_goal_that_gets_rejected_does_nothing_odd(
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
             outcome = await rt.cancel_job("count", "job-1")
-            updates = await _drain_until_terminal(rt)
+            updates = await drain_until_terminal(rt)
             return updates, outcome, updates[-1].goal_id
         finally:
             stop_server()
@@ -2420,7 +2408,7 @@ def test_a_pre_acceptance_cancel_and_a_no_ros_cancel_service_are_both_logged():
             finally:
                 stop_trigger()
 
-            await _drain_until_terminal(rt)  # let job-1 (cancelled) settle
+            await drain_until_terminal(rt)  # let job-1 (cancelled) settle
         finally:
             stop_server()
 
@@ -2581,7 +2569,7 @@ def test_a_cancel_dispatched_right_after_an_invoke_is_not_reordered_ahead_of_it(
             cancel_task = asyncio.ensure_future(rt.cancel_job("count", None))
             await invoke_task
             await cancel_task
-            return await _drain_until_terminal(rt)
+            return await drain_until_terminal(rt)
         finally:
             stop_server()
 
@@ -2645,7 +2633,7 @@ def test_a_slug_freed_by_goal_timeout_accepts_a_new_invoke():
             # accepts.
             wait_until(lambda: rt._actions["count"].client.server_is_ready())
             await rt.invoke("job-2", "count", {"order": 3}, patience_ms=15000)
-            return await _drain_until_terminal(rt)
+            return await drain_until_terminal(rt)
         finally:
             stop_server()
 
@@ -2876,6 +2864,11 @@ def test_a_settled_job_gets_no_further_heartbeat():
 
 # --- action server liveness: a vanished action server ends the job (protocol 4) --
 
+#: The liveness tests' own action name, so no other server in the process can
+#: answer for the one they stop: a `/count` server another test left behind
+#: kept `server_is_ready()` true, and job-1 never settled (fleetless#1393).
+_VANISHING = "/count_vanishing"
+
 
 def test_an_action_server_vanishing_for_3s_straight_settles_lost_and_frees_the_slug():
     """A goal already accepted gets no
@@ -2885,8 +2878,8 @@ def test_an_action_server_vanishing_for_3s_straight_settles_lost_and_frees_the_s
     for the acceptance gap."""
 
     async def body(rt):
-        stop_server = _start_fibonacci_server(steps=60, step_delay=0.05)
-        await rt.apply_actions(by_slug([_action_cfg("count")]))
+        stop_server = _start_fibonacci_server(steps=60, step_delay=0.05, action_name=_VANISHING)
+        await rt.apply_actions(by_slug([_action_cfg("count", ros_name=_VANISHING)]))
         await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
         first = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
         assert first.state == "running"  # accepted — now genuinely in flight
@@ -2919,19 +2912,19 @@ def test_an_action_server_vanishing_for_3s_straight_settles_lost_and_frees_the_s
         # itself took.
         settle_started = time.monotonic()
         stop_server()  # the action server vanishes mid-goal, deliberately
-        updates = await _drain_until_terminal(rt, timeout=10.0)
+        updates = await drain_until_terminal(rt, timeout=10.0)
         elapsed = time.monotonic() - settle_started
         rt.jobs.mark_delivered(updates[-1])
 
         # The point of freeing the slug is that a retry against a server
         # that has since come back is accepted, not "busy" — same proof
         # shape as test_a_slug_freed_by_goal_timeout_accepts_a_new_invoke.
-        stop_new_server = _start_fibonacci_server(steps=2, step_delay=0.02)
+        stop_new_server = _start_fibonacci_server(steps=2, step_delay=0.02, action_name=_VANISHING)
         try:
             wait_until(lambda: rt._actions["count"].client.server_is_ready())
             # The suite's ordinary patience, as in that test's retry.
             await rt.invoke("job-2", "count", {"order": 3}, patience_ms=15000)
-            second_updates = await _drain_until_terminal(rt)
+            second_updates = await drain_until_terminal(rt)
         finally:
             stop_new_server()
         return updates, elapsed, second_updates
@@ -2954,8 +2947,8 @@ def test_an_action_server_that_recovers_within_1s_is_never_declared_lost():
     debounce could ever expire, so nothing about job-1 may say `lost`."""
 
     async def body(rt):
-        stop_server = _start_fibonacci_server(steps=60, step_delay=0.05)
-        await rt.apply_actions(by_slug([_action_cfg("count")]))
+        stop_server = _start_fibonacci_server(steps=60, step_delay=0.05, action_name=_VANISHING)
+        await rt.apply_actions(by_slug([_action_cfg("count", ros_name=_VANISHING)]))
         await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
         first = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
         assert first.state == "running"
@@ -2984,7 +2977,7 @@ def test_an_action_server_that_recovers_within_1s_is_never_declared_lost():
         remaining = 1.0 - (time.monotonic() - outage_started)
         if remaining > 0:
             await asyncio.sleep(remaining)
-        stop_new_server = _start_fibonacci_server(steps=60, step_delay=0.05)
+        stop_new_server = _start_fibonacci_server(steps=60, step_delay=0.05, action_name=_VANISHING)
         try:
             # A couple more watchdog ticks to (not) act on the now-recovered
             # server — not waiting on real server_is_ready() here either, for
@@ -3020,8 +3013,8 @@ def test_a_running_own_job_survives_a_momentary_gap_in_active_goal_ids():
     deliberately left at its production value, not shrunk: the old,
     buggy behaviour (this gap wiping `liveness_confirmed_ready`,
     restarting the grace period) would then need the full 30s + 3s
-    before settling, well past `_drain_until_terminal`'s 10s timeout —
-    so a regression here fails loudly as a hang, not as a passing
+    before settling, well past `drain_until_terminal`'s 30s deadline —
+    so a regression here fails loudly at that bound, not as a passing
     `elapsed` a shrunk grace period could quietly let back in."""
 
     async def body(rt):
@@ -3051,7 +3044,7 @@ def test_a_running_own_job_survives_a_momentary_gap_in_active_goal_ids():
 
         settle_started = time.monotonic()
         stop_server()  # the action server vanishes mid-goal, deliberately
-        updates = await _drain_until_terminal(rt, timeout=10.0)
+        updates = await drain_until_terminal(rt, timeout=10.0)
         elapsed = time.monotonic() - settle_started
         return updates, elapsed
 
@@ -3132,7 +3125,7 @@ def test_a_late_result_after_action_server_lost_is_silently_ignored():
         rt._actions["count"].liveness_confirmed_ready = True
 
         stop_server()
-        updates = await _drain_until_terminal(rt, timeout=10.0)
+        updates = await drain_until_terminal(rt, timeout=10.0)
         assert updates[-1].state == "lost"
         assert updates[-1].error[0] == "action_server_lost"
 
@@ -3365,7 +3358,7 @@ def test_server_is_ready_raising_is_treated_as_not_ready_and_logged_once_per_job
 
         entry.client.server_is_ready = _raise
 
-        return await _drain_until_terminal(rt, timeout=10.0)
+        return await drain_until_terminal(rt, timeout=10.0)
 
     try:
         updates = run(body)
@@ -3399,7 +3392,7 @@ def test_a_server_never_seen_ready_is_still_declared_lost_after_the_discovery_gr
         entry.tracker._status["11111111-1111-4111-8111-111111111111"] = GoalStatus.STATUS_EXECUTING
         entry.client.server_is_ready = lambda: False
         started = time.monotonic()
-        updates = await _drain_until_terminal(rt, timeout=10.0)
+        updates = await drain_until_terminal(rt, timeout=10.0)
         return updates, time.monotonic() - started
 
     updates, elapsed = run(body)
@@ -3421,7 +3414,7 @@ def test_a_job_that_ends_normally_leaves_no_liveness_bookkeeping_behind():
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             wait_until(lambda: rt._actions["count"].client.server_is_ready())
             await rt.invoke("job-1", "count", {"order": 3}, patience_ms=5000)
-            updates = await _drain_until_terminal(rt)
+            updates = await drain_until_terminal(rt)
             await asyncio.sleep(0.1)  # a few more watchdog ticks
         finally:
             stop_server()
@@ -3502,7 +3495,7 @@ def test_an_external_goal_occupies_its_slug_and_can_be_cancelled():
                 assert rt.jobs.running_job_id("count") == first.job_id
                 await rt.cancel_job("count", None)
                 updates = [first]
-                updates += await _drain_until_terminal(rt, timeout=5.0)
+                updates += await drain_until_terminal(rt, timeout=5.0)
             finally:
                 stop_sender()
             return updates
@@ -3781,7 +3774,7 @@ def test_feedback_reaches_the_cloud_only_with_the_heartbeat_not_per_message():
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             wait_until(lambda: rt._actions["count"].client.server_is_ready())
             await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
-            return await _drain_until_terminal(rt, timeout=10.0)
+            return await drain_until_terminal(rt, timeout=10.0)
         finally:
             stop_server()
 
@@ -3836,7 +3829,7 @@ def test_external_goals_are_dropped_as_lost_when_their_action_server_is_lost(mon
                 wait_until(lambda: entry.liveness_confirmed_ready, timeout=3.0)
                 stop_server()
                 stopped = True
-                updates = [first] + await _drain_until_terminal(rt, timeout=10.0)
+                updates = [first] + await drain_until_terminal(rt, timeout=10.0)
             finally:
                 stop_sender()
             return updates, goal_id
@@ -3906,7 +3899,7 @@ def test_an_unwritable_state_directory_neither_kills_the_executor_nor_the_job():
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             wait_until(lambda: rt._actions["count"].client.server_is_ready())
             await rt.invoke("job-1", "count", {"order": 3}, patience_ms=15000)
-            updates = await _drain_until_terminal(rt, timeout=10.0)
+            updates = await drain_until_terminal(rt, timeout=10.0)
             # One more round trip through the executor: a thread that died
             # in the terminal update's callback would time this out.
             await rt.job_query(["job-1"])
@@ -4380,7 +4373,7 @@ def test_a_bridge_restart_reattaches_to_a_still_active_persisted_goal(request):
             rt2.start(asyncio.get_event_loop())
             rt2.set_connected(True)
             await rt2.apply_actions(by_slug([_action_cfg("count")]))
-            updates = await _drain_until_terminal(rt2, timeout=RESTART_SETTLE_TIMEOUT_S)
+            updates = await drain_until_terminal(rt2, timeout=RESTART_SETTLE_TIMEOUT_S)
         finally:
             rt2.stop()
             stop_server()
@@ -4491,7 +4484,7 @@ def test_a_restarted_bridge_names_its_persisted_job_before_any_config_arrives():
                 at_hello = rt2.jobs.active_jobs()
                 entries, unknown = await rt2.job_query(["job-1"])
                 await rt2.apply_actions(by_slug([_action_cfg("count")]))
-                updates = await _drain_until_terminal(rt2, timeout=RESTART_SETTLE_TIMEOUT_S)
+                updates = await drain_until_terminal(rt2, timeout=RESTART_SETTLE_TIMEOUT_S)
             finally:
                 rt2.stop()
         finally:
@@ -4527,7 +4520,7 @@ def test_a_persisted_job_whose_slug_the_config_no_longer_has_is_lost_config_chan
                 rt2.start(asyncio.get_event_loop())
                 rt2.set_connected(True)
                 await rt2.apply_actions(by_slug([_action_cfg("other")]))
-                updates = await _drain_until_terminal(rt2, timeout=5.0)
+                updates = await drain_until_terminal(rt2, timeout=5.0)
                 rt2.jobs.mark_delivered(updates[-1])
                 path = rt2._goal_mapping_path
                 wait_until(lambda: "job-1" not in load_mapping(path), timeout=3.0)
@@ -4575,7 +4568,7 @@ def test_a_persisted_goal_whose_server_is_gone_after_a_restart_ends_action_serve
             rt2.set_connected(True)
             await rt2.apply_actions(by_slug([_action_cfg("count")]))
             started = time.monotonic()
-            updates = await _drain_until_terminal(rt2, timeout=10.0)
+            updates = await drain_until_terminal(rt2, timeout=10.0)
             elapsed = time.monotonic() - started
             await asyncio.sleep(0.2)
             leftover = rt2.jobs.updates.try_get()
@@ -4629,7 +4622,7 @@ def test_a_bridge_restart_fetches_the_result_of_a_goal_that_ended_while_down(
             rt2.start(asyncio.get_event_loop())
             rt2.set_connected(True)
             await rt2.apply_actions(by_slug([_action_cfg("count")]))
-            updates = await _drain_until_terminal(rt2, timeout=RESTART_SETTLE_TIMEOUT_S)
+            updates = await drain_until_terminal(rt2, timeout=RESTART_SETTLE_TIMEOUT_S)
         finally:
             rt2.stop()
             stop_server()
@@ -4658,7 +4651,7 @@ def test_the_persisted_entry_outlives_the_terminal_update_until_it_is_delivered(
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             wait_until(lambda: rt._actions["count"].client.server_is_ready())
             await rt.invoke("job-1", "count", {"order": 3}, patience_ms=15000)
-            updates = await _drain_until_terminal(rt, timeout=10.0)
+            updates = await drain_until_terminal(rt, timeout=10.0)
             path = rt._goal_mapping_path
             before_delivery = load_mapping(path)
             rt.jobs.mark_delivered(updates[-1])
@@ -4701,7 +4694,7 @@ def test_a_restart_between_the_end_and_its_delivery_reports_the_outcome_again(do
             await rt1.apply_actions(by_slug([_action_cfg("count")]))
             wait_until(lambda: rt1._actions["count"].client.server_is_ready())
             await rt1.invoke("job-1", "count", {"order": 3}, patience_ms=15000)
-            first_run = await _drain_until_terminal(rt1, timeout=10.0)
+            first_run = await drain_until_terminal(rt1, timeout=10.0)
             assert first_run[-1].state == "succeeded"
         finally:
             rt1.stop()  # never delivered
@@ -4723,7 +4716,7 @@ def test_a_restart_between_the_end_and_its_delivery_reports_the_outcome_again(do
             rt2.start(asyncio.get_event_loop())
             rt2.set_connected(True)
             await rt2.apply_actions(by_slug([_action_cfg("count")]))
-            updates = await _drain_until_terminal(rt2, timeout=RESTART_SETTLE_TIMEOUT_S)
+            updates = await drain_until_terminal(rt2, timeout=RESTART_SETTLE_TIMEOUT_S)
         finally:
             rt2.stop()
             stop_server()
@@ -4755,7 +4748,7 @@ def test_a_lost_result_answer_is_asked_again(monkeypatch, reattached_lines):
                 await rt1.apply_actions(by_slug([_action_cfg("count")]))
                 wait_until(lambda: rt1._actions["count"].client.server_is_ready())
                 await rt1.invoke("job-1", "count", {"order": 3}, patience_ms=15000)
-                first_run = await _drain_until_terminal(rt1, timeout=10.0)
+                first_run = await drain_until_terminal(rt1, timeout=10.0)
                 assert first_run[-1].state == "succeeded"
             finally:
                 rt1.stop()  # never delivered
@@ -4778,7 +4771,7 @@ def test_a_lost_result_answer_is_asked_again(monkeypatch, reattached_lines):
                 rt2.start(asyncio.get_event_loop())
                 rt2.set_connected(True)
                 await rt2.apply_actions(by_slug([_action_cfg("count")]))
-                updates = await _drain_until_terminal(rt2, timeout=RESTART_SETTLE_TIMEOUT_S)
+                updates = await drain_until_terminal(rt2, timeout=RESTART_SETTLE_TIMEOUT_S)
             finally:
                 rt2.stop()
         finally:
@@ -4974,7 +4967,7 @@ def test_job_query_answers_a_terminal_undelivered_job_with_its_result_and_error(
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             wait_until(lambda: rt._actions["count"].client.server_is_ready())
             await rt.invoke("job-1", "count", {"order": 3}, patience_ms=15000)
-            await _drain_until_terminal(rt, timeout=10.0)  # queued, never delivered
+            await drain_until_terminal(rt, timeout=10.0)  # queued, never delivered
             return await rt.job_query(["job-1"])
         finally:
             stop_server()
@@ -4993,7 +4986,7 @@ def test_job_query_answers_a_failed_undelivered_job_with_its_error():
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             wait_until(lambda: rt._actions["count"].client.server_is_ready())
             await rt.invoke("job-1", "count", {"order": 3}, patience_ms=15000)
-            await _drain_until_terminal(rt, timeout=10.0)
+            await drain_until_terminal(rt, timeout=10.0)
             return await rt.job_query(["job-1"])
         finally:
             stop_server()
@@ -5146,7 +5139,7 @@ def test_invoking_a_configured_service_calls_it_and_reports_the_response():
         try:
             assert await rt.apply_services(by_slug([_service_cfg("do_it")])) == []
             await rt.invoke("job-1", "do_it", {}, patience_ms=15000)
-            return await _drain_until_terminal(rt)
+            return await drain_until_terminal(rt)
         finally:
             stop_server()
 
@@ -5201,7 +5194,7 @@ def test_cancelling_a_running_service_call_answers_not_cancellable():
             await rt.apply_services(by_slug([_service_cfg("do_it")]))
             await rt.invoke("job-1", "do_it", {}, patience_ms=15000)
             outcome = await rt.cancel_job("do_it", None)
-            return await _drain_until_terminal(rt), outcome
+            return await drain_until_terminal(rt), outcome
         finally:
             stop_server()
 
@@ -5457,7 +5450,7 @@ def test_the_watchdog_tick_exists_only_while_an_action_server_is_watched(monkeyp
         wait_until(lambda: rt._actions["count"].liveness_confirmed_ready, timeout=15.0)
         due = rt._watchdog_timer is not None
         stop_server()  # the server vanishes mid-goal
-        updates = await _drain_until_terminal(rt, timeout=10.0)
+        updates = await drain_until_terminal(rt, timeout=10.0)
         rt.jobs.mark_delivered(updates[-1])
         await asyncio.sleep(0.1)
         return idle, due, updates[-1], (settled, expired_at[0]), rt._watchdog_timer
@@ -5506,7 +5499,7 @@ def test_the_watchdog_tick_exists_only_while_a_reconciled_goal_is_awaited(monkey
             period_ns = rt2._enqueue(
                 lambda: None if rt2._watchdog_timer is None else rt2._watchdog_timer.timer_period_ns
             ).result(timeout=5.0)
-            updates = await _drain_until_terminal(rt2, timeout=10.0)
+            updates = await drain_until_terminal(rt2, timeout=10.0)
             rt2.jobs.mark_delivered(updates[-1])
             await asyncio.sleep(0.1)
             return due, period_ns, updates[-1], (settled, deadline), rt2._watchdog_timer
@@ -5546,7 +5539,7 @@ def test_a_slug_freed_by_service_timeout_accepts_a_new_invoke():
             # latency — same reasoning as the action-side equivalent test.
             wait_until(lambda: rt._services["do_it"].client.service_is_ready())
             await rt.invoke("job-2", "do_it", {}, patience_ms=15000)
-            return await _drain_until_terminal(rt)
+            return await drain_until_terminal(rt)
         finally:
             stop_server()
 
