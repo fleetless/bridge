@@ -3008,8 +3008,8 @@ async def _cancel(task: "asyncio.Future") -> None:
         pass
 
 
-# By exact class: each frame class is a final dataclass, and a frame with no
-# handler of its own, `Unknown` among them, is ignored.
+# By exact class: each frame class is a frozen dataclass with no subclasses, and
+# a frame with no handler of its own, `Unknown` among them, is ignored.
 _FRAME_HANDLERS: Dict[type, Callable[..., Awaitable[Any]]] = {
     HelloOk: BridgeClient._on_hello_ok,
     HelloError: BridgeClient._on_hello_error,
