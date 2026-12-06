@@ -103,6 +103,7 @@ REFUSALS = {
     "frame is not UTF-8",
     "frame is not a JSON object",
     "frame is not text",
+    "frame is nested too deep to decode",
     "frame is not valid JSON",
     "hello_error without a usable code and message",
     "hello_ok without a usable robot_id",
@@ -378,7 +379,8 @@ def test_every_frame_in_the_corpus_parses_as_it_did():
 def test_the_corpus_reaches_every_message_type_and_every_refusal():
     """A corpus that lost its frames would agree with any parser. Every
     message class the parser can return is in the goldens, and so is each
-    reason it gives for refusing a frame, counted as distinct sentences."""
+    reason it gives for refusing a frame, counted as distinct sentences,
+    except a frame nested too deep."""
     golden = [g.get("message", "") for g in _load(GOLDEN)]
     for name in (
         "HelloOk(",
@@ -403,7 +405,10 @@ def test_the_corpus_reaches_every_message_type_and_every_refusal():
     }
     unsupported = "unsupported message type "
     sentences = {unsupported + "{!r}" if r.startswith(unsupported) else r for r in reasons}
-    assert sentences == REFUSALS
+    # No stored frame is nested too deep on every host: on Lyrical the
+    # decoder's limit is set by the stack size. test_protocol_refusals.py
+    # finds the limit where it runs.
+    assert sentences == REFUSALS - {"frame is nested too deep to decode"}
 
 
 def test_the_corpus_has_near_misses_of_every_type_and_refuses_them():
