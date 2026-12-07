@@ -39,6 +39,33 @@ def test_a_ping_with_a_nan_or_infinite_measurement_still_pings(gauge):
     assert message == Ping(ts_ms=5, latency_ms=None, lag_ms=None)
 
 
+@pytest.mark.parametrize("gauge", [10**400, 2**1024 - 2**970])
+def test_a_ping_gauge_past_a_floats_range_reads_as_nothing_measured(gauge):
+    """Read as the integer, such a lag entered the low-bandwidth mode and
+    then broke the log line that names it. Dropped now, like NaN."""
+    message = parse_cloud_message(
+        '{"type":"ping","ts_ms":5,"latency_ms":%d,"lag_ms":%d}' % (gauge, gauge)
+    )
+    assert message == Ping(ts_ms=5, latency_ms=None, lag_ms=None)
+
+
+def test_a_ping_gauge_a_float_holds_however_large_is_read():
+    """The bound is the decoder's: the largest integer `float()` holds is a
+    reading, if an absurd one, and names itself in a log line."""
+    largest = 2**1024 - 2**970 - 1
+    message = parse_cloud_message(
+        '{"type":"ping","ts_ms":5,"latency_ms":%d,"lag_ms":1e308}' % largest
+    )
+    assert message == Ping(ts_ms=5, latency_ms=largest, lag_ms=int(1e308))
+    assert "{:.0f}".format(message.latency_ms)
+
+
+def test_a_ping_whose_timestamp_no_float_holds_is_answered_with_it():
+    """`ts_ms` goes back in the pong unread, so any integer is answered as it came."""
+    message = parse_cloud_message('{"type":"ping","ts_ms":%d,"lag_ms":1}' % 10**400)
+    assert message == Ping(ts_ms=10**400, latency_ms=None, lag_ms=1)
+
+
 # Each shape nested `depth` levels deep.
 _SHAPES = {
     "arrays": lambda depth: "[" * depth + "]" * depth,

@@ -1541,8 +1541,8 @@ def _parse_link_measurement(payload: object) -> Optional[int]:
     """One of the ping's two cloud-measured millisecond gauges, or `None`.
 
     A fraction is rounded, not refused: `1200.5` ms tells the mode all it needs.
-    A negative reading, NaN or an infinity is no duration: nothing measured."""
-    if not (_is_number(payload) and 0 <= payload < float("inf")):
+    A negative reading, NaN, an infinity, or one past a float's range: nothing measured."""
+    if not (_is_number(payload) and 0 <= payload < finite_json.PAST_A_FLOAT):
         return None
     return int(round(payload))  # noqa: RUF046
 

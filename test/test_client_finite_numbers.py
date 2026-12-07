@@ -12,15 +12,19 @@ nothing measured, are in `test_client_pingpong.py`.
 
 import asyncio
 import json
+import logging
 
 import pytest
 from fake_cloud import ROBOT_ID, FakeCloud
 from helpers import make_client, run_until
 from test_client_datapoints import FakeRos
+from test_client_link_mode import Clock
+from test_client_link_mode import _client as _link_mode_client
 
 from fleetless_bridge.client import StopReason
 
 NOT_FINITE = ["NaN", "Infinity", "-Infinity", "1e999", "-1e999"]
+PAST_A_FLOAT = str(10**400)
 
 _PUBLISHER = {
     "topic": "/cmd_vel",
@@ -228,3 +232,50 @@ def test_a_sample_scaled_past_a_floats_range_goes_out_as_null():
 
     asyncio.run(scenario())
     assert seen == {"overflowing": None, "doubled": 43.0}
+
+
+def test_a_lag_past_a_floats_range_is_nothing_measured_and_the_mode_still_moves(caplog):
+    """The ping is answered whatever its gauges carry. A lag no float holds
+    used to be read, enter the low-bandwidth mode, and then break the log
+    line that names it: the transition was lost, so neither the cloud nor
+    the levers heard of a mode the controller was in. It reads as nothing
+    measured now, like NaN, and a real lag then moves the mode as before."""
+    clock = Clock()
+    ros = FakeRos()
+    ros.low_bandwidth_params_value["enter_after_s"] = 1
+
+    async def scenario():
+        box = {}
+
+        async def behavior(session):
+            await session.recv_hello()
+            await session.accept()
+            await session.recv_link_mode()
+            # Pings a second apart, so the connection never goes quiet.
+            for ts_ms in range(1, 6):
+                await session.send_raw(
+                    '{"type":"ping","ts_ms":%d,"latency_ms":50,"lag_ms":%s}' % (ts_ms, PAST_A_FLOAT)
+                )
+                await session.recv_pong()
+                await clock.advance(1.0)
+            box["quiet"] = list(cloud.link_modes)
+            for ts_ms in range(6, 9):
+                await session.ping(ts_ms, latency_ms=50, lag_ms=5000)
+                await session.recv_pong()
+                await clock.advance(1.0)
+            box["moved"] = await session.recv_link_mode()
+            await session.drain()
+
+        async with FakeCloud(behavior) as cloud:
+            client = _link_mode_client(cloud, clock, ros)
+            await run_until(client, lambda: "moved" in box)
+            box["connections"] = cloud.connections
+        return box
+
+    with caplog.at_level(logging.ERROR):
+        box = asyncio.run(scenario())
+    assert len(box["quiet"]) == 1
+    assert box["moved"]["low_bandwidth"] is True and box["moved"]["reason"] == "lag"
+    assert ros.low_bandwidth_calls[-1][0] is True
+    assert box["connections"] == 1
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
