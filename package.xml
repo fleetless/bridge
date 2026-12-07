@@ -36,7 +36,7 @@
   <!-- numpy: cv2 and aiortc's own frame handling both use it, and the
        bridge imports it directly. -->
   <exec_depend>python3-numpy</exec_depend>
-  <!-- sensor_msgs: ros_runtime.py and camera.py both
+  <!-- sensor_msgs: runtime_cameras.py and camera.py both
        import CompressedImage/Image at module load. Declared test_depend
        only until now — worked by accident of the distribution's own
        cv_bridge package pulling it in transitively, exactly the class of
