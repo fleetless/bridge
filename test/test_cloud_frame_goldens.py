@@ -46,9 +46,10 @@ WRITE = os.environ.get("FLEETLESS_WRITE_CLOUD_FRAME_GOLDENS") == "1"
 
 # A value of every JSON type and each edge the parser tests for: empty,
 # negative, zero, fractional, a list with and without an empty string. NaN and
-# the infinities are JSON to Python's decoder, though not to the standard.
+# the infinities are JSON to Python's decoder, though not to the standard; an
+# integer past a float's range is JSON to both, and no float holds it.
 ODD_VALUES = [None, True, False, 0, -1, 1.5, "", "x", [], ["x"], [""], [1], {}, {"x": 1}]
-ODD_VALUES += [float("nan"), float("inf"), float("-inf")]
+ODD_VALUES += [float("nan"), float("inf"), float("-inf"), 10**400]
 
 # The frame types this bridge speaks, as the cloud spells them.
 FRAME_TYPES = [
@@ -101,6 +102,7 @@ REFUSALS = {
     "config without a usable doc",
     "config without a usable version",
     "frame has a number that is not finite",
+    "frame has an integer past a float's range",
     "frame is not UTF-8",
     "frame is not a JSON object",
     "frame is not text",

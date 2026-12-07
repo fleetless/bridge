@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
-"""NaN and the infinities, from the cloud and to it, over a whole session.
+"""NaN, the infinities and integers past a float's range, from the cloud and
+to it, over a whole session.
 
 Python's decoder reads the bare tokens `NaN`, `Infinity` and `-Infinity`, and
 reads a literal past a float's range, such as `1e999`, as an infinity. A frame
 that carries one is refused whole, and the session goes on: the next frame is
-read as if the refused one had never come. The handshake reads past such a
-number, since it reads none. The parser's half of this is in
+read as if the refused one had never come. An integer past a float's range
+is finite but raises at the first `float()` or division it meets, which
+stopped the bridge; it is refused the same way. The handshake reads past such
+a number, since it reads none. The parser's half of this is in
 `test_protocol_refusals.py`; the ping's gauges, which read such a number as
 nothing measured, are in `test_client_pingpong.py`.
 """
@@ -232,6 +235,49 @@ def test_a_sample_scaled_past_a_floats_range_goes_out_as_null():
 
     asyncio.run(scenario())
     assert seen == {"overflowing": None, "doubled": 43.0}
+
+
+def test_frames_with_an_integer_past_a_floats_range_are_refused_and_the_bridge_runs_on():
+    """A config whose `rate_throttle_hz` no float holds stopped the bridge:
+    the parser's `float()` raised out of `run()`. An invoke's `patience_ms`,
+    divided by 1000.0, and a publish into a float field raised further on.
+    Each is refused now, and the finite frames that follow are carried out
+    on the same connection."""
+    fake_ros = FakeRos()
+    job_id = "3f1e9a2c-6d4b-4f0a-9c8e-1b2a3c4d5e6f"
+    reading = {"topic": "/reading", "type": "std_msgs/msg/Float64", "field": "data"}
+
+    async def steps(session):
+        throttled = {**reading, "rate_throttle_hz": "@"}
+        await session.send_raw(
+            json.dumps(
+                {
+                    "type": "config",
+                    "version": 1,
+                    "doc": {"fleetless": 1, "datapoints": {"reading": throttled}},
+                }
+            ).replace('"@"', PAST_A_FLOAT)
+        )
+        await session.send_raw(
+            '{"type":"invoke","job_id":"%s","slug":"drive_to","params":{},"patience_ms":%s}'
+            % (job_id, PAST_A_FLOAT)
+        )
+        await session.send_raw(
+            '{"type":"publish","slug":"drive","message":{"speed":%s}}' % PAST_A_FLOAT
+        )
+        await session.send_config(2, {"reading": {**reading, "rate_throttle_hz": 5}})
+        await session.recv_config_applied()
+        await session.send_invoke(job_id, "drive_to", {}, patience_ms=5000)
+        await session.send_publish("drive", {"speed": 0.5})
+        await session.ping(7)
+        await session.recv_pong()
+
+    cloud = _session(steps, fake_ros, lambda cloud: cloud.pongs and fake_ros.invoke_calls)
+    assert [(c["version"], c["ok"]) for c in cloud.config_applied] == [(2, True)]
+    assert len(fake_ros.applied_calls) == 1
+    assert fake_ros.invoke_calls == [(job_id, "drive_to", {}, 5000)]
+    assert fake_ros.publish_calls == [("drive", {"speed": 0.5})]
+    assert cloud.connections == 1
 
 
 def test_a_lag_past_a_floats_range_is_nothing_measured_and_the_mode_still_moves(caplog):

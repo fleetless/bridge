@@ -24,6 +24,15 @@ from fleetless_bridge.protocol import (
 # What Python's decoder reads as NaN or an infinity: the bare tokens, which
 # JSON does not have, and literals past a float's range, which it does.
 NOT_FINITE = ["NaN", "Infinity", "-Infinity", "1e999", "-1e999"]
+_NOT_FINITE = "frame has a number that is not finite"
+# Integers no float holds, which `float()` and a division raise on: from
+# `2**1024 - 2**970`, the least that rounds to an infinity, up.
+_PAST_A_FLOAT = "frame has an integer past a float's range"
+UNHOLDABLE = [pytest.param(token, _NOT_FINITE, id=token) for token in NOT_FINITE] + [
+    pytest.param(str(10**400), _PAST_A_FLOAT, id="10**400"),
+    pytest.param(str(-(10**400)), _PAST_A_FLOAT, id="-10**400"),
+    pytest.param(str(2**1024 - 2**970), _PAST_A_FLOAT, id="2**1024-2**970"),
+]
 
 
 @pytest.mark.parametrize("gauge", NOT_FINITE)
@@ -190,23 +199,46 @@ _PLACES = {
 }
 
 
-@pytest.mark.parametrize("token", NOT_FINITE)
+@pytest.mark.parametrize("token,sentence", UNHOLDABLE)
 @pytest.mark.parametrize("place", list(_PLACES))
-def test_a_number_that_is_not_finite_refuses_the_frame_wherever_it_sits(place, token):
+def test_a_number_no_float_holds_refuses_the_frame_wherever_it_sits(place, token, sentence):
     """NaN gets past the limits a robot sets on its own side
     (`std::clamp(NaN, lo, hi)` is NaN), and an infinity is no setpoint, so
-    none reaches ROS, the failsafe included. The frame is refused whole, as
-    the parser refuses any frame it cannot use, at the decode, so that no
-    field is missed. The same frame with a finite number in that place
-    parses: the refusal is the number's."""
+    none reaches ROS, the failsafe included. An integer past a float's range
+    raises at the first `float()` or division it meets, the parser's own
+    `rate_throttle_hz` among them, which stopped the bridge. The frame is
+    refused whole, as the parser refuses any frame it cannot use, at the
+    decode, so that no field is missed. The same frame with a finite number
+    in that place parses: the refusal is the number's."""
     frame, path = _PLACES[place]
     assert not isinstance(parse_cloud_message(json.dumps(_with(frame, path, 0.25))), Unknown)
     raw = json.dumps(_with(frame, path, "@")).replace('"@"', token)
-    assert parse_cloud_message(raw) == Unknown(raw, "frame has a number that is not finite")
+    assert parse_cloud_message(raw) == Unknown(raw, sentence)
 
 
-@pytest.mark.parametrize("token", NOT_FINITE)
-def test_the_handshake_reads_past_a_number_that_is_not_finite(token):
+@pytest.mark.parametrize(
+    "integer",
+    [
+        pytest.param(2**1024 - 2**970, id="2**1024-2**970"),
+        pytest.param(-(10**400), id="-10**400"),
+        pytest.param(10**4000, id="10**4000"),
+    ],
+)
+def test_an_integer_past_a_floats_range_is_refused_wherever_it_starts(integer):
+    """The decoder reads integers this way only in a frame where every 154th
+    character shows two digits in a row with only digits between them, which
+    a run of 309 digits always does. Moved through two strides of offsets,
+    the integer is refused at every one."""
+    for pad in range(2 * 154 + 1):
+        raw = '{"type":"publish","slug":"drive","pad":"%s","message":{"x":[1,%d]}}' % (
+            "a" * pad,
+            integer,
+        )
+        assert parse_cloud_message(raw) == Unknown(raw, _PAST_A_FLOAT), pad
+
+
+@pytest.mark.parametrize("token,sentence", UNHOLDABLE)
+def test_the_handshake_reads_past_a_number_no_float_holds(token, sentence):
     """`hello_ok` and `hello_error` are read for their strings alone, and no
     number in either reaches ROS: refusing one would lose the binding, or
     miss the rejection. A field of the wrong type is passed over, as before."""
@@ -221,11 +253,21 @@ def test_the_handshake_reads_past_a_number_that_is_not_finite(token):
 
 
 @pytest.mark.parametrize(
-    "literal", ["1e308", "-1.7976931348623157e308", "5e-324", "1e-400", "1" + "0" * 400]
+    "literal",
+    [
+        pytest.param("1e308", id="1e308"),
+        pytest.param("-1.7976931348623157e308", id="-largest float"),
+        pytest.param("5e-324", id="5e-324"),
+        pytest.param("1e-400", id="1e-400"),
+        pytest.param("1" + "0" * 307, id="10**307"),
+        pytest.param(str(2**1024 - 2**970 - 1), id="largest integer a float holds"),
+        pytest.param(str(-(2**1024 - 2**970 - 1)), id="-largest integer a float holds"),
+    ],
 )
-def test_a_finite_number_however_large_passes_as_before(literal):
+def test_a_number_a_float_holds_however_large_passes_as_before(literal):
     """Bounds are the cloud's and the robot's to enforce, not the parser's.
-    `1e-400` is below a float's range and reads as 0.0, which is finite."""
+    `1e-400` is below a float's range and reads as 0.0, which is finite. The
+    largest integer a float holds reads as itself, not as the float."""
     message = parse_cloud_message('{"type":"publish","slug":"drive","message":{"x":%s}}' % literal)
     assert message == CloudPublish(slug="drive", message={"x": json.loads(literal)})
 
@@ -239,3 +281,6 @@ def test_an_unspoken_type_and_broken_json_are_refused_as_before():
     )
     broken = '{"type":"publish","x":1e999,'
     assert parse_cloud_message(broken) == Unknown(broken, "frame is not valid JSON")
+    # Past Python's 4300-digit limit on reading an integer, as on main.
+    too_long = '{"type":"publish","slug":"drive","message":{"x":%s}}' % ("1" * 4301)
+    assert parse_cloud_message(too_long) == Unknown(too_long, "frame is not valid JSON")
