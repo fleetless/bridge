@@ -311,15 +311,33 @@ def _up(watchdog, **kwargs):
 def test_a_process_that_ended_on_the_group_s_sigterm_is_no_crash(watchdog, logged, stop_after_s):
     """`None`: the bridge heard the stop first (`stopping()` before the
     signal reached the process). Otherwise the process ended first, and the
-    stop came that long after: within the grace, so no crash either way."""
+    stop came that long after: within the grace, so no crash either way.
+
+    "That long after" counts from where the supervisor starts its grace:
+    when it reads the process's end (`_ended_with_the_bridge`). Counted
+    from this test's own `_gone()` poll instead, the supervisor's wake-up
+    and the poll interval ate into the 0.2 s the `0.8` case leaves, and a
+    loaded machine lost it (fleetless/fleetless#1393)."""
     dog = _up(watchdog)
+    # Only the stop is judged here: on a loaded machine the start's self-test
+    # can run late, which is said at ERROR and retried until `_up` sees it ok.
+    logged.records.clear()
     pid = dog.pid
+    grace_started = []  # when the supervisor's grace began, by the same clock
+    judge = dog._ended_with_the_bridge
+
+    def ended_with_the_bridge():
+        grace_started.append(time.monotonic())
+        return judge()
+
+    dog._ended_with_the_bridge = ended_with_the_bridge
     if stop_after_s is None:
         dog.stopping()
     os.kill(pid, signal.SIGTERM)  # our own child, by its PID
     _until(lambda: _gone(pid), 5.0, "gone")
     if stop_after_s is not None:
-        time.sleep(stop_after_s)
+        _until(lambda: grace_started, 5.0, "the supervisor saw the process end")
+        time.sleep(max(0.0, grace_started[0] + stop_after_s - time.monotonic()))
         dog.stopping()
     _until(lambda: not dog._supervisor.is_alive(), 5.0, "the supervisor ended")
     dog.stop()
@@ -395,17 +413,22 @@ _DRIVE_TOPIC = "/group_stop_unit/cmd_vel"
 def _driven(dog):
     """`drive` armed, matched by a robot's subscriber in a process of its
     own, and commanded once: from here on its failsafe is owed until it
-    goes out. Returns the witness; the caller stops it."""
+    goes out. Returns the witness; the caller stops it, or this does if a
+    step on the way fails."""
     witness = _start_witness_process(_DRIVE_TOPIC)
-    witness.wait_for(
-        "ready", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness process never became ready"
-    )
-    dog.arm("drive", _DRIVE_TOPIC, "geometry_msgs/msg/Twist", {}, 60_000)
-    _until(lambda: dog.subscription_count("drive") >= 1, 20.0, "the witness matched")
-    command = Twist()
-    command.linear.x = 1.0
-    assert dog.publish("drive", command)
-    _until(lambda: [x for _, x in _rx(witness)] == [1.0], 10.0, "the command received")
+    try:
+        witness.wait_for(
+            "ready", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness process never became ready"
+        )
+        dog.arm("drive", _DRIVE_TOPIC, "geometry_msgs/msg/Twist", {}, 60_000)
+        _until(lambda: dog.subscription_count("drive") >= 1, 20.0, "the witness matched")
+        command = Twist()
+        command.linear.x = 1.0
+        assert dog.publish("drive", command)
+        _until(lambda: [x for _, x in _rx(witness)] == [1.0], 10.0, "the command received")
+    except BaseException:
+        witness.stop()
+        raise
     return witness
 
 

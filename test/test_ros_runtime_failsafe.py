@@ -69,16 +69,20 @@ def _rx(witness):
 
 async def _matched_witness(rt, slug="drive", topic=TOPIC, transports="UDPv4"):
     witness = _start_witness_process(topic, transports=transports)
-    witness.wait_for(
-        "ready", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness process never became ready"
-    )
-    wait_until(
-        lambda: _writer_of(rt, slug).get_subscription_count() > 0,
-        timeout=WITNESS_PROCESS_READY_TIMEOUT_S,
-    )
-    witness.wait_for(
-        "matched", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness never matched the writer"
-    )
+    try:  # the caller stops it once it has it
+        witness.wait_for(
+            "ready", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness process never became ready"
+        )
+        wait_until(
+            lambda: _writer_of(rt, slug).get_subscription_count() > 0,
+            timeout=WITNESS_PROCESS_READY_TIMEOUT_S,
+        )
+        witness.wait_for(
+            "matched", WITNESS_PROCESS_READY_TIMEOUT_S, "the witness never matched the writer"
+        )
+    except BaseException:
+        witness.stop()
+        raise
     return witness
 
 

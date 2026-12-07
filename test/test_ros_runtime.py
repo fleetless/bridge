@@ -6542,9 +6542,13 @@ def test_retargeting_an_armed_publisher_fires_the_failsafe_on_the_old_topic():
             by_slug([_publisher_cfg("drive", topic="/cmd_vel", timeout_ms=60_000)])
         )
         old_witness = _start_witness("/cmd_vel", Twist, own_context=True)
-        new_received, _, stop_new = _start_independent_subscriber(
-            "/cmd_vel2", Twist, own_context=True
-        )
+        try:
+            new_received, _, stop_new = _start_independent_subscriber(
+                "/cmd_vel2", Twist, own_context=True
+            )
+        except BaseException:
+            old_witness.stop()
+            raise
         old_received = old_witness.received
         try:
             _wait_until_matched(_writer_of(rt, "drive"), old_witness)
