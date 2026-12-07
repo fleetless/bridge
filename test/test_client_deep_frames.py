@@ -58,6 +58,9 @@ _SHAPES = {
             },
         },
     },
+    # Refused at any depth. Below the decoder's limit the refusal sentence
+    # holds the type's `repr`, which on Python 3.14 runs out of stack first.
+    "a type that is a deep list": {"type": _DEEP},
 }
 
 
@@ -155,8 +158,13 @@ def test_run_survives_every_frame_at_the_deepest_nesting_the_decoder_takes(monke
         "CloudInvoke",
         "Config",
         "Config",
+        "Unknown",
     ]
     assert at_limit[1].reason == "unsupported message type 'from_2027'"
+    # Humble and Jazzy write the deep type into the sentence; Lyrical cannot.
+    assert at_limit[-1].reason.startswith("unsupported message type [[[") or (
+        at_limit[-1].reason == "frame is nested too deep to decode"
+    )
     past_limit = parsed[2 + len(_SHAPES) : 2 + 2 * len(_SHAPES)]
     assert {getattr(m, "reason", None) for m in past_limit} == {
         "frame is nested too deep to decode"

@@ -2287,18 +2287,18 @@ def parse_cloud_message(raw: object) -> CloudMessage:
         return Unknown(repr(raw), "frame is not text")
 
     try:
-        payload = json.loads(raw)
-    except ValueError:
-        return Unknown(raw, "frame is not valid JSON")
-    except RecursionError:
+        try:
+            payload = json.loads(raw)
+        except ValueError:
+            return Unknown(raw, "frame is not valid JSON")
+        if not isinstance(payload, dict):
+            return Unknown(raw, "frame is not a JSON object")
+        kind = payload.get("type")
+        # Looked up by a string only: a `type` that is a list or an object cannot
+        # be hashed, and is refused like any other type this bridge does not speak.
+        parse = _CLOUD_MESSAGE_PARSERS.get(kind) if isinstance(kind, str) else None
+        if parse is None:
+            return Unknown(raw, "unsupported message type {!r}".format(kind))
+    except RecursionError:  # past the decoder's limit, or past `repr`'s below it
         return Unknown(raw, "frame is nested too deep to decode")
-    if not isinstance(payload, dict):
-        return Unknown(raw, "frame is not a JSON object")
-
-    kind = payload.get("type")
-    # Looked up by a string only: a `type` that is a list or an object cannot
-    # be hashed, and is refused like any other type this bridge does not speak.
-    parse = _CLOUD_MESSAGE_PARSERS.get(kind) if isinstance(kind, str) else None
-    if parse is None:
-        return Unknown(raw, "unsupported message type {!r}".format(kind))
     return parse(raw, payload)
