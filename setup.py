@@ -20,9 +20,9 @@ setup(
     packages=[package_name],
     # contracts_constants.json — vendored from the contracts package's own
     # constants artifact, loaded at import time by
-    # ros_runtime.py. Without this, the file is only ever visible from a
+    # runtime_assets.py. Without this, the file is only ever visible from a
     # source checkout, and would silently vanish for an installed package
-    # the moment ros_runtime.py's `open()` looked for it next to itself.
+    # the moment runtime_assets.py's `open()` looked for it next to itself.
     package_data={package_name: ["contracts_constants.json"]},
     # tools/ (fake_robot.py, dev-udp-only.xml) is a development fixture, never
     # installed here — dev-udp-only.xml in particular must never reach a real

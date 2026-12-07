@@ -9,6 +9,11 @@ from __future__ import annotations
 import concurrent.futures
 from typing import Optional
 
+# How long the asyncio side waits for the executor thread to get around to a
+# submitted unit of work. Generous: it only has to rule out a genuinely stuck
+# executor, not compete with normal apply/introspect latency.
+WORK_TIMEOUT_S = 10.0
+
 
 class _WorkJob:
     """One unit of work for the executor thread, with the three instants

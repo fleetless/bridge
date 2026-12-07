@@ -6,10 +6,25 @@ keeps working."""
 
 from __future__ import annotations
 
+import json
+import pathlib
 from dataclasses import dataclass
 from typing import Dict, NamedTuple, Optional, Tuple
 
 from fleetless_bridge.protocol import AssetFailureTuple, FileLimit
+
+# Vendored from the wire contracts' own `constants.json` — not
+# hand-copied as Python literals under a comment naming the TypeScript
+# constant, which is the drift those constants exist to prevent, surviving
+# in the one repo that could not import them (`URDF_ASSET_NAME` and
+# `ASSET_UPLOAD_HEADERS` used to be exactly that). `test_contracts_sync.py`
+# compares this file byte-for-byte against the wire contracts' own copy
+# whenever `$FLEETLESS_CONTRACTS_DIR` names one, the same guard already used
+# for the vendored wire schemas. Nothing is inferred from a directory that
+# happens to sit next to this checkout: with the variable unset the
+# comparison skips, and `run-tests.sh` says out loud that it did.
+with (pathlib.Path(__file__).parent / "contracts_constants.json").open() as _f:
+    _CONTRACTS_CONSTANTS = json.load(_f)
 
 
 class UploadResult(NamedTuple):
