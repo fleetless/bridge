@@ -40,7 +40,7 @@ from action_msgs.msg import GoalInfo, GoalStatus, GoalStatusArray
 from example_interfaces.action import Fibonacci
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from conftest import wait_until
-from helpers import by_slug, drain_until, drain_until_settled, drain_until_terminal
+from helpers import by_slug, drain_until, drain_until_settled, drain_until_terminal, no_gc
 from cv_bridge import CvBridge
 from geometry_msgs.msg import Twist
 from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
@@ -94,6 +94,7 @@ from fleetless_bridge.goal_state import (
     mapping_path,
     save_mapping,
 )
+from fleetless_bridge.runtime_seams import home, inside, where
 from schemas import SCHEMA_DIR, validate_frame
 
 FIBONACCI_TYPE = "example_interfaces/action/Fibonacci"
@@ -157,7 +158,7 @@ def _action_cfg(slug, ros_name="/count", type_=FIBONACCI_TYPE, parameters=None, 
 def _fake_feedback(**fields):
     """A duck-typed ROS feedback message — `get_fields_and_field_types()`
     plus plain attributes, what `sampling.message_to_json`/
-    `RosRuntime._extract_progress` need — for heartbeat tests that inject
+    `_extract_progress` need — for heartbeat tests that inject
     a goal's feedback directly into `GoalTracker._feedback` rather than
     through a real action server. A fresh class per call, since
     `get_fields_and_field_types()` is looked up on the *type*: real ROS
@@ -410,7 +411,7 @@ def _start_fibonacci_server(  # noqa: C901
 def _send_goal_directly(action_name="/count", order=5):
     """Sends a real Fibonacci goal from a client this bridge never created
     or knows about — this is what makes a goal external: accepted by the
-    same action server, but never sent through `RosRuntime._invoke_action`.
+    same action server, but never sent through `_invoke_action`.
     Blocks until accepted (`server_is_ready()`/`send_future.done()` are
     polled with `wait_until`, since rclpy's own `Future.result()` never
     blocks — it only ever returns whatever is already set). Returns
@@ -590,7 +591,7 @@ class _writer_of:
         self._rt, self._slug = rt, slug
 
     def get_subscription_count(self):
-        return self._rt._failsafe.subscription_count(self._slug)
+        return inside(self._rt)._failsafe.subscription_count(self._slug)
 
 
 #: `test/witness_process.py`: a subscriber that runs as a process of its own.
@@ -947,7 +948,7 @@ def test_removing_a_slug_stops_delivering_its_samples():
     async def body(rt):
         await rt.apply_config(by_slug([_dp("battery_percentage")]))
         await rt.apply_config(by_slug([]))  # removed
-        assert "battery_percentage" not in rt._subscriptions
+        assert "battery_percentage" not in inside(rt)._subscriptions
 
         pub_node = rclpy.create_node("test_publisher")
         try:
@@ -986,10 +987,10 @@ def test_retargeting_a_slug_to_a_new_topic_resubscribes():
 def test_an_unchanged_topic_and_type_keeps_the_same_subscription_object():
     async def body(rt):
         await rt.apply_config(by_slug([_dp("x")]))
-        handle_before = rt._subscriptions["x"].handle
+        handle_before = inside(rt)._subscriptions["x"].handle
         # Same topic/type, only the rate mode changes.
         await rt.apply_config(by_slug([_dp("x", rate_throttle_hz=5)]))
-        handle_after = rt._subscriptions["x"].handle
+        handle_after = inside(rt)._subscriptions["x"].handle
         return handle_before, handle_after
 
     before, after = run(body)
@@ -1291,11 +1292,11 @@ def test_the_datapoint_fields_the_runtime_reads_are_the_contracts_robot_fields()
         # datapoint would leave `_update_sampler` out of this test unseen.
         for name in ("_create", "_update_sampler"):
 
-            def spy(slug, dp, original=getattr(rt, name), name=name):  # noqa: B008
+            def spy(slug, dp, original=getattr(inside(rt), name), name=name):  # noqa: B008
                 paths.append(name)
                 return original(slug, dp)
 
-            setattr(rt, name, spy)
+            setattr(inside(rt), name, spy)
         created = await rt.apply_config({"battery": recorded})
         # The same topic and type again: the sampler is updated in place.
         updated = await rt.apply_config({"battery": recorded})
@@ -1328,7 +1329,7 @@ def test_applying_an_action_creates_a_client_and_reports_no_errors():
     async def body(rt):
         errors = await rt.apply_actions(by_slug([_action_cfg("count")]))
         assert errors == []
-        assert "count" in rt._actions
+        assert "count" in inside(rt)._actions
 
     run(body)
 
@@ -1394,7 +1395,7 @@ def test_removing_an_action_slug_destroys_its_client():
     async def body(rt):
         await rt.apply_actions(by_slug([_action_cfg("count")]))
         await rt.apply_actions(by_slug([]))
-        assert "count" not in rt._actions
+        assert "count" not in inside(rt)._actions
 
     run(body)
 
@@ -1402,10 +1403,10 @@ def test_removing_an_action_slug_destroys_its_client():
 def test_retargeting_an_action_slugs_ros_name_replaces_the_client():
     async def body(rt):
         await rt.apply_actions(by_slug([_action_cfg("x", ros_name="/count")]))
-        first_client = rt._actions["x"].client
+        first_client = inside(rt)._actions["x"].client
         await rt.apply_actions(by_slug([_action_cfg("x", ros_name="/count2")]))
-        second_client = rt._actions["x"].client
-        return first_client, second_client, rt._actions["x"].ros_name
+        second_client = inside(rt)._actions["x"].client
+        return first_client, second_client, inside(rt)._actions["x"].ros_name
 
     first, second, ros_name = run(body)
     assert first is not second
@@ -1415,9 +1416,9 @@ def test_retargeting_an_action_slugs_ros_name_replaces_the_client():
 def test_an_unchanged_action_keeps_the_same_client_object():
     async def body(rt):
         await rt.apply_actions(by_slug([_action_cfg("x")]))
-        before = rt._actions["x"].client
+        before = inside(rt)._actions["x"].client
         await rt.apply_actions(by_slug([_action_cfg("x")]))  # same slug, same shape
-        after = rt._actions["x"].client
+        after = inside(rt)._actions["x"].client
         return before, after
 
     before, after = run(body)
@@ -1898,7 +1899,7 @@ def test_a_cancel_the_server_does_not_answer_in_time_is_reported_with_a_null_cod
             updates = []
             while len([u for u in updates if u.state == "running"]) < 2:
                 updates.append(await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0))
-            with mock.patch.object(ros_runtime, "CANCEL_RESULT_TIMEOUT_S", 0.5):
+            with mock.patch(where("CANCEL_RESULT_TIMEOUT_S"), 0.5):
                 started = time.monotonic()
                 outcome = await rt.cancel_job("count", "job-1")
                 elapsed = time.monotonic() - started
@@ -1950,7 +1951,7 @@ def test_cancel_by_a_non_matching_job_id_falls_back_to_the_external_goals_only()
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             rt.set_robot_id("robot-xyz")
             await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
-            tracker = rt._actions["count"].tracker
+            tracker = inside(rt)._actions["count"].tracker
             wait_until(lambda: tracker.active_goal_ids(), timeout=3.0)
             goal_id, _goal_handle, stop_sender = _send_goal_directly("/count", order=5)
             try:
@@ -2008,7 +2009,7 @@ def test_an_own_only_cancel_of_a_job_the_bridge_does_not_hold_cancels_nothing():
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             rt.set_robot_id("robot-xyz")
             await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
-            tracker = rt._actions["count"].tracker
+            tracker = inside(rt)._actions["count"].tracker
             wait_until(lambda: tracker.active_goal_ids(), timeout=3.0)
             goal_id, _goal_handle, stop_sender = _send_goal_directly("/count", order=5)
             try:
@@ -2056,9 +2057,9 @@ def test_an_own_only_cancel_of_a_held_own_job_cancels_that_goal_alone():
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             rt.set_robot_id("robot-xyz")
             await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
-            tracker = rt._actions["count"].tracker
+            tracker = inside(rt)._actions["count"].tracker
             wait_until(lambda: tracker.active_goal_ids(), timeout=3.0)
-            own_goal_id = rt._job_goal_ids["job-1"]
+            own_goal_id = inside(rt)._job_goal_ids["job-1"]
             goal_id, _goal_handle, stop_sender = _send_goal_directly("/count", order=5)
             try:
                 external = external_job_id("robot-xyz", "count", goal_id)
@@ -2292,8 +2293,8 @@ def test_a_cancel_on_an_action_whose_server_is_gone_answers_action_server_lost()
 
     async def body(rt):
         await rt.apply_actions(by_slug([_action_cfg("count", ros_name="/nobody_serves_this")]))
-        rt._check_action_server_liveness = lambda: None
-        rt._actions["count"].liveness_since = time.monotonic()
+        inside(rt)._check_action_server_liveness = lambda: None
+        inside(rt)._actions["count"].liveness_since = time.monotonic()
         return await rt.cancel_job("count", None)
 
     outcome = run(body)
@@ -2612,7 +2613,7 @@ def test_a_slug_freed_by_goal_timeout_accepts_a_new_invoke():
             # accepted `job-2` after its `goal_timeout` and read `failed`.
             # This test proves that the slug is free, not how fast a server
             # accepts.
-            wait_until(lambda: rt._actions["count"].client.server_is_ready())
+            wait_until(lambda: inside(rt)._actions["count"].client.server_is_ready())
             await rt.invoke("job-2", "count", {"order": 3}, patience_ms=15000)
             return await drain_until_terminal(rt)
         finally:
@@ -2773,21 +2774,21 @@ def test_the_heartbeat_nulls_feedback_in_low_bandwidth_mode_but_keeps_progress()
 
     async def body(rt):
         await rt.apply_actions(by_slug([_action_cfg("count")]))
-        entry = rt._actions["count"]
+        entry = inside(rt)._actions["count"]
         rt.jobs.start("job-1", "count", "action")
-        rt._job_goal_ids["job-1"] = "11111111-1111-4111-8111-111111111111"
+        inside(rt)._job_goal_ids["job-1"] = "11111111-1111-4111-8111-111111111111"
         entry.tracker.register_own_goal("11111111-1111-4111-8111-111111111111", "job-1")
         entry.tracker._status["11111111-1111-4111-8111-111111111111"] = GoalStatus.STATUS_EXECUTING
         entry.tracker._feedback["11111111-1111-4111-8111-111111111111"] = _fake_feedback(
             waypoint=3, progress=0.75
         )
 
-        rt._lb_active = True
-        rt._emit_job_heartbeats()
+        inside(rt)._lb_active = True
+        inside(rt)._emit_job_heartbeats()
         low_bandwidth_update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
 
-        rt._lb_active = False
-        rt._emit_job_heartbeats()
+        inside(rt)._lb_active = False
+        inside(rt)._emit_job_heartbeats()
         normal_update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
         return low_bandwidth_update, normal_update
 
@@ -2807,15 +2808,15 @@ def test_the_heartbeats_own_timestamp_is_its_own_capture_time_not_the_feedbacks(
 
     async def body(rt):
         await rt.apply_actions(by_slug([_action_cfg("count")]))
-        entry = rt._actions["count"]
+        entry = inside(rt)._actions["count"]
         rt.jobs.start("job-1", "count", "action")
-        rt._job_goal_ids["job-1"] = "11111111-1111-4111-8111-111111111111"
+        inside(rt)._job_goal_ids["job-1"] = "11111111-1111-4111-8111-111111111111"
         entry.tracker.register_own_goal("11111111-1111-4111-8111-111111111111", "job-1")
         entry.tracker._status["11111111-1111-4111-8111-111111111111"] = GoalStatus.STATUS_EXECUTING
         entry.tracker._feedback["11111111-1111-4111-8111-111111111111"] = _fake_feedback(waypoint=1)
         before = sampling.capture_timestamp_ms()
         await asyncio.sleep(0.05)
-        rt._emit_job_heartbeats()
+        inside(rt)._emit_job_heartbeats()
         update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
         after = sampling.capture_timestamp_ms()
         return update, before, after
@@ -2836,7 +2837,7 @@ def test_a_settled_job_gets_no_further_heartbeat():
         rt.jobs.start("job-1", "count", "action")
         # Deliberately not registered with the tracker at all — as if
         # already settled (`forget_own_goal` already ran).
-        rt._emit_job_heartbeats()
+        inside(rt)._emit_job_heartbeats()
         await asyncio.sleep(0.05)
         return rt.jobs.updates.try_get()
 
@@ -2881,7 +2882,7 @@ def test_an_action_server_vanishing_for_3s_straight_settles_lost_and_frees_the_s
             # 3-8s debounce into `ACTION_SERVER_DISCOVERY_GRACE_S` + debounce,
             # 33s, on a loaded machine (fleetless#92).
             wait_until(
-                lambda: rt._actions["count"].liveness_confirmed_ready,
+                lambda: inside(rt)._actions["count"].liveness_confirmed_ready,
                 timeout=15.0,
                 message="action 'count' never reached liveness_confirmed_ready within 15.0s",
             )
@@ -2906,7 +2907,7 @@ def test_an_action_server_vanishing_for_3s_straight_settles_lost_and_frees_the_s
         # shape as test_a_slug_freed_by_goal_timeout_accepts_a_new_invoke.
         stop_new_server = _start_fibonacci_server(steps=2, step_delay=0.02, action_name=_VANISHING)
         try:
-            wait_until(lambda: rt._actions["count"].client.server_is_ready())
+            wait_until(lambda: inside(rt)._actions["count"].client.server_is_ready())
             # The suite's ordinary patience, as in that test's retry.
             await rt.invoke("job-2", "count", {"order": 3}, patience_ms=15000)
             second_updates = await drain_until_terminal(rt)
@@ -2945,7 +2946,7 @@ def test_an_action_server_that_recovers_within_1s_is_never_declared_lost():
             # by hand — see the sibling test above for why a hand seed here
             # is unsound.
             wait_until(
-                lambda: rt._actions["count"].liveness_confirmed_ready,
+                lambda: inside(rt)._actions["count"].liveness_confirmed_ready,
                 timeout=15.0,
                 message="action 'count' never reached liveness_confirmed_ready within 15.0s",
             )
@@ -2956,14 +2957,14 @@ def test_an_action_server_that_recovers_within_1s_is_never_declared_lost():
         # The watchdog's own reads from here on: a witness that the outage
         # happened at all. A leftover `/count` server once answered for the
         # stopped one, and this test passed with no outage (fleetless#1393).
-        reads, ready = [], rt._actions["count"].client.server_is_ready
+        reads, ready = [], inside(rt)._actions["count"].client.server_is_ready
 
         def read_by_watchdog():
             value = ready()
             reads.append(value)
             return value
 
-        rt._actions["count"].client.server_is_ready = read_by_watchdog
+        inside(rt)._actions["count"].client.server_is_ready = read_by_watchdog
         # Started here, not after stop_server() returns — see the sibling
         # test above: a node destroyed while its callback thread is
         # mid-`time.sleep` can itself take a couple of real seconds to tear
@@ -3026,7 +3027,7 @@ def test_a_running_own_job_survives_a_momentary_gap_in_active_goal_ids():
             first = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
             assert first.state == "running"
 
-            entry = rt._actions["count"]
+            entry = inside(rt)._actions["count"]
             wait_until(
                 lambda: entry.liveness_confirmed_ready,
                 timeout=15.0,
@@ -3036,7 +3037,7 @@ def test_a_running_own_job_survives_a_momentary_gap_in_active_goal_ids():
             # The tracker's status view momentarily loses sight of job-1's
             # goal — as if a status snapshot had not (yet, or again) named it
             # — while the bridge still holds job-1 for this slug throughout.
-            goal_id = rt._job_goal_ids["job-1"]
+            goal_id = inside(rt)._job_goal_ids["job-1"]
             saved_status = entry.tracker._status.pop(goal_id, None)
             assert saved_status is not None  # the tracker did see it active, or this proves nothing
             assert not entry.tracker.active_goal_ids()  # the gap this test is about
@@ -3134,7 +3135,7 @@ def test_a_late_result_after_action_server_lost_is_silently_ignored():
 
             # Confirmed ready first — see the vanishing-server test above for why
             # (seeded directly, not polled for real — same reasoning there).
-            rt._actions["count"].liveness_confirmed_ready = True
+            inside(rt)._actions["count"].liveness_confirmed_ready = True
         except BaseException:
             stop_server()
             raise
@@ -3147,7 +3148,7 @@ def test_a_late_result_after_action_server_lost_is_silently_ignored():
             def result(self):
                 raise AssertionError("must not be reached — the ignore check returns first")
 
-        rt._on_action_result("job-1", "count", _FakeFuture())  # must not raise
+        inside(rt)._on_action_result("job-1", "count", _FakeFuture())  # must not raise
         await asyncio.sleep(0.1)
         return rt.jobs.updates.try_get()
 
@@ -3158,8 +3159,8 @@ def test_a_late_result_after_action_server_lost_is_silently_ignored():
 def test_terminal_result_unavailable_settles_once_and_ignores_a_late_result():
     async def body(rt):
         rt.jobs.start("job-1", "count", "action")
-        rt._active_goals["job-1"] = object()
-        rt._reconciling["job-1"] = ros_runtime._ReconciledGoal(
+        inside(rt)._active_goals["job-1"] = object()
+        inside(rt)._reconciling["job-1"] = ros_runtime._ReconciledGoal(
             slug="count",
             goal_id="goal-1",
             attached_at=time.monotonic(),
@@ -3168,17 +3169,17 @@ def test_terminal_result_unavailable_settles_once_and_ignores_a_late_result():
             requests=1,
         )
 
-        rt._settle_terminal_result_unavailable("job-1", "count")
-        rt._settle_terminal_result_unavailable("job-1", "count")
+        inside(rt)._settle_terminal_result_unavailable("job-1", "count")
+        inside(rt)._settle_terminal_result_unavailable("job-1", "count")
         update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
 
         class _FakeFuture:
             def result(self):
                 raise AssertionError("a late result must not be read")
 
-        rt._on_action_result("job-1", "count", _FakeFuture())
+        inside(rt)._on_action_result("job-1", "count", _FakeFuture())
         await asyncio.sleep(0)
-        return update, rt.jobs.updates.try_get(), rt._active_goals, rt._reconciling
+        return update, rt.jobs.updates.try_get(), inside(rt)._active_goals, inside(rt)._reconciling
 
     update, leftover, active_goals, reconciling = run(body)
     assert update.state == "lost"
@@ -3193,12 +3194,12 @@ def test_terminal_result_unavailable_settles_once_and_ignores_a_late_result():
 def test_terminal_result_timeout_settles_one_goal_despite_another_active_goal():
     async def body(rt):
         await rt.apply_actions(by_slug([_action_cfg("count")]))
-        tracker = rt._actions["count"].tracker
+        tracker = inside(rt)._actions["count"].tracker
         first = "11111111-1111-4111-8111-111111111111"
         second = "22222222-2222-4222-8222-222222222222"
         for job_id, goal_id in (("job-1", first), ("job-2", second)):
             rt.jobs.start(job_id, "count", "action")
-            rt._job_goal_ids[job_id] = goal_id
+            inside(rt)._job_goal_ids[job_id] = goal_id
             tracker.register_own_goal(goal_id, job_id)
         tracker._on_status(
             _status_array(
@@ -3208,17 +3209,18 @@ def test_terminal_result_timeout_settles_one_goal_despite_another_active_goal():
         )
         observed = tracker.terminal_seen_at(first)
         tracker._on_status(_status_array((second, GoalStatus.STATUS_EXECUTING)))
-        rt._check_terminal_result_timeouts(observed + ros_runtime.TERMINAL_RESULT_WAIT_S - 0.001)
+        check = inside(rt)._check_terminal_result_timeouts
+        check(observed + ros_runtime.TERMINAL_RESULT_WAIT_S - 0.001)
         assert rt.jobs.state_of("job-1") == "running"
-        rt._check_terminal_result_timeouts(observed + ros_runtime.TERMINAL_RESULT_WAIT_S)
-        rt._check_terminal_result_timeouts(observed + ros_runtime.TERMINAL_RESULT_WAIT_S + 1)
+        check(observed + ros_runtime.TERMINAL_RESULT_WAIT_S)
+        check(observed + ros_runtime.TERMINAL_RESULT_WAIT_S + 1)
         update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
 
         class _LateFuture:
             def result(self):
                 raise AssertionError("late result must not be read")
 
-        rt._on_action_result("job-1", "count", _LateFuture())
+        inside(rt)._on_action_result("job-1", "count", _LateFuture())
         return update, rt.jobs.updates.try_get(), rt.jobs.state_of("job-2")
 
     update, leftover, other_state = run(body)
@@ -3232,10 +3234,10 @@ def test_terminal_result_timeout_leaves_a_normal_result_unchanged():
 
     async def body(rt):
         await rt.apply_actions(by_slug([_action_cfg("count")]))
-        tracker = rt._actions["count"].tracker
+        tracker = inside(rt)._actions["count"].tracker
         goal_id = "11111111-1111-4111-8111-111111111111"
         rt.jobs.start("job-1", "count", "action")
-        rt._job_goal_ids["job-1"] = goal_id
+        inside(rt)._job_goal_ids["job-1"] = goal_id
         tracker.register_own_goal(goal_id, "job-1")
         tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_SUCCEEDED)))
         observed = tracker.terminal_seen_at(goal_id)
@@ -3245,8 +3247,8 @@ def test_terminal_result_timeout_leaves_a_normal_result_unchanged():
                 result=Fibonacci.Result(),
             )
         )
-        rt._on_action_result("job-1", "count", future)
-        rt._check_terminal_result_timeouts(observed + ros_runtime.TERMINAL_RESULT_WAIT_S)
+        inside(rt)._on_action_result("job-1", "count", future)
+        inside(rt)._check_terminal_result_timeouts(observed + ros_runtime.TERMINAL_RESULT_WAIT_S)
         return await rt.jobs.updates.get(), rt.jobs.updates.try_get()
 
     update, leftover = run(body)
@@ -3283,7 +3285,7 @@ def test_an_aborted_goal_fails_as_aborted_and_keeps_its_result():
                 result=result,
             )
         )
-        rt._on_action_result("job-1", "count", future)
+        inside(rt)._on_action_result("job-1", "count", future)
         return await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
 
     update = run(body)
@@ -3304,7 +3306,7 @@ def test_a_goal_ending_on_another_status_keeps_the_number():
                 result=Fibonacci.Result(),
             )
         )
-        rt._on_action_result("job-1", "count", future)
+        inside(rt)._on_action_result("job-1", "count", future)
         return await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
 
     update = run(body)
@@ -3319,7 +3321,7 @@ def test_an_aborted_external_goal_fails_as_aborted_without_a_result():
     async def body(rt):
         await rt.apply_actions(by_slug([_action_cfg("count")]))
         rt.jobs.start("job-x", "count", "action")
-        rt._settle_external_goal("job-x", "count", GoalStatus.STATUS_ABORTED)
+        inside(rt)._settle_external_goal("job-x", "count", GoalStatus.STATUS_ABORTED)
         return await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
 
     update = run(body)
@@ -3354,9 +3356,9 @@ def test_server_is_ready_raising_is_treated_as_not_ready_and_logged_once_per_job
 
     async def body(rt):
         await rt.apply_actions(by_slug([_action_cfg("count")]))
-        entry = rt._actions["count"]
+        entry = inside(rt)._actions["count"]
         rt.jobs.start("job-1", "count", "action")
-        rt._job_goal_ids["job-1"] = "11111111-1111-4111-8111-111111111111"
+        inside(rt)._job_goal_ids["job-1"] = "11111111-1111-4111-8111-111111111111"
         entry.tracker.register_own_goal("11111111-1111-4111-8111-111111111111", "job-1")
         entry.tracker._status["11111111-1111-4111-8111-111111111111"] = GoalStatus.STATUS_EXECUTING
         # This test injects the job directly rather than through a real
@@ -3395,13 +3397,13 @@ def test_a_server_never_seen_ready_is_still_declared_lost_after_the_discovery_gr
     `ACTION_SERVER_DISCOVERY_GRACE_S` without a single ready reading, the
     debounce starts counting anyway. Shrunk here so the test does not wait
     the production grace out."""
-    monkeypatch.setattr(ros_runtime, "ACTION_SERVER_DISCOVERY_GRACE_S", 0.5)
+    monkeypatch.setattr(where("ACTION_SERVER_DISCOVERY_GRACE_S"), 0.5)
 
     async def body(rt):
         await rt.apply_actions(by_slug([_action_cfg("count")]))
-        entry = rt._actions["count"]
+        entry = inside(rt)._actions["count"]
         rt.jobs.start("job-1", "count", "action")
-        rt._job_goal_ids["job-1"] = "11111111-1111-4111-8111-111111111111"
+        inside(rt)._job_goal_ids["job-1"] = "11111111-1111-4111-8111-111111111111"
         entry.tracker.register_own_goal("11111111-1111-4111-8111-111111111111", "job-1")
         entry.tracker._status["11111111-1111-4111-8111-111111111111"] = GoalStatus.STATUS_EXECUTING
         entry.client.server_is_ready = lambda: False
@@ -3426,7 +3428,7 @@ def test_a_job_that_ends_normally_leaves_no_liveness_bookkeeping_behind():
         stop_server = _start_fibonacci_server(steps=2, step_delay=0.02)
         try:
             await rt.apply_actions(by_slug([_action_cfg("count")]))
-            wait_until(lambda: rt._actions["count"].client.server_is_ready())
+            wait_until(lambda: inside(rt)._actions["count"].client.server_is_ready())
             await rt.invoke("job-1", "count", {"order": 3}, patience_ms=5000)
             updates = await drain_until_terminal(rt)
             await asyncio.sleep(0.1)  # a few more watchdog ticks
@@ -3434,9 +3436,9 @@ def test_a_job_that_ends_normally_leaves_no_liveness_bookkeeping_behind():
             stop_server()
         # Captured here, before `_with_runtime`'s `finally: rt.stop()` tears
         # the whole runtime (and `_actions` with it) down.
-        entry = rt._actions["count"]
+        entry = inside(rt)._actions["count"]
         bookkeeping = {
-            "job_goal_ids_has_job_1": "job-1" in rt._job_goal_ids,
+            "job_goal_ids_has_job_1": "job-1" in inside(rt)._job_goal_ids,
             "tracker_still_knows_the_goal": entry.tracker.job_id_for(updates[0].goal_id)
             is not None,
             "liveness_since": entry.liveness_since,
@@ -3464,7 +3466,7 @@ def test_a_job_that_ends_normally_leaves_no_liveness_bookkeeping_behind():
 
 def test_a_directly_sent_goal_is_discovered_as_an_external_job():
     """A goal accepted by the same action server, but never sent through
-    `RosRuntime._invoke_action`, becomes a job of its own — `origin:
+    `_invoke_action`, becomes a job of its own — `origin:
     'external'` — the moment the 1 Hz tick notices it active, with an id
     deterministic in robot id, slug and goal id (so a second discovery of
     the same goal, e.g. after a tracker reset, would derive the same id
@@ -3534,7 +3536,7 @@ def test_an_invoke_is_refused_busy_while_an_external_goal_is_active_on_the_actio
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             goal_id, _goal_handle, stop_sender = _send_goal_directly("/count", order=5)
             try:
-                tracker = rt._actions["count"].tracker
+                tracker = inside(rt)._actions["count"].tracker
                 wait_until(lambda: goal_id in tracker.active_goal_ids(), timeout=3.0)
                 await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
                 update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=3.0)
@@ -3632,7 +3634,7 @@ def _status_array(*entries):
 def test_first_terminal_status_observation_survives_duplicate_and_missing_snapshots():
     async def body(rt):
         await rt.apply_actions(by_slug([_action_cfg("count")]))
-        tracker = rt._actions["count"].tracker
+        tracker = inside(rt)._actions["count"].tracker
         first = "11111111-1111-4111-8111-111111111111"
         second = "22222222-2222-4222-8222-222222222222"
         tracker.register_own_goal(first, "job-1")
@@ -3664,7 +3666,7 @@ def test_the_tracker_drops_feedback_of_goals_that_ended_or_left_the_status():
 
     async def body(rt):
         await rt.apply_actions(by_slug([_action_cfg("count")]))
-        tracker = rt._actions["count"].tracker
+        tracker = inside(rt)._actions["count"].tracker
         running, ended, gone = (
             "11111111-1111-4111-8111-111111111111",
             "22222222-2222-4222-8222-222222222222",
@@ -3696,22 +3698,22 @@ def test_a_late_status_snapshot_does_not_turn_an_ended_own_goal_into_an_external
     async def body(rt):
         await rt.apply_actions(by_slug([_action_cfg("count")]))
         rt.set_robot_id("robot-xyz")
-        tracker = rt._actions["count"].tracker
+        tracker = inside(rt)._actions["count"].tracker
         goal_id = "11111111-1111-4111-8111-111111111111"
         rt.jobs.start("job-1", "count", "action")
-        rt._job_goal_ids["job-1"] = goal_id
+        inside(rt)._job_goal_ids["job-1"] = goal_id
         tracker.register_own_goal(goal_id, "job-1")
         tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_EXECUTING)))
-        rt._emit_job("job-1", "count", "succeeded")
+        inside(rt)._emit_job("job-1", "count", "succeeded")
         tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_EXECUTING)))  # late
-        rt._emit_job_heartbeats()
+        inside(rt)._emit_job_heartbeats()
         await asyncio.sleep(0.05)
         after_late = []
         while (update := rt.jobs.updates.try_get()) is not None:
             after_late.append(update)
         tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_SUCCEEDED)))
         tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_EXECUTING)))  # reused id
-        rt._emit_job_heartbeats()
+        inside(rt)._emit_job_heartbeats()
         await asyncio.sleep(0.05)
         rediscovered = rt.jobs.updates.try_get()
         return after_late, rediscovered, goal_id
@@ -3735,7 +3737,7 @@ def test_a_flapping_external_goal_between_two_ticks_is_never_reported():
     1 Hz timer."""
 
     async def body(rt):
-        rt._job_heartbeat_timer.cancel()
+        inside(rt)._job_heartbeat_timer.cancel()
         stop_server = _start_fibonacci_server(steps=1, step_delay=0.01)
         try:
             await rt.apply_actions(by_slug([_action_cfg("count")]))
@@ -3744,12 +3746,12 @@ def test_a_flapping_external_goal_between_two_ticks_is_never_reported():
             try:
                 result_future = goal_handle.get_result_async()
                 wait_until(lambda: result_future.done(), timeout=3.0)
-                tracker = rt._actions["count"].tracker
+                tracker = inside(rt)._actions["count"].tracker
                 wait_until(
                     lambda: tracker.status_of(goal_id) == GoalStatus.STATUS_SUCCEEDED,
                     timeout=3.0,
                 )
-                rt._emit_job_heartbeats()
+                inside(rt)._emit_job_heartbeats()
                 await asyncio.sleep(0.05)
                 leftover = rt.jobs.updates.try_get()
                 running = rt.jobs.running_job_id("count")
@@ -3784,7 +3786,7 @@ def test_feedback_reaches_the_cloud_only_with_the_heartbeat_not_per_message():
         stop_server = _start_fibonacci_server(steps=20, step_delay=0.03)
         try:
             await rt.apply_actions(by_slug([_action_cfg("count")]))
-            wait_until(lambda: rt._actions["count"].client.server_is_ready())
+            wait_until(lambda: inside(rt)._actions["count"].client.server_is_ready())
             await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
             return await drain_until_terminal(rt, timeout=10.0)
         finally:
@@ -3803,15 +3805,15 @@ def test_the_heartbeat_nulls_feedback_of_an_external_goal_in_low_bandwidth_mode(
     jobs: `feedback` null, `progress` kept."""
 
     async def body(rt):
-        rt._job_heartbeat_timer.cancel()
+        inside(rt)._job_heartbeat_timer.cancel()
         await rt.apply_actions(by_slug([_action_cfg("count")]))
         rt.set_robot_id("robot-xyz")
-        tracker = rt._actions["count"].tracker
+        tracker = inside(rt)._actions["count"].tracker
         goal_id = "11111111-1111-4111-8111-111111111111"
         tracker._status[goal_id] = GoalStatus.STATUS_EXECUTING
         tracker._feedback[goal_id] = _fake_feedback(waypoint=3, progress=0.75)
-        rt._lb_active = True
-        rt._emit_job_heartbeats()
+        inside(rt)._lb_active = True
+        inside(rt)._emit_job_heartbeats()
         return await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0), goal_id
 
     update, goal_id = run(body)
@@ -3825,7 +3827,7 @@ def test_external_goals_are_dropped_as_lost_when_their_action_server_is_lost(mon
     """A tracker whose action server disappears drops its external jobs
     as `lost`/`action_server_lost`, the same way it ends own jobs —
     nothing else would ever end them: no further status arrives."""
-    monkeypatch.setattr(ros_runtime, "ACTION_SERVER_LIVENESS_DEBOUNCE_S", 0.5)
+    monkeypatch.setattr(where("ACTION_SERVER_LIVENESS_DEBOUNCE_S"), 0.5)
 
     async def body(rt):
         stop_server = _start_fibonacci_server(steps=200, step_delay=0.05, action_name=_VANISHING)
@@ -3837,7 +3839,7 @@ def test_external_goals_are_dropped_as_lost_when_their_action_server_is_lost(mon
             try:
                 first = await asyncio.wait_for(rt.jobs.updates.get(), timeout=3.0)
                 assert first.origin == "external"
-                entry = rt._actions["count"]
+                entry = inside(rt)._actions["count"]
                 wait_until(lambda: entry.liveness_confirmed_ready, timeout=3.0)
                 stop_server()
                 stopped = True
@@ -3858,7 +3860,7 @@ def test_external_goals_are_dropped_as_lost_when_their_action_server_is_lost(mon
 
 def test_two_goals_on_one_disappearing_action_server_settle_together(monkeypatch):
     """One server's disappearance ends its own and external goals in one debounce."""
-    monkeypatch.setattr(ros_runtime, "ACTION_SERVER_LIVENESS_DEBOUNCE_S", 0.5)
+    monkeypatch.setattr(where("ACTION_SERVER_LIVENESS_DEBOUNCE_S"), 0.5)
 
     async def body(rt):
         stop_server = _start_fibonacci_server(steps=200, step_delay=0.05)
@@ -3871,7 +3873,7 @@ def test_two_goals_on_one_disappearing_action_server_settle_together(monkeypatch
             assert own_running.state == "running"
             external_goal_id, _goal_handle, stop_sender = _send_goal_directly("/count", order=5)
             try:
-                entry = rt._actions["count"]
+                entry = inside(rt)._actions["count"]
                 wait_until(lambda: len(entry.tracker.active_goal_ids()) == 2, timeout=5.0)
                 wait_until(lambda: entry.liveness_confirmed_ready, timeout=5.0)
                 stop_server()
@@ -3904,13 +3906,13 @@ def test_an_unwritable_state_directory_neither_kills_the_executor_nor_the_job():
         stop_server = _start_fibonacci_server(steps=3, step_delay=0.02)
         try:
             await rt.apply_actions(by_slug([_action_cfg("count")]))
-            wait_until(lambda: rt._actions["count"].client.server_is_ready())
+            wait_until(lambda: inside(rt)._actions["count"].client.server_is_ready())
             await rt.invoke("job-1", "count", {"order": 3}, patience_ms=15000)
             updates = await drain_until_terminal(rt, timeout=10.0)
             # One more round trip through the executor: a thread that died
             # in the terminal update's callback would time this out.
             await rt.job_query(["job-1"])
-            return updates, rt._thread.is_alive()
+            return updates, inside(rt)._thread.is_alive()
         finally:
             stop_server()
 
@@ -3928,7 +3930,7 @@ def _on_executor(rt, fn):
     """Runs `fn` on `rt`'s executor thread and returns its result: where
     the watchdog tick and every ROS callback run, so an injected clock
     never races the real tick halfway through a check."""
-    return rt._enqueue(fn).result(timeout=10.0)
+    return inside(rt)._enqueue(fn).result(timeout=10.0)
 
 
 def _check_both_at(rt, now):
@@ -3936,8 +3938,8 @@ def _check_both_at(rt, now):
     clock value, on the executor."""
 
     def check():
-        rt._check_terminal_result_timeouts(now)
-        rt._check_reconciled_goals(now)
+        inside(rt)._check_terminal_result_timeouts(now)
+        inside(rt)._check_reconciled_goals(now)
 
     _on_executor(rt, check)
 
@@ -4012,7 +4014,7 @@ def test_a_restart_longer_than_the_result_bound_still_asks_the_server(
         try:
             rt1.start(asyncio.get_event_loop())
             await rt1.apply_actions(by_slug([cfg]))
-            tracker = rt1._actions["count"].tracker
+            tracker = inside(rt1)._actions["count"].tracker
             _on_executor(
                 rt1,
                 lambda: tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_SUCCEEDED))),
@@ -4034,8 +4036,8 @@ def test_a_restart_longer_than_the_result_bound_still_asks_the_server(
         try:
             rt2.start(asyncio.get_event_loop())
             await rt2.apply_actions(by_slug([cfg]))
-            tracker = rt2._actions["count"].tracker
-            goal = rt2._reconciling["job-1"]
+            tracker = inside(rt2)._actions["count"].tracker
+            goal = inside(rt2)._reconciling["job-1"]
             restored = tracker.terminal_seen_at(goal_id)
             if repeat_status:
                 _on_executor(
@@ -4065,7 +4067,7 @@ def test_a_restart_longer_than_the_result_bound_still_asks_the_server(
 
             def match_and_ask():
                 service = _FakeResultService(tracker)
-                rt2._check_reconciled_goals(asked_at)
+                inside(rt2)._check_reconciled_goals(asked_at)
                 return service
 
             service = _on_executor(rt2, match_and_ask)
@@ -4126,12 +4128,12 @@ def test_a_restarted_bridge_that_asked_and_heard_nothing_settles_job_lost_at_the
             rt.start(asyncio.get_event_loop())
             rt.set_connected(True)
             await rt.apply_actions(by_slug([cfg]))
-            tracker = rt._actions["count"].tracker
+            tracker = inside(rt)._actions["count"].tracker
             first = int(time.monotonic()) + _INJECTED_CLOCK_AHEAD_S
 
             def match_and_ask():
                 service = _FakeResultService(tracker)
-                rt._check_reconciled_goals(first)
+                inside(rt)._check_reconciled_goals(first)
                 return service
 
             service = _on_executor(rt, match_and_ask)
@@ -4155,7 +4157,7 @@ def test_a_restarted_bridge_that_asked_and_heard_nothing_settles_job_lost_at_the
                 update,
                 rt.jobs.updates.try_get(),
                 [goal_id for goal_id, _ in service.requests],
-                rt._reconciling,
+                inside(rt)._reconciling,
             )
         finally:
             rt.stop()
@@ -4202,7 +4204,7 @@ def test_restarted_terminal_goal_accepts_a_result_after_its_original_deadline():
         try:
             rt.start(asyncio.get_event_loop())
             await rt.apply_actions(by_slug([cfg]))
-            observed = rt._reconciling["job-1"].attached_at
+            observed = inside(rt)._reconciling["job-1"].attached_at
             _check_both_at(rt, observed + ros_runtime.TERMINAL_RESULT_WAIT_S + 1)
             future = SimpleNamespace(
                 result=lambda: SimpleNamespace(
@@ -4210,7 +4212,9 @@ def test_restarted_terminal_goal_accepts_a_result_after_its_original_deadline():
                     result=Fibonacci.Result(),
                 )
             )
-            _on_executor(rt, lambda: rt._on_reconciled_goal_result("job-1", "count", future))
+            _on_executor(
+                rt, lambda: inside(rt)._on_reconciled_goal_result("job-1", "count", future)
+            )
             _check_both_at(rt, observed + ros_runtime.TERMINAL_RESULT_WAIT_S + 2)
             update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
             return update, rt.jobs.updates.try_get()
@@ -4243,13 +4247,13 @@ def test_a_restarted_bridge_whose_result_service_never_matches_settles_at_the_di
             rt.set_connected(True)
             await rt.apply_actions(by_slug([cfg]))
             assert rt.jobs.state_of("job-1") == "running"
-            tracker = rt._actions["count"].tracker
+            tracker = inside(rt)._actions["count"].tracker
             _on_executor(
                 rt,
                 lambda: tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_SUCCEEDED))),
             )
             observed = tracker.terminal_seen_at(goal_id)
-            deadline = rt._reconciling["job-1"].deadline
+            deadline = inside(rt)._reconciling["job-1"].deadline
             _check_both_at(rt, observed + ros_runtime.TERMINAL_RESULT_WAIT_S)
             at_wait = rt.jobs.state_of("job-1")
             _check_both_at(rt, deadline - 0.001)
@@ -4262,7 +4266,8 @@ def test_a_restarted_bridge_whose_result_service_never_matches_settles_at_the_di
             )
             _check_both_at(rt, deadline + 1)
             await asyncio.sleep(0.1)
-            return at_wait, before_deadline, update, rt.jobs.updates.try_get(), rt._reconciling
+            reconciling = inside(rt)._reconciling
+            return at_wait, before_deadline, update, rt.jobs.updates.try_get(), reconciling
         finally:
             rt.stop()
 
@@ -4303,16 +4308,16 @@ def test_a_goal_that_ends_after_a_restart_before_its_result_service_matches_stil
             rt.start(asyncio.get_event_loop())
             rt.set_connected(True)
             await rt.apply_actions(by_slug([cfg]))
-            tracker = rt._actions["count"].tracker
-            goal = rt._reconciling["job-1"]
+            tracker = inside(rt)._actions["count"].tracker
+            goal = inside(rt)._reconciling["job-1"]
 
             def active_then_ended():
                 tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_EXECUTING)))
-                rt._check_reconciled_goals(time.monotonic())
+                inside(rt)._check_reconciled_goals(time.monotonic())
                 disarmed = goal.deadline
                 tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_SUCCEEDED)))
                 ended_at = time.monotonic()
-                rt._check_reconciled_goals(ended_at)
+                inside(rt)._check_reconciled_goals(ended_at)
                 return disarmed, ended_at
 
             disarmed, ended_at = _on_executor(rt, active_then_ended)
@@ -4363,7 +4368,7 @@ def test_a_bridge_restart_reattaches_to_a_still_active_persisted_goal(request):
             rt1.start(asyncio.get_event_loop())
             rt1.set_connected(True)
             await rt1.apply_actions(by_slug([_action_cfg("count")]))
-            wait_until(lambda: rt1._actions["count"].client.server_is_ready())
+            wait_until(lambda: inside(rt1)._actions["count"].client.server_is_ready())
             await rt1.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
             first = await asyncio.wait_for(rt1.jobs.updates.get(), timeout=5.0)
             assert first.state == "running"
@@ -4413,7 +4418,7 @@ class _RecordedLog(logging.Handler):
 @pytest.fixture
 def reattached_lines():
     """The bridge's one log line per re-attached goal
-    (`RosRuntime._end_reconciling`), as `reattached_lines(job_id)`: a list of
+    (`_end_reconciling`), as `reattached_lines(job_id)`: a list of
     `_ReattachedLine`, without the timings. Recorded by a handler on the
     module logger at INFO, as `test_a_non_matching_job_id_and_an_idle_slug_
     are_logged_distinguishably` does: `caplog` does not see this logger here."""
@@ -4459,7 +4464,7 @@ async def _crash_mid_goal(state_dir, name, *, slug="count", job_id="job-1", orde
         rt.start(asyncio.get_event_loop())
         rt.set_connected(True)
         await rt.apply_actions(by_slug([_action_cfg(slug)]))
-        wait_until(lambda: rt._actions[slug].client.server_is_ready())
+        wait_until(lambda: inside(rt)._actions[slug].client.server_is_ready())
         await rt.invoke(job_id, slug, {"order": order}, patience_ms=15000)
         first = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
         assert first.state == "running"
@@ -4529,7 +4534,7 @@ def test_a_persisted_job_whose_slug_the_config_no_longer_has_is_lost_config_chan
                 await rt2.apply_actions(by_slug([_action_cfg("other")]))
                 updates = await drain_until_terminal(rt2, timeout=5.0)
                 rt2.jobs.mark_delivered(updates[-1])
-                path = rt2._goal_mapping_path
+                path = inside(rt2)._goal_mapping_path
                 wait_until(lambda: "job-1" not in load_mapping(path), timeout=3.0)
                 slug_free = rt2.jobs.running_job_id("count") is None
             finally:
@@ -4556,8 +4561,8 @@ def test_a_persisted_goal_whose_server_is_gone_after_a_restart_ends_action_serve
     liveness debounce, both shrunk here) and then ends
     `lost`/`action_server_lost`; a result arriving after that is
     ignored."""
-    monkeypatch.setattr(ros_runtime, "ACTION_SERVER_DISCOVERY_GRACE_S", 0.5)
-    monkeypatch.setattr(ros_runtime, "ACTION_SERVER_LIVENESS_DEBOUNCE_S", 0.5)
+    monkeypatch.setattr(where("ACTION_SERVER_DISCOVERY_GRACE_S"), 0.5)
+    monkeypatch.setattr(where("ACTION_SERVER_LIVENESS_DEBOUNCE_S"), 0.5)
 
     async def body():
         state_dir = pathlib.Path(tempfile.mkdtemp())
@@ -4610,7 +4615,7 @@ def test_a_bridge_restart_fetches_the_result_of_a_goal_that_ended_while_down(
             rt1.start(asyncio.get_event_loop())
             rt1.set_connected(True)
             await rt1.apply_actions(by_slug([_action_cfg("count")]))
-            wait_until(lambda: rt1._actions["count"].client.server_is_ready())
+            wait_until(lambda: inside(rt1)._actions["count"].client.server_is_ready())
             await rt1.invoke("job-1", "count", {"order": 3}, patience_ms=15000)
             first = await asyncio.wait_for(rt1.jobs.updates.get(), timeout=5.0)
             assert first.state == "running"
@@ -4656,10 +4661,10 @@ def test_the_persisted_entry_outlives_the_terminal_update_until_it_is_delivered(
         stop_server = _start_fibonacci_server(steps=2, step_delay=0.02)
         try:
             await rt.apply_actions(by_slug([_action_cfg("count")]))
-            wait_until(lambda: rt._actions["count"].client.server_is_ready())
+            wait_until(lambda: inside(rt)._actions["count"].client.server_is_ready())
             await rt.invoke("job-1", "count", {"order": 3}, patience_ms=15000)
             updates = await drain_until_terminal(rt, timeout=10.0)
-            path = rt._goal_mapping_path
+            path = inside(rt)._goal_mapping_path
             before_delivery = load_mapping(path)
             rt.jobs.mark_delivered(updates[-1])
             wait_until(lambda: "job-1" not in load_mapping(path), timeout=3.0)
@@ -4699,7 +4704,7 @@ def test_a_restart_between_the_end_and_its_delivery_reports_the_outcome_again(do
             rt1.start(asyncio.get_event_loop())
             rt1.set_connected(True)
             await rt1.apply_actions(by_slug([_action_cfg("count")]))
-            wait_until(lambda: rt1._actions["count"].client.server_is_ready())
+            wait_until(lambda: inside(rt1)._actions["count"].client.server_is_ready())
             await rt1.invoke("job-1", "count", {"order": 3}, patience_ms=15000)
             first_run = await drain_until_terminal(rt1, timeout=10.0)
             assert first_run[-1].state == "succeeded"
@@ -4753,7 +4758,7 @@ def test_a_lost_result_answer_is_asked_again(monkeypatch, reattached_lines):
                 rt1.start(asyncio.get_event_loop())
                 rt1.set_connected(True)
                 await rt1.apply_actions(by_slug([_action_cfg("count")]))
-                wait_until(lambda: rt1._actions["count"].client.server_is_ready())
+                wait_until(lambda: inside(rt1)._actions["count"].client.server_is_ready())
                 await rt1.invoke("job-1", "count", {"order": 3}, patience_ms=15000)
                 first_run = await drain_until_terminal(rt1, timeout=10.0)
                 assert first_run[-1].state == "succeeded"
@@ -4806,7 +4811,7 @@ def test_a_reattached_job_settled_elsewhere_and_delivered_before_the_next_check_
     async def body(rt):
         now = time.monotonic()
         rt.jobs.start("job-1", "count", "action")
-        rt._reconciling["job-1"] = ros_runtime._ReconciledGoal(
+        inside(rt)._reconciling["job-1"] = ros_runtime._ReconciledGoal(
             slug="count",
             goal_id="goal-1",
             attached_at=now,
@@ -4814,7 +4819,7 @@ def test_a_reattached_job_settled_elsewhere_and_delivered_before_the_next_check_
         )
         _on_executor(
             rt,
-            lambda: rt._emit_job(
+            lambda: inside(rt)._emit_job(
                 "job-1",
                 "count",
                 "lost",
@@ -4823,8 +4828,8 @@ def test_a_reattached_job_settled_elsewhere_and_delivered_before_the_next_check_
         )
         update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
         rt.jobs.mark_delivered(update)
-        _on_executor(rt, rt._check_reconciled_goals)
-        return update, dict(rt._reconciling)
+        _on_executor(rt, inside(rt)._check_reconciled_goals)
+        return update, dict(inside(rt)._reconciling)
 
     update, reconciling = run(body)
     assert (update.state, update.error[0]) == ("lost", "action_server_lost")
@@ -4856,7 +4861,7 @@ def test_a_bridge_restart_with_the_mapping_removed_lets_the_goal_appear_external
             rt1.start(asyncio.get_event_loop())
             rt1.set_connected(True)
             await rt1.apply_actions(by_slug([_action_cfg("count")]))
-            wait_until(lambda: rt1._actions["count"].client.server_is_ready())
+            wait_until(lambda: inside(rt1)._actions["count"].client.server_is_ready())
             await rt1.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
             first = await asyncio.wait_for(rt1.jobs.updates.get(), timeout=5.0)
             assert first.state == "running"
@@ -4904,7 +4909,7 @@ def test_a_bridge_restart_against_a_server_that_no_longer_knows_the_goal_is_lost
             rt1.start(asyncio.get_event_loop())
             rt1.set_connected(True)
             await rt1.apply_actions(by_slug([_action_cfg("count")]))
-            wait_until(lambda: rt1._actions["count"].client.server_is_ready())
+            wait_until(lambda: inside(rt1)._actions["count"].client.server_is_ready())
             await rt1.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
             first = await asyncio.wait_for(rt1.jobs.updates.get(), timeout=5.0)
             assert first.state == "running"
@@ -4972,7 +4977,7 @@ def test_job_query_answers_a_terminal_undelivered_job_with_its_result_and_error(
         stop_server = _start_fibonacci_server(steps=2, step_delay=0.02)
         try:
             await rt.apply_actions(by_slug([_action_cfg("count")]))
-            wait_until(lambda: rt._actions["count"].client.server_is_ready())
+            wait_until(lambda: inside(rt)._actions["count"].client.server_is_ready())
             await rt.invoke("job-1", "count", {"order": 3}, patience_ms=15000)
             await drain_until_terminal(rt, timeout=10.0)  # queued, never delivered
             return await rt.job_query(["job-1"])
@@ -4991,7 +4996,7 @@ def test_job_query_answers_a_failed_undelivered_job_with_its_error():
         stop_server = _start_fibonacci_server(accept=False)
         try:
             await rt.apply_actions(by_slug([_action_cfg("count")]))
-            wait_until(lambda: rt._actions["count"].client.server_is_ready())
+            wait_until(lambda: inside(rt)._actions["count"].client.server_is_ready())
             await rt.invoke("job-1", "count", {"order": 3}, patience_ms=15000)
             await drain_until_terminal(rt, timeout=10.0)
             return await rt.job_query(["job-1"])
@@ -5009,16 +5014,16 @@ def test_job_query_nulls_feedback_in_low_bandwidth_mode_but_keeps_progress():
 
     async def body(rt):
         await rt.apply_actions(by_slug([_action_cfg("count")]))
-        entry = rt._actions["count"]
+        entry = inside(rt)._actions["count"]
         goal_id = "11111111-1111-4111-8111-111111111111"
         rt.jobs.start("job-1", "count", "action")
-        rt._job_goal_ids["job-1"] = goal_id
+        inside(rt)._job_goal_ids["job-1"] = goal_id
         entry.tracker.register_own_goal(goal_id, "job-1")
         entry.tracker._status[goal_id] = GoalStatus.STATUS_EXECUTING
         entry.tracker._feedback[goal_id] = _fake_feedback(waypoint=3, progress=0.75)
-        rt._lb_active = True
+        inside(rt)._lb_active = True
         low_bandwidth = await rt.job_query(["job-1"])
-        rt._lb_active = False
+        inside(rt)._lb_active = False
         normal = await rt.job_query(["job-1"])
         return low_bandwidth, normal
 
@@ -5082,7 +5087,7 @@ def test_applying_a_service_creates_a_client_and_reports_no_errors():
     async def body(rt):
         errors = await rt.apply_services(by_slug([_service_cfg("do_it")]))
         assert errors == []
-        assert "do_it" in rt._services
+        assert "do_it" in inside(rt)._services
 
     run(body)
 
@@ -5122,7 +5127,7 @@ def test_removing_a_service_slug_destroys_its_client():
     async def body(rt):
         await rt.apply_services(by_slug([_service_cfg("do_it")]))
         await rt.apply_services(by_slug([]))
-        assert "do_it" not in rt._services
+        assert "do_it" not in inside(rt)._services
 
     run(body)
 
@@ -5258,8 +5263,8 @@ def _record_settled_at(rt):
     each job. Called before the tick is armed: the timer takes the wrapped
     callback."""
     settled = _Settled()
-    emit = rt._emit_job
-    check = rt._check_watchdogs
+    emit = inside(rt)._emit_job
+    check = inside(rt)._check_watchdogs
     # `current` only while a tick runs; `last` is the start of the latest.
     ticks = {"current": None, "previous": None, "last": None}
 
@@ -5277,8 +5282,8 @@ def _record_settled_at(rt):
             settled.previous[job_id] = ticks["previous"] if ticks["current"] is not None else None
         return emit(job_id, slug, state, **kwargs)
 
-    rt._emit_job = recording
-    rt._check_watchdogs = checking
+    inside(rt)._emit_job = recording
+    inside(rt)._check_watchdogs = checking
     return settled
 
 
@@ -5321,18 +5326,18 @@ def test_the_watchdog_tick_exists_only_while_a_service_call_is_due():
     once nothing is due."""
 
     async def body(rt):
-        idle = rt._watchdog_timer
+        idle = inside(rt)._watchdog_timer
         settled = _record_settled_at(rt)
         stop_server = _start_trigger_server(delay=3.0)
         try:
             await rt.apply_services(by_slug([_service_cfg("do_it")]))
             await rt.invoke("job-1", "do_it", {}, patience_ms=100)
-            due = rt._watchdog_timer is not None
-            deadline = rt._service_deadlines["job-1"][1]
+            due = inside(rt)._watchdog_timer is not None
+            deadline = inside(rt)._service_deadlines["job-1"][1]
             await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)  # running
             update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
             await asyncio.sleep(0.1)
-            return idle, due, update, (settled, deadline), rt._watchdog_timer
+            return idle, due, update, (settled, deadline), inside(rt)._watchdog_timer
         finally:
             stop_server()
 
@@ -5350,16 +5355,16 @@ def _record_goal_armed(rt, job_id):
     is. Read on the loop after `invoke` returns, both can already be gone: a
     tick past the patience has settled the job by then."""
     armed = {}
-    arm = rt._arm_watchdog
+    arm = inside(rt)._arm_watchdog
 
     def recording():
         arm()
-        entry = rt._goal_deadlines.get(job_id)
+        entry = inside(rt)._goal_deadlines.get(job_id)
         if entry is not None and "deadline" not in armed:
-            armed["due"] = rt._watchdog_timer is not None
+            armed["due"] = inside(rt)._watchdog_timer is not None
             armed["deadline"] = entry[1]
 
-    rt._arm_watchdog = recording
+    inside(rt)._arm_watchdog = recording
     return armed
 
 
@@ -5368,7 +5373,7 @@ def _record_goal_armed(rt, job_id):
 @pytest.mark.parametrize("loop_lag_s", [0.0, 0.25])
 def test_the_watchdog_tick_exists_only_while_a_goal_waits_for_acceptance(loop_lag_s):
     async def body(rt):
-        idle = rt._watchdog_timer
+        idle = inside(rt)._watchdog_timer
         settled = _record_settled_at(rt)
         armed = _record_goal_armed(rt, "job-1")
         await rt.apply_actions(by_slug([_action_cfg("count")]))
@@ -5379,7 +5384,7 @@ def test_the_watchdog_tick_exists_only_while_a_goal_waits_for_acceptance(loop_la
         update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
         rt.jobs.mark_delivered(update)
         await asyncio.sleep(0.1)
-        return idle, due, update, (settled, deadline), rt._watchdog_timer
+        return idle, due, update, (settled, deadline), inside(rt)._watchdog_timer
 
     idle, due, update, (settled, deadline), after = run(body)
     assert idle is None
@@ -5393,31 +5398,31 @@ def test_the_watchdog_tick_exists_only_while_a_terminal_result_is_awaited(monkey
     """A goal seen terminal whose result never comes: the tick exists while
     the job runs, the job ends `job_lost` within one tick of
     `TERMINAL_RESULT_WAIT_S` (shrunk here), and the tick goes."""
-    monkeypatch.setattr(ros_runtime, "TERMINAL_RESULT_WAIT_S", 0.3)
+    monkeypatch.setattr(where("TERMINAL_RESULT_WAIT_S"), 0.3)
 
     async def body(rt):
-        idle = rt._watchdog_timer
+        idle = inside(rt)._watchdog_timer
         settled = _record_settled_at(rt)
         await rt.apply_actions(by_slug([_action_cfg("count")]))
-        tracker = rt._actions["count"].tracker
+        tracker = inside(rt)._actions["count"].tracker
         goal_id = "33333333-3333-4333-8333-333333333333"
 
         def start_and_see_terminal():
             # On the executor, as the invoke and the status callback run.
             rt.jobs.start("job-1", "count", "action")
-            rt._job_goal_ids["job-1"] = goal_id
+            inside(rt)._job_goal_ids["job-1"] = goal_id
             tracker.register_own_goal(goal_id, "job-1")
             tracker._on_status(_status_array((goal_id, GoalStatus.STATUS_SUCCEEDED)))
-            rt._arm_watchdog()
+            inside(rt)._arm_watchdog()
             return tracker.terminal_seen_at(goal_id)
 
-        observed = rt._enqueue(start_and_see_terminal).result(timeout=5.0)
-        due = rt._watchdog_timer is not None
+        observed = inside(rt)._enqueue(start_and_see_terminal).result(timeout=5.0)
+        due = inside(rt)._watchdog_timer is not None
         update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
         rt.jobs.mark_delivered(update)
         await asyncio.sleep(0.1)
-        deadline = observed + ros_runtime.TERMINAL_RESULT_WAIT_S
-        return idle, due, update, (settled, deadline), rt._watchdog_timer
+        deadline = observed + home("TERMINAL_RESULT_WAIT_S").TERMINAL_RESULT_WAIT_S
+        return idle, due, update, (settled, deadline), inside(rt)._watchdog_timer
 
     idle, due, update, (settled, deadline), after = run(body)
     assert idle is None
@@ -5431,27 +5436,27 @@ def test_the_watchdog_tick_exists_only_while_an_action_server_is_watched(monkeyp
     """An accepted goal whose server vanishes: the tick exists while the
     goal is active, the job ends `action_server_lost` within one tick of the
     debounce (shrunk here) running out, and the tick goes."""
-    monkeypatch.setattr(ros_runtime, "ACTION_SERVER_LIVENESS_DEBOUNCE_S", 0.5)
+    monkeypatch.setattr(where("ACTION_SERVER_LIVENESS_DEBOUNCE_S"), 0.5)
 
     async def body(rt):
-        idle = rt._watchdog_timer
+        idle = inside(rt)._watchdog_timer
         settled = _record_settled_at(rt)
         expired_at = []
-        settle = rt._settle_action_server_lost
+        settle = inside(rt)._settle_action_server_lost
 
         def recording(slug, entry, goal_ids):
             expired_at.append(entry.liveness_since + ros_runtime.ACTION_SERVER_LIVENESS_DEBOUNCE_S)
             return settle(slug, entry, goal_ids)
 
-        rt._settle_action_server_lost = recording
+        inside(rt)._settle_action_server_lost = recording
         stop_server = _start_fibonacci_server(steps=60, step_delay=0.05, action_name=_VANISHING)
         try:
             await rt.apply_actions(by_slug([_action_cfg("count", ros_name=_VANISHING)]))
             await rt.invoke("job-1", "count", {"order": 5}, patience_ms=15000)
             first = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
             assert first.state == "running"
-            wait_until(lambda: rt._actions["count"].liveness_confirmed_ready, timeout=15.0)
-            due = rt._watchdog_timer is not None
+            wait_until(lambda: inside(rt)._actions["count"].liveness_confirmed_ready, timeout=15.0)
+            due = inside(rt)._watchdog_timer is not None
         except BaseException:
             stop_server()
             raise
@@ -5459,7 +5464,7 @@ def test_the_watchdog_tick_exists_only_while_an_action_server_is_watched(monkeyp
         updates = await drain_until_terminal(rt, timeout=10.0)
         rt.jobs.mark_delivered(updates[-1])
         await asyncio.sleep(0.1)
-        return idle, due, updates[-1], (settled, expired_at[0]), rt._watchdog_timer
+        return idle, due, updates[-1], (settled, expired_at[0]), inside(rt)._watchdog_timer
 
     idle, due, update, (settled, deadline), after = run(body)
     assert idle is None
@@ -5480,8 +5485,8 @@ def test_the_watchdog_tick_exists_only_while_a_reconciled_goal_is_awaited(monkey
     this process, and on a loaded machine its executor started a tick 20 to
     22 ms after the one before, past the 15 ms a timed check allows, whatever
     the tick did (fleetless/fleetless#1124, lyrical under a CPU hog)."""
-    monkeypatch.setattr(ros_runtime, "ACTION_SERVER_DISCOVERY_GRACE_S", 0.3)
-    monkeypatch.setattr(ros_runtime, "ACTION_SERVER_LIVENESS_DEBOUNCE_S", 0.3)
+    monkeypatch.setattr(where("ACTION_SERVER_DISCOVERY_GRACE_S"), 0.3)
+    monkeypatch.setattr(where("ACTION_SERVER_LIVENESS_DEBOUNCE_S"), 0.3)
 
     async def body():
         state_dir = pathlib.Path(tempfile.mkdtemp())
@@ -5499,16 +5504,19 @@ def test_the_watchdog_tick_exists_only_while_a_reconciled_goal_is_awaited(monkey
             rt2.start(asyncio.get_event_loop())
             rt2.set_connected(True)
             await rt2.apply_actions(by_slug([_action_cfg("count")]))
-            deadline = rt2._reconciling["job-1"].deadline
-            due = rt2._watchdog_timer is not None
+            seam = inside(rt2)
+            deadline = seam._reconciling["job-1"].deadline
+            due = seam._watchdog_timer is not None
             # On the executor, which alone creates and destroys the timer.
-            period_ns = rt2._enqueue(
-                lambda: None if rt2._watchdog_timer is None else rt2._watchdog_timer.timer_period_ns
+            period_ns = seam._enqueue(
+                lambda: (
+                    None if seam._watchdog_timer is None else seam._watchdog_timer.timer_period_ns
+                )
             ).result(timeout=5.0)
             updates = await drain_until_terminal(rt2, timeout=10.0)
             rt2.jobs.mark_delivered(updates[-1])
             await asyncio.sleep(0.1)
-            return due, period_ns, updates[-1], (settled, deadline), rt2._watchdog_timer
+            return due, period_ns, updates[-1], (settled, deadline), seam._watchdog_timer
         finally:
             rt2.stop()
 
@@ -5543,7 +5551,7 @@ def test_a_slug_freed_by_service_timeout_accepts_a_new_invoke():
         try:
             # DDS discovery of the brand-new server is real, uncontrolled
             # latency — same reasoning as the action-side equivalent test.
-            wait_until(lambda: rt._services["do_it"].client.service_is_ready())
+            wait_until(lambda: inside(rt)._services["do_it"].client.service_is_ready())
             await rt.invoke("job-2", "do_it", {}, patience_ms=15000)
             return await drain_until_terminal(rt)
         finally:
@@ -5599,10 +5607,11 @@ def test_removing_a_services_slug_after_it_times_out_does_not_double_settle():
         stop_server = _start_trigger_server(delay=5.0)
         try:
             await rt.apply_services(by_slug([_service_cfg("do_it")]))
-            await rt.invoke("job-1", "do_it", {}, patience_ms=50)
-            await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)  # running, sanity
+            with no_gc():  # a full collection outlasts the 50 ms patience (see `no_gc`)
+                await rt.invoke("job-1", "do_it", {}, patience_ms=50)
+                await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)  # running, sanity
 
-            await rt.apply_services(by_slug([]))  # orphans the call before its patience expires
+                await rt.apply_services(by_slug([]))  # orphans the call before its patience expires
             settled = await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0)
             assert settled.state == "lost"  # sanity
             assert settled.error[0] == "config_changed"  # sanity
@@ -5736,7 +5745,7 @@ def test_applying_a_publisher_creates_a_handle_and_reports_no_errors():
     async def body(rt):
         errors = await rt.apply_publishers(by_slug([_publisher_cfg("drive")]))
         assert errors == []
-        assert "drive" in rt._publishers
+        assert "drive" in inside(rt)._publishers
 
     run(body)
 
@@ -5838,7 +5847,7 @@ def test_a_placeholder_free_shared_failsafe_is_accepted_and_is_what_actually_fir
         )
         received, _, stop_sub = _start_independent_subscriber("/chatter", StringMsg)
         try:
-            wait_until(lambda: rt._failsafe.subscription_count("say") > 0)
+            wait_until(lambda: inside(rt)._failsafe.subscription_count("say") > 0)
             await rt.publish("say", {"text": "go"})
             wait_until(lambda: any(msg.data == "stop" for msg in received), timeout=5.0)
         finally:
@@ -5896,7 +5905,7 @@ def test_a_publish_template_may_reference_a_shared_message():
         )
         received, _, stop_sub = _start_independent_subscriber("/cmd_vel", Twist)
         try:
-            wait_until(lambda: rt._failsafe.subscription_count("drive") > 0)
+            wait_until(lambda: inside(rt)._failsafe.subscription_count("drive") > 0)
             await rt.publish("drive", {"speed": 2.5, "turn": 0.0})
             wait_until(lambda: len(received) > 0)
         finally:
@@ -5928,7 +5937,7 @@ def test_removing_a_publisher_slug_destroys_its_handle():
     async def body(rt):
         await rt.apply_publishers(by_slug([_publisher_cfg("drive")]))
         await rt.apply_publishers(by_slug([]))
-        assert "drive" not in rt._publishers
+        assert "drive" not in inside(rt)._publishers
 
     run(body)
 
@@ -5936,11 +5945,11 @@ def test_removing_a_publisher_slug_destroys_its_handle():
 def test_retargeting_a_publishers_topic_replaces_the_writer():
     async def body(rt):
         await rt.apply_publishers(by_slug([_publisher_cfg("x", topic="/cmd_vel")]))
-        wait_until(lambda: rt._node.count_publishers("/cmd_vel") == 1)
+        wait_until(lambda: inside(rt)._node.count_publishers("/cmd_vel") == 1)
         await rt.apply_publishers(by_slug([_publisher_cfg("x", topic="/cmd_vel2")]))
-        wait_until(lambda: rt._node.count_publishers("/cmd_vel2") == 1)
-        wait_until(lambda: rt._node.count_publishers("/cmd_vel") == 0)
-        return rt._publishers["x"].topic
+        wait_until(lambda: inside(rt)._node.count_publishers("/cmd_vel2") == 1)
+        wait_until(lambda: inside(rt)._node.count_publishers("/cmd_vel") == 0)
+        return inside(rt)._publishers["x"].topic
 
     assert run(body) == "/cmd_vel2"
 
@@ -6160,7 +6169,7 @@ def test_publish_sends_a_real_message_an_independent_subscriber_observes():
 
         received, _, stop_sub = _start_independent_subscriber("/cmd_vel", Twist)
         try:
-            wait_until(lambda: rt._failsafe.subscription_count("drive") > 0)
+            wait_until(lambda: inside(rt)._failsafe.subscription_count("drive") > 0)
             await rt.publish("drive", {"speed": 1.5, "turn": -0.3})
             wait_until(lambda: len(received) > 0)
         finally:
@@ -6176,9 +6185,9 @@ def test_publish_sends_a_real_message_an_independent_subscriber_observes():
 def test_publish_marks_the_publisher_active_for_the_failsafe_timer():
     async def body(rt):
         await rt.apply_publishers(by_slug([_publisher_cfg("drive")]))
-        assert rt._publishers["drive"].last_activity_at is None
+        assert inside(rt)._publishers["drive"].last_activity_at is None
         await rt.publish("drive", {"speed": 1.0})
-        return rt._publishers["drive"].last_activity_at
+        return inside(rt)._publishers["drive"].last_activity_at
 
     last_activity_at = run(body)
     assert last_activity_at is not None
@@ -6227,7 +6236,7 @@ def test_the_bridge_itself_publishes_the_failsafe_after_silence():
         # topic.
         received, _, stop_sub = _start_independent_subscriber("/cmd_vel", Twist)
         try:
-            wait_until(lambda: rt._failsafe.subscription_count("drive") > 0)
+            wait_until(lambda: inside(rt)._failsafe.subscription_count("drive") > 0)
             await rt.publish("drive", {"speed": 1.5, "turn": -0.3})
             # The client stops publishing — by going quiet, which is all the
             # bridge can ever observe; it does not know or care whether that
@@ -6249,7 +6258,7 @@ def test_the_failsafe_fires_exactly_once_per_silence_not_repeatedly():
         await rt.apply_publishers(by_slug([_publisher_cfg("drive", timeout_ms=50)]))
         received, _, stop_sub = _start_independent_subscriber("/cmd_vel", Twist)
         try:
-            wait_until(lambda: rt._failsafe.subscription_count("drive") > 0)
+            wait_until(lambda: inside(rt)._failsafe.subscription_count("drive") > 0)
             await rt.publish("drive", {"speed": 1.0})
             wait_until(lambda: len(received) >= 2, timeout=DELIVERY_TIMEOUT_S)
             # Several more timeout periods of continued silence — a second
@@ -6269,7 +6278,7 @@ def test_the_failsafe_re_arms_on_the_next_publish():
         await rt.apply_publishers(by_slug([_publisher_cfg("drive", timeout_ms=50)]))
         received, _, stop_sub = _start_independent_subscriber("/cmd_vel", Twist)
         try:
-            wait_until(lambda: rt._failsafe.subscription_count("drive") > 0)
+            wait_until(lambda: inside(rt)._failsafe.subscription_count("drive") > 0)
             await rt.publish("drive", {"speed": 1.0})
             wait_until(
                 lambda: len(received) >= 2, timeout=DELIVERY_TIMEOUT_S
@@ -6383,7 +6392,7 @@ def test_a_removed_armed_publisher_is_destroyed_once_its_failsafe_is_acknowledge
             await rt.apply_publishers(by_slug([]))
             # Within the bound, and the graph's word on it after that.
             wait_until(
-                lambda: rt._node.count_publishers("/cmd_vel") == 0,
+                lambda: inside(rt)._node.count_publishers("/cmd_vel") == 0,
                 timeout=PARTING_FAILSAFE_ACK_TIMEOUT_S + 1.0,
             )
             # Retirement means the RTPS reader *acknowledged* the sample, not
@@ -6425,14 +6434,14 @@ def test_a_retiring_publisher_nobody_acknowledges_is_destroyed_at_its_bound():
 
     async def body(rt):
         await rt.apply_publishers(by_slug([_publisher_cfg("drive", timeout_ms=10_000)]))
-        wait_until(lambda: rt._node.count_publishers("/cmd_vel") == 1)
+        wait_until(lambda: inside(rt)._node.count_publishers("/cmd_vel") == 1)
         await rt.publish("drive", {"speed": 1.0})
         removed_at = time.monotonic()
         await rt.apply_publishers(by_slug([]))
         await asyncio.sleep(PARTING_FAILSAFE_ACK_TIMEOUT_S / 2)
-        still_retiring = rt._node.count_publishers("/cmd_vel")
+        still_retiring = inside(rt)._node.count_publishers("/cmd_vel")
         wait_until(
-            lambda: rt._node.count_publishers("/cmd_vel") == 0,
+            lambda: inside(rt)._node.count_publishers("/cmd_vel") == 0,
             timeout=PARTING_FAILSAFE_ACK_TIMEOUT_S + 1.0,
         )
         wait_until(lambda: any("was not acknowledged" in r.getMessage() for r in handler.records))
@@ -6455,14 +6464,14 @@ def test_a_publisher_whose_watchdog_already_fired_still_retires():
 
     async def body(rt):
         await rt.apply_publishers(by_slug([_publisher_cfg("drive", timeout_ms=50)]))
-        wait_until(lambda: rt._node.count_publishers("/cmd_vel") == 1)
+        wait_until(lambda: inside(rt)._node.count_publishers("/cmd_vel") == 1)
         await rt.publish("drive", {"speed": 1.0})
-        wait_until(lambda: rt._failsafe._owed.get("drive") is False)  # the watchdog fired
+        wait_until(lambda: inside(rt)._failsafe._owed.get("drive") is False)  # the watchdog fired
         await rt.apply_publishers(by_slug([]))
         await asyncio.sleep(0.5)
-        retiring = rt._node.count_publishers("/cmd_vel")
+        retiring = inside(rt)._node.count_publishers("/cmd_vel")
         wait_until(
-            lambda: rt._node.count_publishers("/cmd_vel") == 0,
+            lambda: inside(rt)._node.count_publishers("/cmd_vel") == 0,
             timeout=PARTING_FAILSAFE_ACK_TIMEOUT_S + 1.0,
         )
         return retiring
@@ -6500,7 +6509,11 @@ def test_a_driven_publisher_can_change_its_type_on_the_same_topic():
                 )
             )
             wait_until(lambda: len(received) >= 2, timeout=DELIVERY_TIMEOUT_S)
-            type_now = rt._publishers["drive"].type_name if "drive" in rt._publishers else None
+            type_now = (
+                inside(rt)._publishers["drive"].type_name
+                if "drive" in inside(rt)._publishers
+                else None
+            )
         finally:
             witness.stop()
         return errors, received, type_now
@@ -6520,7 +6533,7 @@ def test_removing_a_never_used_publisher_stays_silent():
         await rt.apply_publishers(by_slug([_publisher_cfg("drive", timeout_ms=50)]))
         received, _, stop_sub = _start_independent_subscriber("/cmd_vel", Twist)
         try:
-            wait_until(lambda: rt._failsafe.subscription_count("drive") > 0)
+            wait_until(lambda: inside(rt)._failsafe.subscription_count("drive") > 0)
             await rt.apply_publishers(by_slug([]))  # removed without ever being published to
             await asyncio.sleep(0.2)
         finally:
@@ -6560,7 +6573,8 @@ def test_retargeting_an_armed_publisher_fires_the_failsafe_on_the_old_topic():
             await rt.apply_publishers(
                 by_slug([_publisher_cfg("drive", topic="/cmd_vel2", timeout_ms=50)])
             )
-            assert rt._publishers["drive"].last_activity_at is None  # the new topic starts dormant
+            # the new topic starts dormant
+            assert inside(rt)._publishers["drive"].last_activity_at is None
             # Polled, not a fixed sleep: the same class of flake
             # test_a_removed_armed_publisher_is_destroyed_once_its_failsafe_is_acknowledged
             # already documents ("loses the race often enough to go red
@@ -6692,7 +6706,7 @@ def test_applying_a_camera_creates_a_subscription_and_reports_no_errors():
     async def body(rt):
         errors = await rt.apply_cameras(by_slug([_camera_cfg("front")]))
         assert errors == []
-        assert "front" in rt._cameras
+        assert "front" in inside(rt)._cameras
 
     run(body)
 
@@ -6722,7 +6736,7 @@ def test_removing_a_camera_slug_destroys_its_subscription():
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("front")]))
         await rt.apply_cameras(by_slug([]))
-        assert "front" not in rt._cameras
+        assert "front" not in inside(rt)._cameras
 
     run(body)
 
@@ -6730,10 +6744,10 @@ def test_removing_a_camera_slug_destroys_its_subscription():
 def test_retargeting_a_camera_slugs_topic_replaces_the_subscription():
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("x", topic="/image_raw")]))
-        first_adapter = rt._cameras["x"].adapter
+        first_adapter = inside(rt)._cameras["x"].adapter
         await rt.apply_cameras(by_slug([_camera_cfg("x", topic="/image_raw_2")]))
-        second_adapter = rt._cameras["x"].adapter
-        return first_adapter, second_adapter, rt._cameras["x"].source.topic
+        second_adapter = inside(rt)._cameras["x"].adapter
+        return first_adapter, second_adapter, inside(rt)._cameras["x"].source.topic
 
     first, second, topic = run(body)
     assert first is not second
@@ -6743,9 +6757,9 @@ def test_retargeting_a_camera_slugs_topic_replaces_the_subscription():
 def test_an_unchanged_camera_keeps_the_same_subscription_object():
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("x")]))
-        before = rt._cameras["x"].adapter
+        before = inside(rt)._cameras["x"].adapter
         await rt.apply_cameras(by_slug([_camera_cfg("x")]))  # same slug, same shape
-        after = rt._cameras["x"].adapter
+        after = inside(rt)._cameras["x"].adapter
         return before, after
 
     before, after = run(body)
@@ -6755,9 +6769,9 @@ def test_an_unchanged_camera_keeps_the_same_subscription_object():
 def test_reapplying_a_camera_updates_its_resolution_without_resubscribing():
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("x", width=64, height=48)]))
-        adapter_before = rt._cameras["x"].adapter
+        adapter_before = inside(rt)._cameras["x"].adapter
         await rt.apply_cameras(by_slug([_camera_cfg("x", width=320, height=240)]))
-        entry = rt._cameras["x"]
+        entry = inside(rt)._cameras["x"]
         return adapter_before, entry
 
     adapter_before, entry = run(body)
@@ -6780,12 +6794,12 @@ def test_a_stale_adapters_late_frame_does_not_refresh_a_newer_entry():
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("x", topic="/image_raw")]))
-        stale_entry = rt._cameras["x"]
+        stale_entry = inside(rt)._cameras["x"]
 
         # Retarget "x" -> a genuinely different entry, the same shape any
         # source or credentials change produces in _apply_cameras.
         await rt.apply_cameras(by_slug([_camera_cfg("x", topic="/image_raw_2")]))
-        current_entry = rt._cameras["x"]
+        current_entry = inside(rt)._cameras["x"]
         assert current_entry is not stale_entry  # sanity: the retarget really happened
 
         # The stale adapter's own thread calling back in late, exactly as
@@ -6793,7 +6807,7 @@ def test_a_stale_adapters_late_frame_does_not_refresh_a_newer_entry():
         # up) — simulated directly rather than waiting out a real orphaned
         # thread, which is the whole point of a unit test.
         fake_frame = np.zeros((4, 6, 3), dtype=np.uint8)
-        rt._on_source_frame("x", stale_entry, fake_frame, 123456789)
+        inside(rt)._on_source_frame("x", stale_entry, fake_frame, 123456789)
 
         return current_entry, stale_entry
 
@@ -6807,11 +6821,11 @@ def test_a_stale_adapters_late_frame_does_not_refresh_a_newer_entry():
 def test_a_stale_adapters_late_error_does_not_overwrite_a_newer_entry():
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("x", topic="/image_raw")]))
-        stale_entry = rt._cameras["x"]
+        stale_entry = inside(rt)._cameras["x"]
         await rt.apply_cameras(by_slug([_camera_cfg("x", topic="/image_raw_2")]))
-        current_entry = rt._cameras["x"]
+        current_entry = inside(rt)._cameras["x"]
 
-        rt._on_source_error("x", stale_entry, "source_auth_failed", "stale")
+        inside(rt)._on_source_error("x", stale_entry, "source_auth_failed", "stale")
 
         return current_entry, stale_entry
 
@@ -6830,8 +6844,10 @@ def test_a_background_source_error_is_reported_with_nobody_watching():
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("front")]))
-        entry = rt._cameras["front"]
-        rt._on_source_error("front", entry, "source_auth_failed", "camera rejected the password")
+        entry = inside(rt)._cameras["front"]
+        inside(rt)._on_source_error(
+            "front", entry, "source_auth_failed", "camera rejected the password"
+        )
         return await _drain_camera_states(rt)
 
     states = run(body)
@@ -6881,7 +6897,7 @@ def test_a_real_config_apply_reports_a_source_failure_with_nobody_watching_end_t
             by_slug([cfg])
         )  # config apply itself succeeds — the connect happens in the background
         assert errors == []
-        assert "front" in rt._cameras
+        assert "front" in inside(rt)._cameras
         state = await _await_camera_state(rt)
         # Retire this camera's real, still-reconnecting adapter before
         # this test's own teardown — see _stop_camera_and_join's docstring
@@ -6910,12 +6926,12 @@ def test_a_recovered_source_is_reported_unsolicited():
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=8, height=6)]))
-        entry = rt._cameras["front"]
-        rt._on_source_error("front", entry, "source_unreachable", "no route to host")
+        entry = inside(rt)._cameras["front"]
+        inside(rt)._on_source_error("front", entry, "source_unreachable", "no route to host")
         await _drain_camera_states(rt)  # the failure report; not what this test is about
 
         fake_frame = np.zeros((6, 8, 3), dtype=np.uint8)
-        rt._on_source_frame("front", entry, fake_frame, 123456789)
+        inside(rt)._on_source_frame("front", entry, fake_frame, 123456789)
         return await _drain_camera_states(rt), entry.last_source_error
 
     states, last_source_error = run(body)
@@ -6941,11 +6957,11 @@ def test_a_recovered_source_via_the_raw_path_is_reported_unsolicited():
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=8, height=6)]))
-        entry = rt._cameras["front"]
-        rt._on_source_error("front", entry, "source_unreachable", "no route to host")
+        entry = inside(rt)._cameras["front"]
+        inside(rt)._on_source_error("front", entry, "source_unreachable", "no route to host")
         await _drain_camera_states(rt)  # the failure report; not what this test is about
 
-        rt._clear_source_error("front", entry, 123456789)
+        inside(rt)._clear_source_error("front", entry, 123456789)
         return await _drain_camera_states(rt), entry.last_source_error
 
     states, last_source_error = run(body)
@@ -6964,9 +6980,9 @@ def test_a_good_frame_with_no_prior_error_reports_nothing_unsolicited():
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=8, height=6)]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         fake_frame = np.zeros((6, 8, 3), dtype=np.uint8)
-        rt._on_source_frame("front", entry, fake_frame, 123456789)
+        inside(rt)._on_source_frame("front", entry, fake_frame, 123456789)
         return await _drain_camera_states(rt)
 
     assert run(body) == []
@@ -7013,8 +7029,8 @@ def test_a_recovery_survives_a_credential_fix_that_rebuilds_the_entry():
 
     async def body(rt):
         await rt.apply_cameras(by_slug([mjpeg_cfg("wrongpass")]))
-        broken_entry = rt._cameras["cam"]
-        rt._on_source_error(
+        broken_entry = inside(rt)._cameras["cam"]
+        inside(rt)._on_source_error(
             "cam", broken_entry, "source_auth_failed", "camera rejected the password"
         )
         await _drain_camera_states(rt)  # the failure report; not what this test is about
@@ -7029,12 +7045,12 @@ def test_a_recovery_survives_a_credential_fix_that_rebuilds_the_entry():
         # only _apply_cameras's own bookkeeping is under test here.
         with mock.patch("fleetless_bridge.camera_sources.MjpegSourceAdapter", _InertCameraAdapter):
             await _retarget_cameras_and_join(rt, by_slug([mjpeg_cfg("rightpass")]))
-        fixed_entry = rt._cameras["cam"]
+        fixed_entry = inside(rt)._cameras["cam"]
         assert fixed_entry is not broken_entry  # sanity: the entry really was rebuilt
         await _drain_camera_states(rt)  # config-change side effects, if any; not this test either
 
         fake_frame = np.zeros((240, 320, 3), dtype=np.uint8)
-        rt._on_source_frame("cam", fixed_entry, fake_frame, 123456789)
+        inside(rt)._on_source_frame("cam", fixed_entry, fake_frame, 123456789)
         result = await _drain_camera_states(rt)
         await _stop_camera_and_join(rt, "cam")  # and this one, before rclpy tears down
         return result
@@ -7070,8 +7086,8 @@ def test_a_source_kind_change_does_not_restate_the_old_kinds_error():
             snapshot_interval_seconds=1,
         )
         await rt.apply_cameras(by_slug([mjpeg_cfg]))
-        broken_entry = rt._cameras["cam"]
-        rt._on_source_error(
+        broken_entry = inside(rt)._cameras["cam"]
+        inside(rt)._on_source_error(
             "cam", broken_entry, "source_auth_failed", "camera rejected the password"
         )
         await _drain_camera_states(rt)  # the failure report; not what this test is about
@@ -7086,7 +7102,7 @@ def test_a_source_kind_change_does_not_restate_the_old_kinds_error():
         # run inside _apply_cameras itself -- see
         # _retarget_cameras_and_join's own docstring.
         await _retarget_cameras_and_join(rt, by_slug([_camera_cfg("cam", topic="/image_raw")]))
-        ros_entry = rt._cameras["cam"]
+        ros_entry = inside(rt)._cameras["cam"]
         assert ros_entry is not broken_entry  # sanity: the entry really was rebuilt
         await _drain_camera_states(rt)  # config-change side effects, if any; not this test either
 
@@ -7119,8 +7135,10 @@ def test_a_reused_slug_does_not_inherit_a_stale_recovery():
             snapshot_interval_seconds=1,
         )
         await rt.apply_cameras(by_slug([cfg]))
-        entry = rt._cameras["cam"]
-        rt._on_source_error("cam", entry, "source_auth_failed", "camera rejected the password")
+        entry = inside(rt)._cameras["cam"]
+        inside(rt)._on_source_error(
+            "cam", entry, "source_auth_failed", "camera rejected the password"
+        )
         await _drain_camera_states(rt)  # the failure report; not what this test is about
 
         # Removes "cam" entirely and joins the resulting stop thread for
@@ -7131,16 +7149,16 @@ def test_a_reused_slug_does_not_inherit_a_stale_recovery():
         # behaviour this test is checking survives to the reused slug
         # below correctly *not* carrying it forward).
         await _retarget_cameras_and_join(rt, {})  # "cam" removed entirely, not retargeted
-        assert "cam" not in rt._cameras
+        assert "cam" not in inside(rt)._cameras
         await _drain_camera_states(rt)
 
         # An unrelated new camera reusing the same slug.
         await rt.apply_cameras(by_slug([_camera_cfg("cam")]))
-        new_entry = rt._cameras["cam"]
+        new_entry = inside(rt)._cameras["cam"]
         await _drain_camera_states(rt)  # its own first-config-apply side effects, if any
 
         fake_frame = np.zeros((48, 64, 3), dtype=np.uint8)
-        rt._on_source_frame("cam", new_entry, fake_frame, 123456789)
+        inside(rt)._on_source_frame("cam", new_entry, fake_frame, 123456789)
         return await _drain_camera_states(rt)
 
     assert run(body) == []
@@ -7171,8 +7189,10 @@ def test_report_current_camera_health_reports_a_known_error():
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("cam")]))
-        entry = rt._cameras["cam"]
-        rt._on_source_error("cam", entry, "source_auth_failed", "camera rejected the password")
+        entry = inside(rt)._cameras["cam"]
+        inside(rt)._on_source_error(
+            "cam", entry, "source_auth_failed", "camera rejected the password"
+        )
         await _drain_camera_states(rt)  # the transition report itself; not this test
 
         await rt.report_current_camera_health()
@@ -7189,9 +7209,9 @@ def test_report_current_camera_health_reports_a_known_error():
 def test_report_current_camera_health_reports_a_confirmed_ok():
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=8, height=6)]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         fake_frame = np.zeros((6, 8, 3), dtype=np.uint8)
-        rt._on_source_frame("front", entry, fake_frame, 123456789)
+        inside(rt)._on_source_frame("front", entry, fake_frame, 123456789)
         await _drain_camera_states(rt)  # the ordinary first-frame side effects, if any
 
         await rt.report_current_camera_health()
@@ -7231,12 +7251,14 @@ def test_report_current_camera_health_covers_every_configured_camera():
         broken_cfg = _camera_cfg("broken", topic="/broken_image_raw")
         await rt.apply_cameras(by_slug([healthy_cfg, broken_cfg]))
 
-        healthy_entry = rt._cameras["healthy"]
+        healthy_entry = inside(rt)._cameras["healthy"]
         fake_frame = np.zeros((48, 64, 3), dtype=np.uint8)
-        rt._on_source_frame("healthy", healthy_entry, fake_frame, 123456789)
+        inside(rt)._on_source_frame("healthy", healthy_entry, fake_frame, 123456789)
 
-        broken_entry = rt._cameras["broken"]
-        rt._on_source_error("broken", broken_entry, "source_unreachable", "no route to host")
+        broken_entry = inside(rt)._cameras["broken"]
+        inside(rt)._on_source_error(
+            "broken", broken_entry, "source_unreachable", "no route to host"
+        )
         await _drain_camera_states(rt)  # both transition reports; not this test
 
         await rt.report_current_camera_health()
@@ -7264,8 +7286,10 @@ def test_report_current_camera_health_dates_a_restated_error_to_when_it_first_ha
         # adapter does nothing on its own between frames, so the only
         # report in play is the one this test injects.
         await rt.apply_cameras(by_slug([_camera_cfg("cam")]))
-        entry = rt._cameras["cam"]
-        rt._on_source_error("cam", entry, "source_auth_failed", "camera rejected the password")
+        entry = inside(rt)._cameras["cam"]
+        inside(rt)._on_source_error(
+            "cam", entry, "source_auth_failed", "camera rejected the password"
+        )
         first_report = (await _drain_camera_states(rt))[0]
         original_observed_at_ms = first_report.observed_at_ms
 
@@ -7283,9 +7307,9 @@ def test_report_current_camera_health_dates_a_restated_error_to_when_it_first_ha
 def test_report_current_camera_health_dates_a_restated_ok_to_the_latest_frame():
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=8, height=6)]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         fake_frame = np.zeros((6, 8, 3), dtype=np.uint8)
-        rt._on_source_frame("front", entry, fake_frame, 1786400000000)
+        inside(rt)._on_source_frame("front", entry, fake_frame, 1786400000000)
 
         await rt.report_current_camera_health()
         return await _drain_camera_states(rt)
@@ -7324,7 +7348,7 @@ def test_destroying_a_camera_with_a_slow_stopping_adapter_does_not_block_the_exe
         # Injected directly — no real connect needed, this test is only
         # about _destroy_camera's own blocking behaviour on removal, not
         # about any adapter's connect logic.
-        rt._cameras["slow"] = _CameraEntry(
+        inside(rt)._cameras["slow"] = _CameraEntry(
             source=RosSource(topic="/whatever", type=IMAGE_TYPE),
             credentials=None,
             width=64,
@@ -7371,7 +7395,7 @@ def test_a_configured_camera_converts_and_stores_incoming_frames():
                 by_slug([_camera_cfg("front", width=32, height=24, snapshot_interval_seconds=1)])
             )
             await _pull_snapshot(rt)
-            frame = rt._cameras["front"].latest.get()
+            frame = inside(rt)._cameras["front"].latest.get()
             return frame.bgr.shape, frame.timestamp_ms
         finally:
             stop_pub()
@@ -7409,14 +7433,14 @@ def test_a_camera_throttles_incoming_frames_to_its_configured_fps():
                 )
             )
             await _pull_snapshot(rt)
-            first_timestamp = rt._cameras["front"].latest.get().timestamp_ms
+            first_timestamp = inside(rt)._cameras["front"].latest.get().timestamp_ms
             await asyncio.sleep(0.3)
             # Snapshot pacing cleared on purpose — see the docstring. Without
             # this the pull below is refused by the interval and never
             # reaches the fps throttle this test is about.
-            rt._cameras["front"].last_snapshot_at = None
+            inside(rt)._cameras["front"].last_snapshot_at = None
             await rt.next_snapshot(_UNLIMITED_BUDGET)  # due again; fps must still reject it
-            second_timestamp = rt._cameras["front"].latest.get().timestamp_ms
+            second_timestamp = inside(rt)._cameras["front"].latest.get().timestamp_ms
             return first_timestamp, second_timestamp
         finally:
             stop_pub()
@@ -7563,7 +7587,7 @@ def test_nothing_is_encoded_until_a_snapshot_is_asked_for():
         try:
             await rt.apply_cameras(by_slug([_camera_cfg("front", snapshot_interval_seconds=1)]))
             await asyncio.sleep(0.2)  # many intervals; a real frame exists by now
-            never_asked = rt._cameras["front"].last_snapshot_at
+            never_asked = inside(rt)._cameras["front"].last_snapshot_at
             wire = await _pull_snapshot(rt)
             return never_asked, wire
         finally:
@@ -7689,7 +7713,7 @@ def test_a_dropped_snapshot_still_paces_the_next_attempt():
             )
             await asyncio.sleep(0.15)
             assert await rt.next_snapshot(_UNLIMITED_BUDGET) is None
-            entry = rt._cameras["front"]
+            entry = inside(rt)._cameras["front"]
             return entry.last_snapshot_at is not None
         finally:
             stop_pub()
@@ -7958,7 +7982,7 @@ async def _stop_camera_and_join(rt, slug):
     ending, or removing it outright). Unlike `apply_cameras`'s own
     mid-session removal/retarget, which dispatches the stop on a
     throwaway thread and does not wait (by design, so a stuck reconnect
-    can never block the executor -- see `RosRuntime._destroy_camera`'s own
+    can never block the executor -- see `_destroy_camera`'s own
     docstring), several tests here give a camera a *real* network-backed
     source (MJPEG/RTSP against 192.0.2.1, deliberately never reachable)
     and then let the test end while it is still the current camera. Its
@@ -7982,7 +8006,7 @@ async def _stop_camera_and_join(rt, slug):
     be reused by something else within the same test — there, which
     dict entries survive matters, and only `_apply_cameras`'s own code is
     allowed to decide that."""
-    stop_thread = await rt._submit_async(lambda: rt._destroy_camera(slug))
+    stop_thread = await inside(rt)._submit_async(lambda: inside(rt)._destroy_camera(slug))
     if stop_thread is not None:
         stop_thread.join(timeout=5.0)
     await _drain_camera_states(rt)
@@ -8009,7 +8033,7 @@ async def _retarget_cameras_and_join(rt, cameras):
     bookkeeping production always has, and only adding a join for
     whichever stop thread(s) that produces."""
     stop_threads = []
-    original_destroy_camera = rt._destroy_camera
+    original_destroy_camera = inside(rt)._destroy_camera
 
     def capturing_destroy_camera(slug):
         stop_thread = original_destroy_camera(slug)
@@ -8017,11 +8041,11 @@ async def _retarget_cameras_and_join(rt, cameras):
             stop_threads.append(stop_thread)
         return stop_thread
 
-    rt._destroy_camera = capturing_destroy_camera
+    inside(rt)._destroy_camera = capturing_destroy_camera
     try:
         result = await rt.apply_cameras(cameras)
     finally:
-        rt._destroy_camera = original_destroy_camera
+        inside(rt)._destroy_camera = original_destroy_camera
     for stop_thread in stop_threads:
         stop_thread.join(timeout=5.0)
     return result
@@ -8058,9 +8082,9 @@ def test_an_unsolicited_camera_state_never_carries_a_request_id():
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=8, height=6)]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         fake_frame = np.zeros((6, 8, 3), dtype=np.uint8)
-        rt._on_source_frame("front", entry, fake_frame, 123456789)
+        inside(rt)._on_source_frame("front", entry, fake_frame, 123456789)
         await _drain_camera_states(rt)  # the ordinary first-frame side effects, if any
 
         await rt.report_current_camera_health()
@@ -8275,7 +8299,7 @@ def test_a_start_still_joining_when_the_session_ends_is_stopped_not_committed():
         await start
         return (
             finished_with_it,
-            list(rt._live_publishers),
+            list(inside(rt)._live_publishers),
             [pub.stop_calls for pub in _FakeLivePublisher.instances],
             _camera_states_of(await _drain_camera_states(rt)),
         )
@@ -8326,7 +8350,7 @@ def test_a_start_waiting_behind_a_stop_when_the_session_ends_starts_nothing():
         await asyncio.sleep(0.05)
         await rt.stop_all_live()
         await asyncio.gather(stop, start)
-        return len(_FakeLivePublisher.instances), list(rt._live_publishers)
+        return len(_FakeLivePublisher.instances), list(inside(rt)._live_publishers)
 
     count, live = run(body, live_publisher_factory=_fake_live_factory(stop_delay=0.3))
     assert count == 1
@@ -8349,9 +8373,9 @@ def test_a_start_cancelled_while_joining_stops_its_publisher():
         with pytest.raises(asyncio.CancelledError):
             await start
         return (
-            list(rt._live_publishers),
+            list(inside(rt)._live_publishers),
             [pub.stop_calls for pub in _FakeLivePublisher.instances],
-            dict(rt._live_starting),
+            dict(inside(rt)._live_starting),
         )
 
     live, stop_calls, starting = run(
@@ -8373,7 +8397,9 @@ def test_a_stop_cancelled_while_stopping_still_finishes_and_frees_the_slug():
         stop.cancel()
         with pytest.raises(asyncio.CancelledError):
             await stop
-        return list(rt._live_publishers), [pub.stop_calls for pub in _FakeLivePublisher.instances]
+        return list(inside(rt)._live_publishers), [
+            pub.stop_calls for pub in _FakeLivePublisher.instances
+        ]
 
     live, stop_calls = run(body, live_publisher_factory=_fake_live_factory(stop_delay=0.3))
     assert live == []
@@ -8394,7 +8420,7 @@ def test_a_publisher_that_fails_after_connecting_is_still_cleaned_up_and_reporte
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("front")]))
         await rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-1")
-        return await _drain_camera_states(rt), "front" in rt._live_publishers
+        return await _drain_camera_states(rt), "front" in inside(rt)._live_publishers
 
     states, still_tracked = run(
         body,
@@ -8436,7 +8462,7 @@ def test_an_unexpectedly_lost_live_publisher_is_removed_from_tracking():
         await _drain_camera_states(rt)
         pub = _FakeLivePublisher.instances[-1]
         pub.lose("room disconnected: SERVER_SHUTDOWN")
-        return "front" in rt._live_publishers
+        return "front" in inside(rt)._live_publishers
 
     still_tracked = run(body, live_publisher_factory=_fake_live_factory())
     assert still_tracked is False
@@ -8510,7 +8536,7 @@ def test_a_camera_start_arriving_mid_stop_waits_rather_than_racing():
             events.append("publisher-constructed")
             return _FakeLivePublisher(**kwargs)
 
-        rt._live_publisher_factory = factory
+        inside(rt)._live_publisher_factory = factory
         await rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-1")
         await _drain_camera_states(rt)
         events.clear()
@@ -8589,7 +8615,7 @@ def test_stop_destroys_subscriptions_and_joins_the_executor_thread():
         await rt.apply_actions(by_slug([_action_cfg("x")]))
         await rt.apply_services(by_slug([_service_cfg("x")]))
         await rt.apply_publishers(by_slug([_publisher_cfg("x")]))
-        thread = rt._thread
+        thread = inside(rt)._thread
         rt.stop()
         return thread
 
@@ -8939,7 +8965,7 @@ def test_urdf_availability_check_does_not_invent_true_from_a_publisher_alone():
             pub_node.create_publisher(
                 StringMsg, DEFAULT_URDF_TOPIC, _URDF_QOS
             )  # never published to
-            wait_until(lambda: rt._node.count_publishers(DEFAULT_URDF_TOPIC) > 0)
+            wait_until(lambda: inside(rt)._node.count_publishers(DEFAULT_URDF_TOPIC) > 0)
             await rt.check_urdf_availability_now()
             with pytest.raises(asyncio.TimeoutError):
                 await asyncio.wait_for(rt.assets.get(), timeout=0.5)
@@ -8957,16 +8983,16 @@ def test_urdf_availability_check_transitions_true_to_false_and_clears_the_cache(
         assert first.urdf is True
 
         pub_node.destroy_node()
-        wait_until(lambda: rt._node.count_publishers(DEFAULT_URDF_TOPIC) == 0)
+        wait_until(lambda: inside(rt)._node.count_publishers(DEFAULT_URDF_TOPIC) == 0)
         await rt.check_urdf_availability_now()
         second = await asyncio.wait_for(rt.assets.get(), timeout=5.0)
 
         # The cache a sync would read from is genuinely cleared, not just
         # the wire report — a request arriving in this window must not
         # silently serve stale bytes as if the robot still had them.
-        with rt._urdf_lock:
-            text = rt._latest_urdf_text
-            meshes = rt._latest_urdf_meshes
+        with inside(rt)._urdf_lock:
+            text = inside(rt)._latest_urdf_text
+            meshes = inside(rt)._latest_urdf_meshes
         return second, text, meshes
 
     second, text, meshes = run(body)
@@ -8988,7 +9014,7 @@ def test_urdf_availability_check_lets_identical_content_be_seen_again_after_a_ga
         assert first.urdf is True
 
         pub_node.destroy_node()
-        wait_until(lambda: rt._node.count_publishers(DEFAULT_URDF_TOPIC) == 0)
+        wait_until(lambda: inside(rt)._node.count_publishers(DEFAULT_URDF_TOPIC) == 0)
         await rt.check_urdf_availability_now()
         second = await asyncio.wait_for(rt.assets.get(), timeout=5.0)
         assert second.urdf is False
@@ -9400,9 +9426,8 @@ def test_a_mesh_far_over_the_old_ceiling_is_uploaded_and_states_its_size():
             await _publish_urdf_and_wait(rt)
             server, url, stop = _start_asset_upload_server(keep_body=False)
             try:
-                with mock.patch.object(
-                    RosRuntime,
-                    "_resolve_package_uri",
+                with mock.patch(
+                    where("_resolve_package_uri"),
                     return_value=mesh_file.name,
                 ):
                     await rt.sync_assets("sync-1", url, "upload-tok", (mesh_uri,))
@@ -9605,10 +9630,8 @@ def test_a_mesh_is_streamed_in_chunks_not_one_read():
             server, url, stop = _start_asset_upload_server()
             try:
                 with (
-                    mock.patch(
-                        "fleetless_bridge.ros_runtime.open", side_effect=spy_open, create=True
-                    ),
-                    mock.patch.object(RosRuntime, "_resolve_package_uri", return_value=mesh_path),
+                    mock.patch(where("open"), side_effect=spy_open, create=True),
+                    mock.patch(where("_resolve_package_uri"), return_value=mesh_path),
                 ):
                     await rt.sync_assets("sync-1", url, "upload-tok", (dae_uri,))
                     updates = await _drain_asset_progress_until(rt, {"finished"})
@@ -9725,10 +9748,10 @@ def test_a_connection_failure_is_not_retried_as_a_rate_limit():
     attempt, unchanged, rather than compounding a hung connection with a
     retry sleep on top of it."""
     with mock.patch(
-        "fleetless_bridge.ros_runtime.urllib.request.urlopen",
+        "urllib.request.urlopen",
         side_effect=urllib.error.URLError("connection refused"),
     ) as mocked:
-        result = RosRuntime._upload_asset_bytes(
+        result = home("_upload_asset_bytes")._upload_asset_bytes(
             "http://127.0.0.1:1/api/bridge/assets",
             "tok",
             "sync-1",
@@ -9753,7 +9776,7 @@ def test_upload_asset_bytes_sends_both_headers_and_a_cjk_name_now_succeeds():
     def body():
         server, url, stop = _start_asset_upload_server()
         try:
-            result = RosRuntime._upload_asset_bytes(
+            result = home("_upload_asset_bytes")._upload_asset_bytes(
                 url, "tok", "sync-1", "texture", name, "image/png", b"data"
             )
             return result, server.received
@@ -9792,7 +9815,7 @@ def test_upload_asset_bytes_sends_the_original_name_verbatim_when_it_is_latin1_s
     def body():
         server, url, stop = _start_asset_upload_server()
         try:
-            result = RosRuntime._upload_asset_bytes(
+            result = home("_upload_asset_bytes")._upload_asset_bytes(
                 url, "tok", "sync-1", "texture", name, "image/png", b"data"
             )
             return result, server.received
@@ -9815,10 +9838,10 @@ def test_upload_asset_bytes_unicode_error_guard_still_returns_false_not_raise():
     for a real one. If `quote` were ever bypassed, this is what stops a
     single bad name from taking the rest of the sync down with it."""
     with mock.patch(
-        "fleetless_bridge.ros_runtime.urllib.request.urlopen",
+        "urllib.request.urlopen",
         side_effect=UnicodeEncodeError("latin-1", "x", 0, 1, "ordinal not in range(256)"),
     ) as mocked:
-        result = RosRuntime._upload_asset_bytes(
+        result = home("_upload_asset_bytes")._upload_asset_bytes(
             "http://127.0.0.1:1/api/bridge/assets",
             "tok",
             "sync-1",
@@ -9850,9 +9873,7 @@ def _fake_share_dir_for(tmp_path):
             return tmp_path
         raise PackageNotFoundError(name)
 
-    return mock.patch(
-        "fleetless_bridge.ros_runtime.get_package_share_directory", side_effect=fake_get_share_dir
-    )
+    return mock.patch(where("get_package_share_directory"), side_effect=fake_get_share_dir)
 
 
 def _dae_with_init_from(*refs):
@@ -10431,9 +10452,7 @@ def test_run_asset_sync_refuses_a_dae_with_too_many_internal_references():
             try:
                 with (
                     _fake_share_dir_for(tmp_path),
-                    mock.patch(
-                        "fleetless_bridge.ros_runtime.DAE_MAX_INTERNAL_REFERENCES_PER_FILE", 3
-                    ),
+                    mock.patch(where("DAE_MAX_INTERNAL_REFERENCES_PER_FILE"), 3),
                 ):
                     await rt.sync_assets("sync-1", url, "upload-tok", (dae_uri,))
                     updates = await _drain_asset_progress_until(rt, {"finished"})
@@ -10500,12 +10519,8 @@ def test_run_asset_sync_caps_dae_references_across_the_whole_sync():
             try:
                 with (
                     _fake_share_dir_for(tmp_path),
-                    mock.patch(
-                        "fleetless_bridge.ros_runtime.DAE_MAX_INTERNAL_REFERENCES_PER_SYNC", 2
-                    ),
-                    mock.patch(
-                        "fleetless_bridge.ros_runtime.DAE_MAX_INTERNAL_REFERENCES_PER_FILE", 10
-                    ),
+                    mock.patch(where("DAE_MAX_INTERNAL_REFERENCES_PER_SYNC"), 2),
+                    mock.patch(where("DAE_MAX_INTERNAL_REFERENCES_PER_FILE"), 10),
                 ):
                     await rt.sync_assets(
                         "sync-1", url, "upload-tok", (dae_uri_1, dae_uri_2, dae_uri_3)
@@ -10569,7 +10584,7 @@ def test_run_asset_sync_caps_mesh_level_failures_across_the_whole_sync():
         await _publish_urdf_and_wait(rt)
         server, url, stop = _start_asset_upload_server()
         try:
-            with mock.patch("fleetless_bridge.ros_runtime.MESH_MAX_FAILED_PER_SYNC", 3):
+            with mock.patch(where("MESH_MAX_FAILED_PER_SYNC"), 3):
                 await rt.sync_assets("sync-1", url, "upload-tok", tuple(unresolvable_uris))
                 updates = await _drain_asset_progress_until(rt, {"finished"})
             return server.received, updates
@@ -10618,10 +10633,8 @@ def test_run_asset_sync_exception_guard_shares_the_mesh_failure_budget():
         server, url, stop = _start_asset_upload_server()
         try:
             with (
-                mock.patch("fleetless_bridge.ros_runtime.MESH_MAX_FAILED_PER_SYNC", 3),
-                mock.patch.object(
-                    RosRuntime, "_upload_mesh_file", side_effect=RuntimeError("boom")
-                ),
+                mock.patch(where("MESH_MAX_FAILED_PER_SYNC"), 3),
+                mock.patch(where("_upload_mesh_file"), side_effect=RuntimeError("boom")),
             ):
                 await rt.sync_assets(
                     "sync-1", url, "upload-tok", tuple(unresolvable_uris + resolvable_uris)
@@ -10698,12 +10711,8 @@ def test_dae_per_file_sentinels_share_the_sync_wide_reference_ceiling():
             try:
                 with (
                     _fake_share_dir_for(tmp_path),
-                    mock.patch(
-                        "fleetless_bridge.ros_runtime.DAE_MAX_INTERNAL_REFERENCES_PER_FILE", 3
-                    ),
-                    mock.patch(
-                        "fleetless_bridge.ros_runtime.DAE_MAX_INTERNAL_REFERENCES_PER_SYNC", 2
-                    ),
+                    mock.patch(where("DAE_MAX_INTERNAL_REFERENCES_PER_FILE"), 3),
+                    mock.patch(where("DAE_MAX_INTERNAL_REFERENCES_PER_SYNC"), 2),
                 ):
                     await rt.sync_assets("sync-1", url, "upload-tok", tuple(dae_uris))
                     updates = await _drain_asset_progress_until(rt, {"finished"})
@@ -10894,7 +10903,7 @@ def _traversal_uri_for(package_name, victim):
 
 def test_resolve_package_uri_rejects_a_traversal_that_escapes_the_share_directory():
     uri = _traversal_uri_for("ament_index_python", "/etc/passwd")
-    assert RosRuntime._resolve_package_uri(uri) is None
+    assert home("_resolve_package_uri")._resolve_package_uri(uri) is None
 
 
 def test_resolve_package_uri_rejects_a_traversal_that_lands_exactly_on_a_real_file():
@@ -10906,7 +10915,7 @@ def test_resolve_package_uri_rejects_a_traversal_that_lands_exactly_on_a_real_fi
     victim = "/etc/passwd"
     assert os.path.isfile(victim)  # sanity: the attack target is real
     uri = _traversal_uri_for("ament_index_python", victim)
-    assert RosRuntime._resolve_package_uri(uri) is None
+    assert home("_resolve_package_uri")._resolve_package_uri(uri) is None
 
 
 def test_a_traversal_uri_fails_the_same_way_as_an_unresolvable_package():
@@ -10914,10 +10923,12 @@ def test_a_traversal_uri_fails_the_same_way_as_an_unresolvable_package():
     attacker they found something — both must return exactly `None`, the
     same as any other unresolvable URI, with nothing on the wire to tell
     them apart."""
-    traversal = RosRuntime._resolve_package_uri(
+    traversal = home("_resolve_package_uri")._resolve_package_uri(
         _traversal_uri_for("ament_index_python", "/etc/passwd")
     )
-    typo = RosRuntime._resolve_package_uri("package://this_package_does_not_exist_xyz/foo.stl")
+    typo = home("_resolve_package_uri")._resolve_package_uri(
+        "package://this_package_does_not_exist_xyz/foo.stl"
+    )
     assert traversal is None
     assert typo is None
 
@@ -10947,10 +10958,12 @@ def test_resolve_package_uri_accepts_a_colcon_symlink_install(tmp_path):
     """
     share = _symlink_install_layout(tmp_path)
     with mock.patch(
-        "fleetless_bridge.ros_runtime.get_package_share_directory",
+        where("get_package_share_directory"),
         return_value=str(share),
     ):
-        resolved = RosRuntime._resolve_package_uri("package://demo_pkg/urdf/meshes/part.stl")
+        resolved = home("_resolve_package_uri")._resolve_package_uri(
+            "package://demo_pkg/urdf/meshes/part.stl"
+        )
     assert resolved is not None, "a symlink-installed mesh must resolve"
     assert os.path.isfile(resolved)
     assert open(resolved, "rb").read().startswith(b"solid part")  # noqa: SIM115
@@ -10967,10 +10980,10 @@ def test_a_symlink_install_layout_still_refuses_a_traversal(tmp_path):
     depth = str(share).count("/")
     uri = "package://demo_pkg/{}{}".format("../" * depth, str(victim).lstrip("/"))
     with mock.patch(
-        "fleetless_bridge.ros_runtime.get_package_share_directory",
+        where("get_package_share_directory"),
         return_value=str(share),
     ):
-        assert RosRuntime._resolve_package_uri(uri) is None
+        assert home("_resolve_package_uri")._resolve_package_uri(uri) is None
     assert victim.is_file()  # sanity: the target really exists, so containment is what rejected it
 
 
@@ -10980,10 +10993,13 @@ def test_an_absolute_path_cannot_replace_the_share_directory(tmp_path):
     result cannot start with `base`."""
     share = _symlink_install_layout(tmp_path)
     with mock.patch(
-        "fleetless_bridge.ros_runtime.get_package_share_directory",
+        where("get_package_share_directory"),
         return_value=str(share),
     ):
-        assert RosRuntime._resolve_package_uri("package://demo_pkg//etc/passwd") is None
+        assert (
+            home("_resolve_package_uri")._resolve_package_uri("package://demo_pkg//etc/passwd")
+            is None
+        )
 
 
 def test_sync_assets_never_reads_or_uploads_a_traversal_target():
@@ -11135,9 +11151,7 @@ def test_an_unexpected_exception_mid_sync_still_reports_a_terminal_frame():
         await _publish_urdf_and_wait(rt)
         server, url, stop = _start_asset_upload_server()
         try:
-            with mock.patch.object(
-                RosRuntime, "_upload_mesh_file", side_effect=RuntimeError("boom")
-            ):
+            with mock.patch(where("_upload_mesh_file"), side_effect=RuntimeError("boom")):
                 await rt.sync_assets("sync-1", url, "upload-tok", (_RESOLVABLE_MESH_URI,))
                 updates = await _drain_asset_progress_until(rt, {"finished", "refused_busy"})
             return server.received, updates
@@ -11166,9 +11180,7 @@ def test_an_exception_before_any_item_is_attempted_still_reports_every_item_fail
         await _publish_urdf_and_wait(rt)
         server, url, stop = _start_asset_upload_server()  # noqa: RUF059
         try:
-            with mock.patch.object(
-                RosRuntime, "_upload_asset_bytes", side_effect=RuntimeError("boom")
-            ):
+            with mock.patch(where("_upload_asset_bytes"), side_effect=RuntimeError("boom")):
                 await rt.sync_assets("sync-1", url, "upload-tok", (_RESOLVABLE_MESH_URI,))
                 return await _drain_asset_progress_until(rt, {"finished", "refused_busy"})
         finally:
@@ -11194,9 +11206,7 @@ def test_a_sync_that_raised_still_frees_the_slot_for_the_next_one():
         await _publish_urdf_and_wait(rt)
         server, url, stop = _start_asset_upload_server()  # noqa: RUF059
         try:
-            with mock.patch.object(
-                RosRuntime, "_upload_mesh_file", side_effect=RuntimeError("boom")
-            ):
+            with mock.patch(where("_upload_mesh_file"), side_effect=RuntimeError("boom")):
                 await rt.sync_assets("sync-a", url, "upload-tok", (_RESOLVABLE_MESH_URI,))
                 await _drain_asset_progress_until(rt, {"finished", "refused_busy"})
             await rt.sync_assets("sync-b", url, "upload-tok", ())
@@ -11287,25 +11297,23 @@ def test_a_dae_over_the_scan_cap_is_uploaded_without_being_read():
         dae_file.write(b"x" * 200)
         dae_file.flush()
 
-        with mock.patch.object(  # noqa: SIM117
-            RosRuntime, "_file_size_or_none", return_value=DAE_SCAN_MAX_BYTES + 1
+        with mock.patch(  # noqa: SIM117
+            where("_file_size_or_none"), return_value=DAE_SCAN_MAX_BYTES + 1
         ):
-            with mock.patch.object(
-                RosRuntime,
-                "_extract_dae_texture_references",
+            with mock.patch(
+                where("_extract_dae_texture_references"),
                 side_effect=AssertionError("a .dae over the scan cap must not be read"),
             ) as extract_mock:
-                with mock.patch.object(
-                    RosRuntime, "_upload_mesh_file", return_value=UploadResult(True)
+                with mock.patch(
+                    where("_upload_mesh_file"), return_value=UploadResult(True)
                 ) as upload_mock:
 
                     async def body(rt):
                         await _publish_urdf_and_wait(rt)
                         server, url, stop = _start_asset_upload_server()  # noqa: RUF059
                         try:
-                            with mock.patch.object(
-                                RosRuntime,
-                                "_resolve_package_uri",
+                            with mock.patch(
+                                where("_resolve_package_uri"),
                                 return_value=dae_file.name,
                             ):
                                 await rt.sync_assets("sync-1", url, "upload-tok", (dae_uri,))
@@ -11356,21 +11364,18 @@ def test_a_dae_just_under_the_scan_cap_is_still_scanned():
         dae_file.write(b"x" * 200)
         dae_file.flush()
 
-        with mock.patch.object(RosRuntime, "_file_size_or_none", return_value=DAE_SCAN_MAX_BYTES):  # noqa: SIM117
-            with mock.patch.object(
-                RosRuntime, "_extract_dae_texture_references", return_value=[]
+        with mock.patch(where("_file_size_or_none"), return_value=DAE_SCAN_MAX_BYTES):  # noqa: SIM117
+            with mock.patch(
+                where("_extract_dae_texture_references"), return_value=[]
             ) as extract_mock:
-                with mock.patch.object(
-                    RosRuntime, "_upload_mesh_file", return_value=UploadResult(True)
-                ):
+                with mock.patch(where("_upload_mesh_file"), return_value=UploadResult(True)):
 
                     async def body(rt):
                         await _publish_urdf_and_wait(rt)
                         server, url, stop = _start_asset_upload_server()  # noqa: RUF059
                         try:
-                            with mock.patch.object(
-                                RosRuntime,
-                                "_resolve_package_uri",
+                            with mock.patch(
+                                where("_resolve_package_uri"),
                                 return_value=dae_file.name,
                             ):
                                 await rt.sync_assets("sync-1", url, "upload-tok", (dae_uri,))

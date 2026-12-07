@@ -29,6 +29,7 @@ from helpers import by_slug
 from fleetless_bridge import camera
 from fleetless_bridge.live import CameraTrack, LivePublisher
 from fleetless_bridge.ros_runtime import RosRuntime
+from fleetless_bridge.runtime_seams import inside
 from test_live import _FakeConnection, _FakeSender, _FakeSignal, _FakeTrack, _quality
 from test_ros_runtime import (
     _camera_cfg,
@@ -90,7 +91,7 @@ def test_idle_camera_converts_nothing_while_frames_arrive(monkeypatch):
         # holds a real, unconverted message. Without this, a publisher
         # that silently never connected could pass the count assertion
         # below for the wrong reason.
-        return rt._cameras["front"].raw.take()
+        return inside(rt)._cameras["front"].raw.take()
 
     raw = run(body)
     assert raw is not None  # frames really did arrive
@@ -140,7 +141,7 @@ def test_live_start_switches_to_eager_conversion(monkeypatch):
             assert calls == []  # idle so far — same claim the test above makes
 
             await rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-1")
-            wait_until(lambda: "front" in rt._live_publishers)
+            wait_until(lambda: "front" in inside(rt)._live_publishers)
 
             wait_until(lambda: len(calls) >= 3, timeout=2.0)
         finally:
@@ -249,7 +250,7 @@ async def _eventually(condition, timeout=2.0):
 async def _executor_caught_up(rt):
     """Returns once everything queued on the executor thread before this call
     has run -- the queue is first in, first out."""
-    await rt._submit_async(lambda: None)
+    await inside(rt)._submit_async(lambda: None)
 
 
 def test_a_live_start_publishes_the_raw_message_already_held(monkeypatch):
@@ -262,7 +263,7 @@ def test_a_live_start_publishes_the_raw_message_already_held(monkeypatch):
     async def body(rt):
         calls = _counting_to_bgr(monkeypatch)
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=16, height=12, fps=50)]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         entry.raw.set(_image_msg((10, 20, 30)), 1_000)
         assert entry.latest.get() is None
 
@@ -292,10 +293,10 @@ def test_a_live_start_leaves_a_raw_message_older_than_latest_unconverted(monkeyp
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=16, height=12, fps=50)]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         newer = np.zeros((12, 16, 3), dtype=np.uint8)
         newer[:, :] = (1, 2, 3)
-        rt._on_source_frame("front", entry, newer, 2_000)
+        inside(rt)._on_source_frame("front", entry, newer, 2_000)
         entry.raw.set(_image_msg((200, 200, 200)), 1_000)
         calls = _counting_to_bgr(monkeypatch)
 
@@ -330,7 +331,7 @@ def test_a_raw_message_that_cannot_be_converted_does_not_fail_the_start():
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=16, height=12, fps=50)]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         entry.raw.set(_image_msg((10, 20, 30), encoding="not-an-encoding"), 1_000)
         await _drain_camera_states(rt)
 
@@ -373,11 +374,11 @@ def test_an_unexpected_conversion_failure_at_a_start_is_logged_and_not_raised(mo
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=16, height=12)]))
-        rt._cameras["front"].raw.set(_image_msg((10, 20, 30)), 1_000)
+        inside(rt)._cameras["front"].raw.set(_image_msg((10, 20, 30)), 1_000)
         monkeypatch.setattr(camera, "to_bgr", explode)
         await rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-1")
         await _executor_caught_up(rt)
-        return "front" in rt._live_publishers
+        return "front" in inside(rt)._live_publishers
 
     handler = _Capture()
     watched = logging.getLogger("fleetless_bridge.ros_runtime")
@@ -397,7 +398,7 @@ def test_convert_newest_raw_frame_converts_on_request_and_only_what_is_newer(mon
     async def body(rt):
         calls = _counting_to_bgr(monkeypatch)
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=16, height=12)]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
 
         entry.raw.set(_image_msg((10, 20, 30)), 1_000)
         rt.convert_newest_raw_frame("front").result(timeout=5.0)
@@ -425,7 +426,7 @@ def test_a_held_message_converted_late_does_not_cost_the_cameras_next_message():
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=16, height=12, fps=10)]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         following = np.zeros((12, 16, 3), dtype=np.uint8)
 
         entry.raw.set(_image_msg((10, 20, 30)), 1_000)  # arrives now
@@ -433,7 +434,9 @@ def test_a_held_message_converted_late_does_not_cost_the_cameras_next_message():
         rt.convert_newest_raw_frame("front").result(timeout=5.0)
         first = entry.latest.get().timestamp_ms
         await asyncio.sleep(0.04)  # 110 ms after the held message arrived
-        await rt._submit_async(lambda: rt._on_source_frame("front", entry, following, 1_110))
+        await inside(rt)._submit_async(
+            lambda: inside(rt)._on_source_frame("front", entry, following, 1_110)
+        )
         return first, entry.latest.get().timestamp_ms
 
     first, then = run(body)
@@ -448,12 +451,14 @@ def test_the_frame_limit_still_holds_right_after_a_held_message():
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=16, height=12, fps=2)]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         following = np.zeros((12, 16, 3), dtype=np.uint8)
 
         entry.raw.set(_image_msg((10, 20, 30)), 1_000)
         rt.convert_newest_raw_frame("front").result(timeout=5.0)
-        await rt._submit_async(lambda: rt._on_source_frame("front", entry, following, 1_005))
+        await inside(rt)._submit_async(
+            lambda: inside(rt)._on_source_frame("front", entry, following, 1_005)
+        )
         return entry.latest.get().timestamp_ms
 
     assert run(body) == 1_000
@@ -475,7 +480,7 @@ def test_convert_newest_raw_frame_before_the_runtime_has_started_is_a_no_op():
     try:
         future = rt.convert_newest_raw_frame("front")
         assert future.result(timeout=1.0) is None
-        assert len(rt._work_queue) == 0
+        assert len(inside(rt)._work_queue) == 0
     finally:
         rt.stop()  # never started; must not raise
 
@@ -489,7 +494,7 @@ def test_convert_newest_raw_frame_after_the_runtime_has_stopped_is_a_no_op():
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=16, height=12)]))
-        rt._cameras["front"].raw.set(_image_msg((10, 20, 30)), 1_000)
+        inside(rt)._cameras["front"].raw.set(_image_msg((10, 20, 30)), 1_000)
         held["rt"] = rt
 
     run(body)
@@ -502,11 +507,11 @@ def test_convert_newest_raw_frame_after_the_runtime_has_stopped_is_a_no_op():
             _DestroyedGuard.triggered += 1
             raise RuntimeError("the guard condition of a destroyed node")
 
-    rt._guard = _DestroyedGuard()
+    inside(rt)._guard = _DestroyedGuard()
     future = rt.convert_newest_raw_frame("front")
     assert future.result(timeout=1.0) is None
     assert _DestroyedGuard.triggered == 0
-    assert len(rt._work_queue) == 0
+    assert len(inside(rt)._work_queue) == 0
 
 
 def test_a_held_message_with_no_arrival_time_counts_as_arriving_when_it_is_converted():
@@ -518,13 +523,15 @@ def test_a_held_message_with_no_arrival_time_counts_as_arriving_when_it_is_conve
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=16, height=12, fps=2)]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         following = np.zeros((12, 16, 3), dtype=np.uint8)
 
         with entry.raw._lock:
             entry.raw._frame = camera.RawFrame(msg=_image_msg((10, 20, 30)), timestamp_ms=1_000)
         rt.convert_newest_raw_frame("front").result(timeout=5.0)
-        await rt._submit_async(lambda: rt._on_source_frame("front", entry, following, 1_005))
+        await inside(rt)._submit_async(
+            lambda: inside(rt)._on_source_frame("front", entry, following, 1_005)
+        )
         return entry.latest.get().timestamp_ms
 
     assert run(body) == 1_000
@@ -561,7 +568,7 @@ def test_a_paused_publisher_leaves_the_cameras_messages_raw(monkeypatch):
 
             signals[0].fire("on_quality_update", _quality(*_NOBODY))
             await _executor_caught_up(rt)  # a message already in its callback finishes
-            entry = rt._cameras["front"]
+            entry = inside(rt)._cameras["front"]
             entry.raw.take()
             at_pause = len(calls)
             await asyncio.sleep(0.3)  # some nine messages at 30 Hz
@@ -594,7 +601,7 @@ def test_a_resume_converts_the_newest_held_message_before_the_next_one_arrives(m
     async def body(rt):
         calls = _counting_to_bgr(monkeypatch)
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=16, height=12, fps=50)]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         entry.raw.set(_image_msg((10, 20, 30)), 1_000)
         await rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-1")
         await _executor_caught_up(rt)
@@ -649,7 +656,7 @@ def test_snapshots_keep_working_while_the_publisher_is_paused(monkeypatch):
             signals[0].fire("on_quality_update", _quality(*_NOBODY))
             await _executor_caught_up(rt)
             await _pull_snapshot(rt)  # whatever was due from before the pause
-            rt._cameras["front"].raw.take()
+            inside(rt)._cameras["front"].raw.take()
             before = len(calls)
 
             await asyncio.sleep(1.1)  # the next one falls due, with the publisher still paused
@@ -737,7 +744,7 @@ def test_the_first_frame_after_a_resume_is_the_held_message_not_the_one_from_bef
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=16, height=12, fps=5)]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         entry.raw.set(_image_msg((10, 20, 30)), 1_000)  # before the start
         await rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-1")
         await _eventually(lambda: len(pulled) >= 1)  # the start's picture
@@ -771,7 +778,7 @@ def test_a_paused_publisher_leaves_an_mjpeg_streams_parts_undecoded_and_a_resume
 
     async def body(rt, stream):
         await rt.apply_cameras(by_slug([_mjpeg_cfg(fps=50)]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         await rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-1")
         signals[0].fire("on_quality_update", _quality(*_NOBODY))
         counters = _Counters(monkeypatch)

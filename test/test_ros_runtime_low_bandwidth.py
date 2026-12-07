@@ -30,6 +30,7 @@ from fleetless_bridge.protocol import (
     RetentionConfig,
     bridge_asset_progress_message,
 )
+from fleetless_bridge.runtime_seams import home, inside
 from schemas import validate_frame
 
 
@@ -145,7 +146,7 @@ def _reset_publisher_instances():
 def test_parameters_are_declared_with_the_defaults():
     async def body(rt):
         return {
-            key: rt._node.get_parameter("low_bandwidth." + key).value
+            key: inside(rt)._node.get_parameter("low_bandwidth." + key).value
             for key in LOW_BANDWIDTH_DEFAULTS
         }
 
@@ -173,7 +174,7 @@ def test_a_parameter_set_reaches_the_callback_with_the_whole_section():
 
     async def body(rt):
         rt.on_low_bandwidth_params(seen.append)
-        result = rt._node.set_parameters(
+        result = inside(rt)._node.set_parameters(
             [Parameter("low_bandwidth.mode", Parameter.Type.STRING, "on")]
         )
         await asyncio.sleep(0.1)
@@ -193,7 +194,7 @@ def test_a_value_the_settings_refuse_is_refused_with_the_same_sentence():
 
     async def body(rt):
         rt.on_low_bandwidth_params(seen.append)
-        result = rt._node.set_parameters(
+        result = inside(rt)._node.set_parameters(
             [Parameter("low_bandwidth.enter_lag_ms", Parameter.Type.INTEGER, 50)]
         )
         await asyncio.sleep(0.1)
@@ -214,7 +215,7 @@ def test_a_parameter_of_someone_elses_never_reaches_the_callback():
 
     async def body(rt):
         rt.on_low_bandwidth_params(seen.append)
-        rt._node.set_parameters([Parameter("use_sim_time", Parameter.Type.BOOL, False)])
+        inside(rt)._node.set_parameters([Parameter("use_sim_time", Parameter.Type.BOOL, False)])
         await asyncio.sleep(0.1)
 
     run(body)
@@ -282,7 +283,7 @@ def test_the_cap_is_an_average_and_not_a_minimum_gap():
         await rt.apply_config(by_slug([_dp("capped", rate_throttle_hz=6)]))
         await asyncio.sleep(0.3)
         await rt.set_low_bandwidth(True, _settings(datapoint_max_hz=5))
-        return rt._subscriptions["capped"].cap
+        return inside(rt)._subscriptions["capped"].cap
 
     assert isinstance(run(body), AverageHzPolicy)
 
@@ -364,7 +365,7 @@ def test_a_datapoint_already_slower_than_the_cap_is_left_alone():
         await rt.apply_config(by_slug([_dp("slow", rate_throttle_hz=0.5)]))
         await asyncio.sleep(0.3)
         await rt.set_low_bandwidth(True, _settings(datapoint_max_hz=1))
-        return rt._subscriptions["slow"].cap
+        return inside(rt)._subscriptions["slow"].cap
 
     assert run(body) is None
 
@@ -374,9 +375,9 @@ def test_leaving_the_mode_clears_every_cap():
         await rt.apply_config(by_slug([_dp("capped")]))
         await asyncio.sleep(0.3)
         await rt.set_low_bandwidth(True, _settings(datapoint_max_hz=1))
-        in_mode = rt._subscriptions["capped"].cap
+        in_mode = inside(rt)._subscriptions["capped"].cap
         await rt.set_low_bandwidth(False, _settings(datapoint_max_hz=1))
-        return in_mode, rt._subscriptions["capped"].cap
+        return in_mode, inside(rt)._subscriptions["capped"].cap
 
     in_mode, after = run(body)
     assert in_mode is not None
@@ -495,9 +496,10 @@ def test_a_settings_change_while_the_mode_holds_rebuilds_with_the_new_numbers():
         # it is refused outright, which the tests below cover.
         await rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-1")
         await rt.set_low_bandwidth(True, _settings(datapoint_max_hz=1, camera_bitrate_kbps=300))
-        first = rt._subscriptions["capped"].cap.hz
+        first = inside(rt)._subscriptions["capped"].cap.hz
         await rt.set_low_bandwidth(True, _settings(datapoint_max_hz=5, camera_bitrate_kbps=200))
-        return first, rt._subscriptions["capped"].cap.hz, _LivePublisher.instances[0].bitrate_calls
+        capped_hz = inside(rt)._subscriptions["capped"].cap.hz
+        return first, capped_hz, _LivePublisher.instances[0].bitrate_calls
 
     first, second, bitrates = run(body, live_publisher_factory=_live_factory())
     assert (first, second) == (1.0, 5.0)
@@ -515,11 +517,11 @@ def test_a_rebuild_that_changes_no_number_keeps_the_credit_it_has_spent():
         await rt.apply_config(by_slug([_dp("capped")]))
         await asyncio.sleep(0.3)
         await rt.set_low_bandwidth(True, _settings(datapoint_max_hz=1))
-        before = rt._subscriptions["capped"].cap
+        before = inside(rt)._subscriptions["capped"].cap
         await rt.set_low_bandwidth(True, _settings(datapoint_max_hz=1))
-        same = rt._subscriptions["capped"].cap
+        same = inside(rt)._subscriptions["capped"].cap
         await rt.set_low_bandwidth(True, _settings(datapoint_max_hz=5))
-        return before is same, rt._subscriptions["capped"].cap is same
+        return before is same, inside(rt)._subscriptions["capped"].cap is same
 
     kept, replaced_on_change = run(body)
     assert kept is True
@@ -536,7 +538,7 @@ def test_start_live_is_refused_under_either_lever(camera):
         await rt.apply_cameras(by_slug([_camera_cfg("front")]))
         await rt.set_low_bandwidth(True, _settings(camera=camera))
         await rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-9")
-        return await _drain_camera_states(rt), list(rt._live_publishers)
+        return await _drain_camera_states(rt), list(inside(rt)._live_publishers)
 
     states, publishers = run(body, live_publisher_factory=_live_factory())
     assert publishers == []
@@ -548,7 +550,7 @@ def test_start_live_is_refused_while_the_mode_holds():
         await rt.apply_cameras(by_slug([_camera_cfg("front")]))
         await rt.set_low_bandwidth(True, _settings(camera="reduce"))
         await rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-9")
-        return await _drain_camera_states(rt), list(rt._live_publishers)
+        return await _drain_camera_states(rt), list(inside(rt)._live_publishers)
 
     states, publishers = run(body, live_publisher_factory=_live_factory())
     assert publishers == []
@@ -701,7 +703,7 @@ def test_a_join_still_in_flight_when_the_mode_enters_does_not_commit_a_stream():
         gate.set()
         await joining
         states = await _drain_camera_states(rt)
-        return states, list(rt._live_publishers), _LivePublisher.instances[0].stop_calls
+        return states, list(inside(rt)._live_publishers), _LivePublisher.instances[0].stop_calls
 
     try:
         states, publishers, stop_calls = run(body, live_publisher_factory=_live_factory())
@@ -734,7 +736,7 @@ def test_a_join_that_lands_under_reduce_is_re_targeted_before_it_commits():
         gate.set()
         await joining
         await _drain_camera_states(rt)
-        return _LivePublisher.instances[0].bitrate_calls, list(rt._live_publishers)
+        return _LivePublisher.instances[0].bitrate_calls, list(inside(rt)._live_publishers)
 
     try:
         calls, publishers = run(body, live_publisher_factory=_live_factory())
@@ -772,16 +774,17 @@ def test_refusal_details_are_all_three_numbers_or_none(details):
     cloud's three numbers go on a `refused` entry a developer reads, and a
     float, a negative, a bool, a string or a missing key all mean the body
     did not say."""
-    from fleetless_bridge.ros_runtime import RosRuntime
 
-    assert RosRuntime._store_refusal_details(_FakeHTTPError({"details": details})) is None
+    assert (
+        home("_store_refusal_details")._store_refusal_details(_FakeHTTPError({"details": details}))
+        is None
+    )
 
 
 def test_refusal_details_read_the_three_numbers_when_they_are_all_there():
-    from fleetless_bridge.ros_runtime import RosRuntime
 
     body = {"details": {"store_bytes": 1000, "used_bytes": 900, "size_bytes": 200}}
-    assert RosRuntime._store_refusal_details(_FakeHTTPError(body)) == {
+    assert home("_store_refusal_details")._store_refusal_details(_FakeHTTPError(body)) == {
         "store_bytes": 1000,
         "used_bytes": 900,
         "size_bytes": 200,
@@ -789,9 +792,11 @@ def test_refusal_details_read_the_three_numbers_when_they_are_all_there():
 
 
 def test_a_body_that_is_not_json_at_all_reads_as_no_details():
-    from fleetless_bridge.ros_runtime import RosRuntime
 
-    assert RosRuntime._store_refusal_details(_FakeHTTPError(b"<html>502</html>")) is None
+    assert (
+        home("_store_refusal_details")._store_refusal_details(_FakeHTTPError(b"<html>502</html>"))
+        is None
+    )
 
 
 def _refusing_server(status, body):
@@ -830,13 +835,12 @@ def test_the_urdf_upload_path_classifies_a_refusal_the_same_way():
     The URDF goes through the in-memory one, and the cloud refuses a URDF
     only for its own size (`file_too_large`) — which is exactly why this
     branch would otherwise be the one a future cloud change hits unseen."""
-    from fleetless_bridge.ros_runtime import RosRuntime
 
     url, stop = _refusing_server(
         409, {"details": {"store_bytes": 1000, "used_bytes": 999, "size_bytes": 200}}
     )
     try:
-        result = RosRuntime._upload_asset_bytes(
+        result = home("_upload_asset_bytes")._upload_asset_bytes(
             url,
             "tok",
             "sync-1",
@@ -853,11 +857,10 @@ def test_the_urdf_upload_path_classifies_a_refusal_the_same_way():
 
 
 def test_a_bare_refusal_on_the_urdf_path_carries_no_invented_numbers():
-    from fleetless_bridge.ros_runtime import RosRuntime
 
     url, stop = _refusing_server(413, None)
     try:
-        result = RosRuntime._upload_asset_bytes(
+        result = home("_upload_asset_bytes")._upload_asset_bytes(
             url,
             "tok",
             "sync-1",
@@ -907,7 +910,6 @@ def _refusal_messages(fn):
 
 
 def test_file_too_large_logs_the_size_and_the_limit_and_carries_no_details():
-    from fleetless_bridge.ros_runtime import RosRuntime
 
     exc = _FakeRefusal(
         413,
@@ -917,7 +919,9 @@ def test_file_too_large_logs_the_size_and_the_limit_and_carries_no_details():
             "details": {"max_bytes": 1000000000, "size_bytes": 1400000000},
         },
     )
-    result, messages = _refusal_messages(lambda: RosRuntime._refused("package://arm/huge.stl", exc))
+    result, messages = _refusal_messages(
+        lambda: home("_refused")._refused("package://arm/huge.stl", exc)
+    )
     assert (result.ok, result.refused, result.details) == (False, True, None)
     assert result.file_limit == {"max_bytes": 1000000000, "size_bytes": 1400000000}
     assert messages == [
@@ -927,12 +931,13 @@ def test_file_too_large_logs_the_size_and_the_limit_and_carries_no_details():
 
 
 def test_file_too_large_without_a_size_logs_the_limit_only():
-    from fleetless_bridge.ros_runtime import RosRuntime
 
     exc = _FakeRefusal(
         413, {"code": "file_too_large", "details": {"max_bytes": 1000000000, "size_bytes": None}}
     )
-    result, messages = _refusal_messages(lambda: RosRuntime._refused("robot_description", exc))
+    result, messages = _refusal_messages(
+        lambda: home("_refused")._refused("robot_description", exc)
+    )
     assert (result.ok, result.refused, result.details) == (False, True, None)
     assert result.file_limit == {"max_bytes": 1000000000, "size_bytes": None}
     assert messages == [
@@ -943,12 +948,11 @@ def test_file_too_large_without_a_size_logs_the_limit_only():
 
 @pytest.mark.parametrize("max_bytes", ["1000000000", True, -1, 0, 1.5, None, 9007199254740992])
 def test_file_too_large_with_an_unreadable_limit_falls_back_to_the_bare_413_sentence(max_bytes):
-    from fleetless_bridge.ros_runtime import RosRuntime
 
     exc = _FakeRefusal(
         413, {"code": "file_too_large", "details": {"max_bytes": max_bytes, "size_bytes": 5}}
     )
-    result, messages = _refusal_messages(lambda: RosRuntime._refused("x", exc))
+    result, messages = _refusal_messages(lambda: home("_refused")._refused("x", exc))
     assert (result.ok, result.refused, result.details) == (False, True, None)
     assert result.file_limit is None
     assert messages == [
@@ -958,7 +962,6 @@ def test_file_too_large_with_an_unreadable_limit_falls_back_to_the_bare_413_sent
 
 
 def test_file_too_large_accepts_the_contract_maximum_with_unknown_size():
-    from fleetless_bridge.ros_runtime import RosRuntime
 
     exc = _FakeRefusal(
         413,
@@ -967,12 +970,11 @@ def test_file_too_large_accepts_the_contract_maximum_with_unknown_size():
             "details": {"max_bytes": 9007199254740991, "size_bytes": None},
         },
     )
-    result = RosRuntime._refused("x", exc)
+    result = home("_refused")._refused("x", exc)
     assert result.file_limit == {"max_bytes": 9007199254740991, "size_bytes": None}
 
 
 def test_file_too_large_treats_a_size_beyond_the_contract_range_as_unknown():
-    from fleetless_bridge.ros_runtime import RosRuntime
 
     exc = _FakeRefusal(
         413,
@@ -981,7 +983,7 @@ def test_file_too_large_treats_a_size_beyond_the_contract_range_as_unknown():
             "details": {"max_bytes": 1000000000, "size_bytes": 9007199254740992},
         },
     )
-    result = RosRuntime._refused("x", exc)
+    result = home("_refused")._refused("x", exc)
     assert result.file_limit == {"max_bytes": 1000000000, "size_bytes": None}
 
 
@@ -999,7 +1001,7 @@ def test_file_limit_progress_frame_obeys_the_vendored_outgoing_schema(
     size_bytes,
     expected_file_limit,
 ):
-    from fleetless_bridge.ros_runtime import RosRuntime, _upload_failure
+    from fleetless_bridge.ros_runtime import _upload_failure
 
     refusal = _FakeRefusal(
         413,
@@ -1008,7 +1010,7 @@ def test_file_limit_progress_frame_obeys_the_vendored_outgoing_schema(
             "details": {"max_bytes": max_bytes, "size_bytes": size_bytes},
         },
     )
-    failure = _upload_failure(RosRuntime._refused("package://arm/huge.stl", refusal))
+    failure = _upload_failure(home("_refused")._refused("package://arm/huge.stl", refusal))
     payload = json.loads(
         bridge_asset_progress_message(
             "3f1e9a2c-6d4b-4f0a-9c8e-1b2a3c4d5e6f",
@@ -1030,9 +1032,10 @@ def test_file_limit_progress_frame_obeys_the_vendored_outgoing_schema(
 
 
 def test_a_bare_413_keeps_the_old_sentence():
-    from fleetless_bridge.ros_runtime import RosRuntime
 
-    result, messages = _refusal_messages(lambda: RosRuntime._refused("x", _FakeRefusal(413, b"")))
+    result, messages = _refusal_messages(
+        lambda: home("_refused")._refused("x", _FakeRefusal(413, b""))
+    )
     assert (result.ok, result.refused, result.details) == (False, True, None)
     assert result.file_limit is None
     assert messages == [
@@ -1042,12 +1045,11 @@ def test_a_bare_413_keeps_the_old_sentence():
 
 
 def test_a_409_store_refusal_keeps_its_three_numbers():
-    from fleetless_bridge.ros_runtime import RosRuntime
 
     exc = _FakeRefusal(
         409, {"details": {"store_bytes": 1000, "used_bytes": 999, "size_bytes": 200}}
     )
-    result, messages = _refusal_messages(lambda: RosRuntime._refused("x", exc))
+    result, messages = _refusal_messages(lambda: home("_refused")._refused("x", exc))
     assert result.details == {"store_bytes": 1000, "used_bytes": 999, "size_bytes": 200}
     assert result.file_limit is None
     assert messages == [
@@ -1056,14 +1058,13 @@ def test_a_409_store_refusal_keeps_its_three_numbers():
 
 
 def test_the_urdf_upload_path_reports_file_too_large_as_a_refusal():
-    from fleetless_bridge.ros_runtime import RosRuntime
 
     url, stop = _refusing_server(
         413,
         {"code": "file_too_large", "details": {"max_bytes": 1000000000, "size_bytes": 1400000000}},
     )
     try:
-        result = RosRuntime._upload_asset_bytes(
+        result = home("_upload_asset_bytes")._upload_asset_bytes(
             url,
             "tok",
             "sync-1",
@@ -1091,9 +1092,8 @@ def test_the_urdf_upload_path_reports_file_too_large_as_a_refusal():
     ],
 )
 def test_unreadable_413_never_exposes_file_limit(body):
-    from fleetless_bridge.ros_runtime import RosRuntime
 
-    result = RosRuntime._refused("package://arm/huge.stl", _FakeRefusal(413, body))
+    result = home("_refused")._refused("package://arm/huge.stl", _FakeRefusal(413, body))
     assert result.refused is True
     assert result.details is None
     assert result.file_limit is None

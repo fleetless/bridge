@@ -51,6 +51,7 @@ from fleetless_bridge import (
     passthrough,
     ros_runtime,
     runtime_cameras,
+    sampling,
 )
 from fleetless_bridge.link_mode import LowBandwidthSettings
 from fleetless_bridge.protocol import (
@@ -68,6 +69,7 @@ from fleetless_bridge.ros_runtime import (
     CameraStateQueue,
     CameraStateUpdate,
 )
+from fleetless_bridge.runtime_seams import inside
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WIDTH, HEIGHT = 64, 48
@@ -137,13 +139,13 @@ async def _eventually(condition, timeout=5.0, what="the condition"):
 async def _feed(rt, slug, units, *, start_ms=1_000_000, step_ms=33, codec="h264"):
     """Hands `units` to the runtime the way the subscription callback does,
     on the executor thread, one capture time after the other."""
-    entry = rt._cameras[slug]
+    entry = inside(rt)._cameras[slug]
 
     def work():
         for index, unit in enumerate(units):
-            rt._on_camera_video(slug, entry, codec, unit, start_ms + index * step_ms)
+            inside(rt)._on_camera_video(slug, entry, codec, unit, start_ms + index * step_ms)
 
-    await rt._submit_async(work)
+    await inside(rt)._submit_async(work)
 
 
 def _start_compressed_image_publisher(topic, payloads, *, format_, hz=60):
@@ -238,7 +240,7 @@ def test_a_compressed_image_carrying_h264_reaches_the_stream_undecoded(units, mo
         stop = _start_compressed_image_publisher("/camera/h264", units, format_="h264")
         try:
             assert await rt.apply_cameras(by_slug([_h264_camera("front")])) == []
-            entry = rt._cameras["front"]
+            entry = inside(rt)._cameras["front"]
             await _eventually(
                 lambda: entry.h264_stream.newest_keyframe() is not None, what="a keyframe"
             )
@@ -264,7 +266,7 @@ def test_a_compressed_image_carrying_jpeg_is_still_a_picture(monkeypatch):
         try:
             await rt.apply_cameras(by_slug([_h264_camera("front")]))
             wire = await _pull_snapshot(rt)
-            entry = rt._cameras["front"]
+            entry = inside(rt)._cameras["front"]
             return wire, entry.passes_through, entry.h264_stream.newest_keyframe()
         finally:
             stop()
@@ -292,7 +294,7 @@ def test_a_compressed_image_is_h264_when_its_format_says_so(format_, expected):
         await rt.apply_cameras(by_slug([_h264_camera("front")]))
         message = CompressedImage()
         message.format = format_
-        return rt._cameras["front"].adapter._video_codec(message)
+        return inside(rt)._cameras["front"].adapter._video_codec(message)
 
     assert run(body) == expected
 
@@ -300,7 +302,7 @@ def test_a_compressed_image_is_h264_when_its_format_says_so(format_, expected):
 def test_a_raw_image_camera_has_no_stream_at_all():
     async def body(rt):
         await rt.apply_cameras(by_slug([_camera_cfg("front")]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         return entry.h264_stream, entry.passes_through
 
     assert run(body) == (None, False)
@@ -311,11 +313,11 @@ def test_compressed_video_is_read_by_its_name_and_fields(units, compressed_video
         errors = await rt.apply_cameras(
             by_slug([_h264_camera("front", type_=COMPRESSED_VIDEO_TYPE)])
         )
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         from_the_start = entry.passes_through
         for unit in units[:6]:
             message = compressed_video(data=unit, format="h264")
-            routed = await rt._submit_async(
+            routed = await inside(rt)._submit_async(
                 lambda message=message: entry.adapter._route_video(message)
             )
             assert routed is True
@@ -337,7 +339,7 @@ def test_a_robot_without_the_package_reports_unknown_type_for_that_camera_only()
                 ]
             )
         )
-        return errors, sorted(rt._cameras)
+        return errors, sorted(inside(rt)._cameras)
 
     errors, cameras = run(body)
     assert [(error.slug, error.kind) for error in errors] == [("video", "camera")]
@@ -436,7 +438,7 @@ def test_an_rtsp_source_with_passthrough_gets_the_passthrough_adapter_and_the_st
             mock.patch.object(camera_sources, "RtspSourceAdapter", Decoding),
         ):
             await rt.apply_cameras(by_slug([_rtsp_camera("yard", True)]))
-            entry = rt._cameras["yard"]
+            entry = inside(rt)._cameras["yard"]
             return entry.passes_through, entry.h264_stream
 
     passes_through, stream = run(body)
@@ -462,7 +464,7 @@ def test_the_same_url_without_passthrough_still_gets_the_decoding_adapter():
             mock.patch.object(camera_sources, "RtspSourceAdapter", Decoding),
         ):
             await rt.apply_cameras(by_slug([_rtsp_camera("yard", False)]))
-            entry = rt._cameras["yard"]
+            entry = inside(rt)._cameras["yard"]
             return entry.passes_through, entry.h264_stream
 
     assert run(body) == (False, None)
@@ -487,7 +489,7 @@ def test_switching_passthrough_on_rebuilds_the_camera():
         ):
             await rt.apply_cameras(by_slug([_rtsp_camera("yard", False)]))
             await rt.apply_cameras(by_slug([_rtsp_camera("yard", True)]))
-            return rt._cameras["yard"].passes_through
+            return inside(rt)._cameras["yard"].passes_through
 
     assert run(body) is True
     assert len(Decoding.built) == 1 and len(Passthrough.built) == 1
@@ -501,7 +503,7 @@ def test_a_size_mismatch_is_a_camera_error_naming_both_sizes(units):
         await rt.apply_cameras(by_slug([_h264_camera("front", width=1280, height=720)]))
         await _feed(rt, "front", units)
         states = await _drain_camera_states(rt)
-        return states, rt._cameras["front"].h264_stream.newest_keyframe()
+        return states, inside(rt)._cameras["front"].h264_stream.newest_keyframe()
 
     states, keyframe = run(body)
     (state,) = states  # thirty refused units, one report
@@ -575,11 +577,13 @@ class _RuntimeLog:
 def _refusing(rt, slug, clock):
     """`refuse(codec, at_s)`: one `CompressedVideo` message of `codec` for
     `slug`, with the runtime's monotonic clock at `at_s` seconds."""
-    entry = rt._cameras[slug]
+    entry = inside(rt)._cameras[slug]
 
     async def refuse(codec, at_s):
         clock[0] = 5000.0 + at_s
-        await rt._submit_async(lambda: rt._on_camera_video(slug, entry, codec, b"", 1_000_000))
+        await inside(rt)._submit_async(
+            lambda: inside(rt)._on_camera_video(slug, entry, codec, b"", 1_000_000)
+        )
 
     return refuse
 
@@ -768,7 +772,7 @@ def test_a_refused_camera_answers_a_start_with_its_sentence_and_opens_no_publish
         await _feed(rt, "front", units)
         await _drain_camera_states(rt)
         await rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-1")
-        return await _drain_camera_states(rt), dict(rt._live_publishers)
+        return await _drain_camera_states(rt), dict(inside(rt)._live_publishers)
 
     states, live = run(body, live_publisher_factory=_factory())
     (state,) = states
@@ -789,7 +793,7 @@ def test_a_camera_refused_after_it_worked_opens_no_publisher_either(units):
         await rt.apply_cameras(by_slug([_h264_camera("front")]))
         await _feed(rt, "front", units)
         await _pull_snapshot(rt)
-        assert rt._cameras["front"].latest.get() is not None
+        assert inside(rt)._cameras["front"].latest.get() is not None
         await _feed(rt, "front", larger, start_ms=2_000_000)
         await _drain_camera_states(rt)
         await rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-1")
@@ -831,7 +835,9 @@ def test_b_frames_that_appear_mid_stream_end_the_running_stream(units, units_wit
 
         await _feed(rt, "front", units_with_b_frames, start_ms=2_000_000)
         await _eventually(lambda: publisher.stop_calls == 1, what="the publisher's stop")
-        await _eventually(lambda: "front" not in rt._live_publishers, what="the stream's end")
+        await _eventually(
+            lambda: "front" not in inside(rt)._live_publishers, what="the stream's end"
+        )
         return started, await _drain_camera_states(rt), publisher
 
     started, states, publisher = run(body, live_publisher_factory=_factory())
@@ -858,7 +864,9 @@ def test_a_new_size_mid_stream_ends_the_running_stream(units):
         publisher = _FakeLivePublisher.instances[-1]
         await _feed(rt, "front", larger, start_ms=2_000_000)
         await _eventually(lambda: publisher.stop_calls == 1, what="the publisher's stop")
-        await _eventually(lambda: "front" not in rt._live_publishers, what="the stream's end")
+        await _eventually(
+            lambda: "front" not in inside(rt)._live_publishers, what="the stream's end"
+        )
         return await _drain_camera_states(rt)
 
     states = run(body, live_publisher_factory=_factory())
@@ -871,16 +879,20 @@ def test_a_codec_other_than_h264_is_refused_with_its_sentence(units, compressed_
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_h264_camera("front", type_=COMPRESSED_VIDEO_TYPE)]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         for unit in hevc:
             message = compressed_video(data=unit, format="h265")
-            await rt._submit_async(lambda message=message: entry.adapter._route_video(message))
+            await inside(rt)._submit_async(
+                lambda message=message: entry.adapter._route_video(message)
+            )
         refused = await _drain_camera_states(rt)
         keyframe = entry.h264_stream.newest_keyframe()
         # The publisher is switched to H.264: the camera recovers by itself.
         for index, unit in enumerate(units[:6]):  # noqa: B007
             message = compressed_video(data=unit, format="h264")
-            await rt._submit_async(lambda message=message: entry.adapter._route_video(message))
+            await inside(rt)._submit_async(
+                lambda message=message: entry.adapter._route_video(message)
+            )
         return refused, keyframe, await _drain_camera_states(rt)
 
     refused, keyframe, recovered = run(body)
@@ -913,7 +925,7 @@ def test_a_format_field_is_not_repeated_unless_it_is_a_plain_word(written, shown
 def test_no_keyframe_in_ten_seconds_is_a_camera_error(units):
     async def body(rt):
         await rt.apply_cameras(by_slug([_h264_camera("front")]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         now = [100.0]
         entry.h264_stream._clock = lambda: now[0]
         dependent = [unit for unit in units if not streams.is_idr(unit)]
@@ -939,9 +951,9 @@ def test_a_recovered_stream_clears_the_error_once(units):
         refused = await _drain_camera_states(rt)
         # The developer corrects the size. Nothing about the source changed,
         # so the subscription stays and the stream is judged again.
-        adapter = rt._cameras["front"].adapter
+        adapter = inside(rt)._cameras["front"].adapter
         await rt.apply_cameras(by_slug([_h264_camera("front")]))
-        assert rt._cameras["front"].adapter is adapter
+        assert inside(rt)._cameras["front"].adapter is adapter
         await _drain_camera_states(rt)
         await _feed(rt, "front", units, start_ms=2_000_000)
         return refused, await _drain_camera_states(rt)
@@ -958,16 +970,16 @@ def test_a_refusal_that_arrives_during_a_join_does_not_commit_the_stream(units):
     async def body(rt):
         await rt.apply_cameras(by_slug([_h264_camera("front")]))
         await _feed(rt, "front", units)
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         start = asyncio.ensure_future(
             rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-1")
         )
         await asyncio.sleep(0.05)  # the join is in flight
-        assert "front" not in rt._live_publishers
+        assert "front" not in inside(rt)._live_publishers
         larger = streams.encode_stream(width=128, height=96, frames=5, gop=5)
         await _feed(rt, "front", larger, start_ms=2_000_000)
         await start
-        return await _drain_camera_states(rt), dict(rt._live_publishers), entry
+        return await _drain_camera_states(rt), dict(inside(rt)._live_publishers), entry
 
     states, live, _ = run(body, live_publisher_factory=_factory(start_delay=0.3))
     assert live == {}
@@ -984,10 +996,12 @@ def test_a_topic_that_turns_from_h264_to_pictures_ends_the_running_stream(units)
         await rt.start_live("front", "wss://media.example", "room-1", "tok-1", "req-1")
         await _drain_camera_states(rt)
         publisher = _FakeLivePublisher.instances[-1]
-        entry = rt._cameras["front"]
-        await rt._submit_async(lambda: rt._on_camera_picture("front", entry))
+        entry = inside(rt)._cameras["front"]
+        await inside(rt)._submit_async(lambda: inside(rt)._on_camera_picture("front", entry))
         await _eventually(lambda: publisher.stop_calls == 1, what="the publisher's stop")
-        await _eventually(lambda: "front" not in rt._live_publishers, what="the stream's end")
+        await _eventually(
+            lambda: "front" not in inside(rt)._live_publishers, what="the stream's end"
+        )
         return (
             await _drain_camera_states(rt),
             entry.passes_through,
@@ -1015,7 +1029,7 @@ def test_a_topic_that_changes_kind_during_a_join_does_not_commit_the_stream(unit
         await asyncio.sleep(0.05)
         await _feed(rt, "front", units[:3])
         await start
-        return await _drain_camera_states(rt), dict(rt._live_publishers)
+        return await _drain_camera_states(rt), dict(inside(rt)._live_publishers)
 
     states, live = run(body, live_publisher_factory=_factory(start_delay=0.3))
     assert live == {}
@@ -1035,7 +1049,7 @@ def test_a_passthrough_camera_hands_its_stream_to_the_publisher(units):
         await _feed(rt, "video", units)
         await rt.start_live("video", "wss://media.example", "room-1", "tok-1", "req-1")
         await rt.start_live("front", "wss://media.example", "room-2", "tok-2", "req-2")
-        return rt._cameras["video"].h264_stream
+        return inside(rt)._cameras["video"].h264_stream
 
     stream = run(body, live_publisher_factory=_factory())
     video, front = _FakeLivePublisher.instances
@@ -1075,7 +1089,7 @@ def test_no_encoder_is_built_for_a_passthrough_camera_whatever_live_encoder_says
         return _Publisher(**kwargs)
 
     async def body(rt):
-        rt._live_encoder = setting
+        inside(rt)._live_encoder = setting
         await rt.apply_cameras(by_slug([_h264_camera("video"), _camera_cfg("front", fps=7)]))
         await _feed(rt, "video", streams.encode_stream(width=WIDTH, height=HEIGHT, frames=4, gop=4))
         await rt.start_live("video", "wss://media.example", "room-1", "tok-1", "req-1")
@@ -1151,8 +1165,8 @@ def test_start_live_starts_the_real_passthrough_publisher_through_the_default_fa
         await rt.start_live("video", "wss://media.example", "room-1", "tok-1", "req-1")
         await rt.start_live("front", "wss://media.example", "room-2", "tok-2", "req-2")
         states = await _drain_camera_states(rt)
-        video, front = rt._live_publishers["video"], rt._live_publishers["front"]
-        stream = rt._cameras["video"].h264_stream
+        video, front = inside(rt)._live_publishers["video"], inside(rt)._live_publishers["front"]
+        stream = inside(rt)._cameras["video"].h264_stream
         installed = [
             getattr(connection.sender, live.SENDER_ENCODER_ATTR, None)
             for connection in made["connections"]
@@ -1261,7 +1275,7 @@ def test_a_snapshot_is_the_newest_keyframe_decoded_once(units, monkeypatch):
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_h264_camera("front")]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         await _feed(rt, "front", units[:13], start_ms=1_000_000, step_ms=10)
         before_any_pull = len(decoders)
 
@@ -1276,7 +1290,7 @@ def test_a_snapshot_is_the_newest_keyframe_decoded_once(units, monkeypatch):
 
         await _feed(rt, "front", units[13:20], start_ms=2_000_000, step_ms=10)
         entry.last_snapshot_at = None
-        entry.rate = ros_runtime.sampling.MaxHzPolicy(1000)  # not the subject here
+        entry.rate = sampling.MaxHzPolicy(1000)  # not the subject here
         third = await _pull_snapshot(rt)
         return before_any_pull, first, after_first, second, after_second, third, len(decoders)
 
@@ -1304,7 +1318,7 @@ def test_a_camera_without_a_keyframe_sends_no_snapshot_and_stays_due(units):
         await rt.apply_cameras(by_slug([_h264_camera("front")]))
         await _feed(rt, "front", units[1:5])  # mid-group: nothing a picture could come from
         nothing = await rt.next_snapshot(10_000_000)
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         still_due = entry.last_snapshot_at is None
         await _feed(rt, "front", units[5:6], start_ms=2_000_000)
         return nothing, still_due, await rt.next_snapshot(10_000_000)
@@ -1321,7 +1335,7 @@ def test_fps_still_bounds_how_often_a_snapshot_is_taken(units, monkeypatch):
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_h264_camera("front", fps=1)]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         await _feed(rt, "front", units[:6], start_ms=1_000_000, step_ms=10)
         first = await _pull_snapshot(rt)
         await _feed(rt, "front", units[6:11], start_ms=2_000_000, step_ms=10)
@@ -1372,7 +1386,7 @@ async def _rtsp_passthrough_camera(rt, slug="yard"):
         camera_sources, "RtspPassthroughSourceAdapter", _InertPassthroughAdapter
     ):
         await rt.apply_cameras(by_slug([_rtsp_camera(slug, True)]))
-    return rt._cameras[slug]
+    return inside(rt)._cameras[slug]
 
 
 def test_a_still_from_a_keyframe_kept_across_an_outage_does_not_report_the_camera_recovered(units):
@@ -1385,8 +1399,8 @@ def test_a_still_from_a_keyframe_kept_across_an_outage_does_not_report_the_camer
         entry = await _rtsp_passthrough_camera(rt)
         for index, unit in enumerate(units[:6]):
             assert entry.h264_stream.push(unit, 1_000_000 + index * 33) is True
-        await rt._submit_async(
-            lambda: rt._on_source_error(
+        await inside(rt)._submit_async(
+            lambda: inside(rt)._on_source_error(
                 "yard",
                 entry,
                 "source_unavailable",
@@ -1417,8 +1431,8 @@ def test_a_start_after_an_outage_is_answered_with_the_error_also_when_a_snapshot
         entry = await _rtsp_passthrough_camera(rt)
         for index, unit in enumerate(units[:6]):
             entry.h264_stream.push(unit, 1_000_000 + index * 33)
-        await rt._submit_async(
-            lambda: rt._on_source_error(
+        await inside(rt)._submit_async(
+            lambda: inside(rt)._on_source_error(
                 "yard",
                 entry,
                 "source_unavailable",
@@ -1428,7 +1442,7 @@ def test_a_start_after_an_outage_is_answered_with_the_error_also_when_a_snapshot
         await rt.next_snapshot(10_000_000)
         await _drain_camera_states(rt)
         await rt.start_live("yard", "wss://media.example", "room-1", "tok-1", "req-1")
-        return await _drain_camera_states(rt), dict(rt._live_publishers)
+        return await _drain_camera_states(rt), dict(inside(rt)._live_publishers)
 
     states, live = run(body, live_publisher_factory=_factory())
     (answer,) = states
@@ -1463,11 +1477,11 @@ def test_a_topic_that_turns_to_another_codec_takes_its_last_keyframe_with_it(
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_h264_camera("front", type_=COMPRESSED_VIDEO_TYPE)]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         await _feed(rt, "front", units[:6])
         assert entry.h264_stream.newest_keyframe() is not None
         message = compressed_video(data=b"\x00\x00\x00\x01\x40\x01", format="h265")
-        await rt._submit_async(lambda: entry.adapter._route_video(message))
+        await inside(rt)._submit_async(lambda: entry.adapter._route_video(message))
         return entry.h264_stream.newest_keyframe(), await rt.next_snapshot(10_000_000)
 
     assert run(body) == (None, None)
@@ -1487,7 +1501,7 @@ def test_a_topic_that_turned_from_jpeg_to_h264_sends_the_keyframe_and_not_the_ol
 
     async def body(rt):
         await rt.apply_cameras(by_slug([_h264_camera("front")]))
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         entry.encoded.set(jpeg, 900_000)  # what the last picture message left behind
         await _feed(rt, "front", units[:6], start_ms=1_000_000)
         return await _pull_snapshot(rt)
@@ -1532,7 +1546,7 @@ def test_reduce_ends_a_passthrough_stream_and_retargets_the_encoded_one_beside_i
         await rt.start_live("front", "wss://media.example", "room-2", "tok-2", "req-2")
         await _drain_camera_states(rt)
         await rt.set_low_bandwidth(True, _settings(camera="reduce", camera_bitrate_kbps=300))
-        return await _drain_camera_states(rt), sorted(rt._live_publishers)
+        return await _drain_camera_states(rt), sorted(inside(rt)._live_publishers)
 
     states, live = run(body, live_publisher_factory=_factory())
     video, front = _FakeLivePublisher.instances
@@ -1554,7 +1568,7 @@ def test_stop_ends_both(units):
         await rt.start_live("front", "wss://media.example", "room-2", "tok-2", "req-2")
         await _drain_camera_states(rt)
         await rt.set_low_bandwidth(True, _settings(camera="stop"))
-        return await _drain_camera_states(rt), sorted(rt._live_publishers)
+        return await _drain_camera_states(rt), sorted(inside(rt)._live_publishers)
 
     states, live = run(body, live_publisher_factory=_factory())
     assert live == []
@@ -1571,7 +1585,7 @@ def test_leaving_the_mode_does_not_bring_a_passthrough_stream_back(units):
         await rt.start_live("video", "wss://media.example", "room-1", "tok-1", "req-1")
         await rt.set_low_bandwidth(True, _settings(camera="reduce"))
         await rt.set_low_bandwidth(False, _settings(camera="reduce"))
-        return sorted(rt._live_publishers)
+        return sorted(inside(rt)._live_publishers)
 
     assert run(body, live_publisher_factory=_factory()) == []
     assert len(_FakeLivePublisher.instances) == 1
@@ -1587,7 +1601,7 @@ def test_a_join_that_completes_during_the_mode_ends_a_passthrough_stream_under_r
         await asyncio.sleep(0.05)
         await rt.set_low_bandwidth(True, _settings(camera="reduce"))
         await start
-        return await _drain_camera_states(rt), dict(rt._live_publishers)
+        return await _drain_camera_states(rt), dict(inside(rt)._live_publishers)
 
     states, live = run(body, live_publisher_factory=_factory(start_delay=0.3))
     assert live == {}
