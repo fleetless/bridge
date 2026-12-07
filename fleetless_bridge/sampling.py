@@ -163,12 +163,15 @@ def message_to_json(msg: Any) -> dict:
 def apply_scale_offset(value: Any, scale: Optional[float], offset: Optional[float]) -> Any:
     """`value*scale + offset` — only when the value is numeric and the
     config sets scale/offset (applied by the bridge; unit and range are
-    metadata, passed through untouched)."""
+    metadata, passed through untouched). A result that is not finite is
+    `null`, as in `value_to_json`: a finite scale can overflow too
+    (`1e308 * 21.5`)."""
     if scale is None and offset is None:
         return value
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         return value
-    return value * (1.0 if scale is None else scale) + (0.0 if offset is None else offset)
+    scaled = value * (1.0 if scale is None else scale) + (0.0 if offset is None else offset)
+    return _finite_or_null(scaled)
 
 
 class RatePolicy:
