@@ -1,0 +1,164 @@
+# SPDX-License-Identifier: Apache-2.0
+"""NaN and the infinities, from the cloud and to it, over a whole session.
+
+Python's decoder reads the bare tokens `NaN`, `Infinity` and `-Infinity`, and
+reads a literal past a float's range, such as `1e999`, as an infinity. A frame
+that carries one is refused whole, and the session goes on: the next frame is
+read as if the refused one had never come. The handshake reads past such a
+number, since it reads none. The parser's half of this is in
+`test_protocol_refusals.py`; the ping's gauges, which read such a number as
+nothing measured, are in `test_client_pingpong.py`.
+"""
+
+import asyncio
+import json
+
+import pytest
+from fake_cloud import ROBOT_ID, FakeCloud
+from helpers import make_client, run_until
+from test_client_datapoints import FakeRos
+
+from fleetless_bridge.client import StopReason
+
+NOT_FINITE = ["NaN", "Infinity", "-Infinity", "1e999", "-1e999"]
+
+_PUBLISHER = {
+    "topic": "/cmd_vel",
+    "type": "geometry_msgs/msg/Twist",
+    "message": {"linear": {"x": "${speed}"}, "angular": {"z": 0.0}},
+    "parameters": {"speed": {"type": "float64", "default": 0.0}},
+    "failsafe": {"timeout_ms": 300, "message": {"linear": {"x": "@"}, "angular": {"z": 0.0}}},
+    "quiet_timeout_ms": 2000,
+}
+
+
+def _config(version, failsafe_x):
+    frame = {
+        "type": "config",
+        "version": version,
+        "doc": {"fleetless": 1, "datapoints": {}, "publishers": {"drive": _PUBLISHER}},
+    }
+    return json.dumps(frame).replace('"@"', failsafe_x)
+
+
+def _session(steps, fake_ros, done):
+    """Runs `steps(session)` after the handshake, on one connection, until
+    `done(cloud)` holds. Returns the cloud."""
+
+    async def behavior(session):
+        await session.recv_hello()
+        await session.accept(ROBOT_ID)
+        await steps(session)
+        await session.drain()
+
+    async def scenario():
+        async with FakeCloud(behavior) as cloud:
+            client = make_client(cloud, ros=fake_ros)
+            await run_until(client, lambda: done(cloud))
+            return cloud
+
+    return asyncio.run(scenario())
+
+
+def test_a_config_whose_failsafe_is_not_finite_is_refused_whole_and_nothing_is_applied():
+    """The failsafe is what stops the robot when the cloud goes quiet; one
+    that carried NaN would stop nothing. The config is refused as any config
+    the parser cannot use is: nothing of it reaches ROS, no publisher is set
+    up, no `config_applied` answers it. The same config with a finite
+    failsafe, sent next on the same connection, is applied."""
+    fake_ros = FakeRos()
+
+    async def steps(session):
+        for version, token in enumerate(NOT_FINITE, start=1):
+            await session.send_raw(_config(version, token))
+        await session.send_raw(_config(99, "0.0"))
+        await session.recv_config_applied()
+        await session.ping(7)
+        await session.recv_pong()
+
+    cloud = _session(steps, fake_ros, lambda cloud: cloud.pongs)
+    # The first frame back answers the finite config: nothing answered the rest.
+    assert [(c["version"], c["ok"]) for c in cloud.config_applied] == [(99, True)]
+    assert len(fake_ros.applied_calls) == 1
+    assert len(fake_ros.applied_publisher_calls) == 1
+    failsafe = fake_ros.applied_publisher_calls[0]["drive"].failsafe.message
+    assert failsafe == {"linear": {"x": 0.0}, "angular": {"z": 0.0}}
+    assert cloud.connections == 1
+
+
+def test_a_publish_that_is_not_finite_is_refused_and_the_session_goes_on():
+    fake_ros = FakeRos()
+
+    async def steps(session):
+        for token in NOT_FINITE:
+            await session.send_raw(
+                '{"type":"publish","slug":"drive","message":{"speed":%s}}' % token
+            )
+        await session.send_publish("drive", {"speed": 0.5})
+        await session.ping(7)
+        await session.recv_pong()
+
+    cloud = _session(steps, fake_ros, lambda cloud: cloud.pongs)
+    assert fake_ros.publish_calls == [("drive", {"speed": 0.5})]
+    assert cloud.connections == 1
+
+
+def test_an_invoke_that_is_not_finite_is_refused_and_the_session_goes_on():
+    fake_ros = FakeRos()
+    job_id = "3f1e9a2c-6d4b-4f0a-9c8e-1b2a3c4d5e6f"
+
+    async def steps(session):
+        for token in NOT_FINITE:
+            frame = {"type": "invoke", "job_id": job_id, "slug": "drive_to", "patience_ms": 5000}
+            await session.send_raw(
+                json.dumps({**frame, "params": {"x": "@"}}).replace('"@"', token)
+            )
+        await session.send_invoke(job_id, "drive_to", {"x": 0.5}, patience_ms=5000)
+        await session.ping(7)
+        await session.recv_pong()
+
+    cloud = _session(steps, fake_ros, lambda cloud: cloud.pongs and fake_ros.invoke_calls)
+    assert fake_ros.invoke_calls == [(job_id, "drive_to", {"x": 0.5}, 5000)]
+    assert cloud.connections == 1
+
+
+@pytest.mark.parametrize("token", NOT_FINITE)
+def test_a_hello_ok_with_a_number_that_is_not_finite_still_binds_the_session(token):
+    """The bridge reads no number in `hello_ok`; the binding it carries is
+    worth more than a field it never reads."""
+
+    async def behavior(session):
+        await session.recv_hello()
+        frame = {"type": "hello_ok", "robot_id": ROBOT_ID, "protocol": "@", "bridge": {"x": "@"}}
+        await session.send_raw(json.dumps(frame).replace('"@"', token))
+        await session.ping(7)
+        await session.recv_pong()
+        await session.drain()
+
+    async def scenario():
+        async with FakeCloud(behavior) as cloud:
+            client = make_client(cloud)
+            await run_until(client, lambda: cloud.pongs)
+            return client.robot_id, cloud.connections
+
+    assert asyncio.run(scenario()) == (ROBOT_ID, 1)
+
+
+@pytest.mark.parametrize("token", NOT_FINITE)
+def test_a_hello_error_with_a_number_that_is_not_finite_still_stops_the_bridge(token):
+    """Refused, the rejection would go unseen and the bridge would retry a
+    token the cloud has already turned down."""
+
+    async def behavior(session):
+        await session.recv_hello()
+        frame = {"type": "hello_error", "code": "invalid_token", "message": "no", "x": "@"}
+        await session.send_raw(json.dumps(frame).replace('"@"', token))
+        await session.drain()
+
+    async def scenario():
+        async with FakeCloud(behavior) as cloud:
+            client = make_client(cloud)
+            reason = await asyncio.wait_for(client.run(), timeout=10)
+            return reason, cloud.connections
+
+    assert asyncio.run(scenario()) == (StopReason.REJECTED, 1)
