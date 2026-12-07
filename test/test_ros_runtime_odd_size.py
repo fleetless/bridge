@@ -27,6 +27,7 @@ from test_ros_runtime_passthrough import compressed_video  # noqa: F401 - a fixt
 
 from fleetless_bridge import live_encoder
 from fleetless_bridge.live_settings import LiveSettings
+from fleetless_bridge.runtime_seams import inside
 
 HARDWARE = ["auto", "nvenc", "vaapi", "v4l2"]
 
@@ -126,7 +127,7 @@ def test_a_hardware_setting_refuses_the_live_start_of_a_camera_of_odd_size(
         before = live_encoder.MEMORY.candidates(live_encoder.chains_for("auto"), (width, height))
         await rt.start_live("front", "ws://livekit.invalid", "room", "token", "req-1")
         after = live_encoder.MEMORY.candidates(live_encoder.chains_for("auto"), (width, height))
-        return await _drain_camera_states(rt), dict(rt._live_publishers), before, after
+        return await _drain_camera_states(rt), dict(inside(rt)._live_publishers), before, after
 
     states, live_publishers, before, after = run(body, live_publisher_factory=_Publisher)
     assert len(states) == 1
@@ -156,7 +157,7 @@ def test_a_camera_of_even_size_beside_it_starts_with_its_encoder(publishers, bui
         rt.set_live_settings(LiveSettings(max_packet_bytes=1200, encoder="nvenc"))
         await rt.start_live("front", "ws://livekit.invalid", "room", "token", "req-1")
         await rt.start_live("rear", "ws://livekit.invalid", "room", "token", "req-2")
-        return await _drain_camera_states(rt), sorted(rt._live_publishers)
+        return await _drain_camera_states(rt), sorted(inside(rt)._live_publishers)
 
     states, live_slugs = run(body, live_publisher_factory=_Publisher)
     assert live_slugs == ["rear"]
@@ -174,7 +175,7 @@ def test_software_starts_a_camera_of_odd_size_as_before(publishers, warnings, wi
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=width, height=height)]))
         rt.set_live_settings(LiveSettings(max_packet_bytes=1200, encoder="software"))
         await rt.start_live("front", "ws://livekit.invalid", "room", "token", "req-1")
-        return await _drain_camera_states(rt), sorted(rt._live_publishers)
+        return await _drain_camera_states(rt), sorted(inside(rt)._live_publishers)
 
     states, live_slugs = run(body, live_publisher_factory=_Publisher)
     assert live_slugs == ["front"]
@@ -245,7 +246,7 @@ def test_a_camera_made_even_starts_at_the_next_attempt(publishers):
         refused = await _drain_camera_states(rt)
         await rt.apply_cameras(by_slug([_camera_cfg("front", width=640, height=480)]))
         await rt.start_live("front", "ws://livekit.invalid", "room", "token", "req-2")
-        return refused, await _drain_camera_states(rt), sorted(rt._live_publishers)
+        return refused, await _drain_camera_states(rt), sorted(inside(rt)._live_publishers)
 
     refused, states, live_slugs = run(body, live_publisher_factory=_Publisher)
     assert refused[-1].error[0] == "live_unavailable"
@@ -294,9 +295,9 @@ def test_a_passthrough_camera_of_odd_size_is_not_refused_here(
             by_slug([_h264_camera("video", type_=COMPRESSED_VIDEO_TYPE, width=641, height=481)])
         )
         rt.set_live_settings(LiveSettings(max_packet_bytes=1200, encoder="nvenc"))
-        passes_through = rt._cameras["video"].passes_through
+        passes_through = inside(rt)._cameras["video"].passes_through
         await rt.start_live("video", "ws://livekit.invalid", "room", "token", "req-1")
-        return passes_through, await _drain_camera_states(rt), sorted(rt._live_publishers)
+        return passes_through, await _drain_camera_states(rt), sorted(inside(rt)._live_publishers)
 
     passes_through, states, live_slugs = run(body, live_publisher_factory=_Publisher)
     assert passes_through is True

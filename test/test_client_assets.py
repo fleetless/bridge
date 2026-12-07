@@ -70,7 +70,7 @@ def test_current_urdf_availability_is_not_re_reported_on_a_later_config_same_ses
 
     _run_one_exchange(send_and_recv, ros=fake_ros)
     # Same reasoning as camera health's equivalent test: steady-state changes
-    # stay on the transition-only path (RosRuntime._on_robot_description);
+    # stay on the transition-only path (the runtime's `_on_robot_description`);
     # only a fresh session re-states.
     assert fake_ros.report_current_urdf_availability_calls == 1
 

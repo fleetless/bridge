@@ -38,13 +38,12 @@ from conftest import wait_until
 from helpers import by_slug
 from sensor_msgs.msg import BatteryState
 
-from fleetless_bridge import ros_runtime
 from fleetless_bridge.ros_runtime import (
     _WAIT_TIMEOUT_ERRORS,
     WORK_SUMMARY_INTERVAL_S,
-    RosRuntime,
     _work_kind,
 )
+from fleetless_bridge.runtime_seams import home, inside, where
 from test_ros_runtime import _dp, run
 
 _LINE = re.compile(
@@ -93,15 +92,15 @@ def _lost_wake_ups(rt, net=False):
     """Every wake-up inside is lost (`_trigger_guard`), and with `net=False`
     the safety net is gone too (`_drain_by_net`): a queued job then waits
     for the next wake-up outside, or for its timeout."""
-    rt._trigger_guard = lambda: None
+    inside(rt)._trigger_guard = lambda: None
     if not net:
-        rt._drain_by_net = lambda: None
+        inside(rt)._drain_by_net = lambda: None
     try:
         yield
     finally:
-        del rt._trigger_guard  # the class's own again
+        del inside(rt)._trigger_guard  # the class's own again
         if not net:
-            del rt._drain_by_net
+            del inside(rt)._drain_by_net
 
 
 def _one_stall(records):
@@ -153,13 +152,13 @@ def test_a_lost_wake_up_is_h1_while_the_executor_serves_subscriptions(records):
         done = _keep_publishing("/work_queue_battery", hz=20)
         try:
             await asyncio.get_running_loop().run_in_executor(
-                None, wait_until, lambda: rt._last_subscription_at is not None
+                None, wait_until, lambda: inside(rt)._last_subscription_at is not None
             )
             with _lost_wake_ups(rt):  # noqa: SIM117
                 with pytest.raises(_WAIT_TIMEOUT_ERRORS):
-                    await rt._submit_async(lambda: ran.append("lost"), timeout=0.5)
+                    await inside(rt)._submit_async(lambda: ran.append("lost"), timeout=0.5)
             assert ran == []
-            assert await rt._submit_async(lambda: "next") == "next"
+            assert await inside(rt)._submit_async(lambda: "next") == "next"
             assert ran == ["lost"]
         finally:
             done()
@@ -181,7 +180,7 @@ def test_a_lost_wake_up_without_subscriptions_says_so(records):
     async def body(rt):
         with _lost_wake_ups(rt):  # noqa: SIM117
             with pytest.raises(_WAIT_TIMEOUT_ERRORS):
-                await rt._submit_async(lambda: None, timeout=0.3)
+                await inside(rt)._submit_async(lambda: None, timeout=0.3)
 
     run(body)
     line = _one_stall(records)
@@ -199,13 +198,13 @@ def test_a_job_behind_one_that_holds_the_executor_is_h2(records):
         release.wait(5.0)
 
     async def body(rt):
-        rt._enqueue(hold_the_executor)
+        inside(rt)._enqueue(hold_the_executor)
         await asyncio.get_running_loop().run_in_executor(
-            None, wait_until, lambda: rt._work_running is not None
+            None, wait_until, lambda: inside(rt)._work_running is not None
         )
         try:
             with pytest.raises(_WAIT_TIMEOUT_ERRORS):
-                await rt._submit_async(lambda: None, timeout=0.5)
+                await inside(rt)._submit_async(lambda: None, timeout=0.5)
         finally:
             release.set()
 
@@ -223,7 +222,7 @@ def test_a_job_behind_one_that_holds_the_executor_is_h2(records):
 def test_a_job_that_outlasts_its_timeout_is_h3(records):
     async def body(rt):
         with pytest.raises(_WAIT_TIMEOUT_ERRORS):
-            await rt._submit_async(lambda: time.sleep(1.0), timeout=0.5)
+            await inside(rt)._submit_async(lambda: time.sleep(1.0), timeout=0.5)
 
     run(body)
     line = _one_stall(records)
@@ -253,7 +252,7 @@ def test_a_finished_job_whose_waiter_timed_out_is_h4(records):
 
         with mock.patch.object(loop, "run_in_executor", late_waiter):  # noqa: SIM117
             with pytest.raises(_WAIT_TIMEOUT_ERRORS):
-                await rt._submit_async(lambda: "done", timeout=0.5)
+                await inside(rt)._submit_async(lambda: "done", timeout=0.5)
 
     run(body)
     line = _one_stall(records)
@@ -270,7 +269,7 @@ def test_the_blocking_waiter_of_stop_reports_the_same_way(records):
     async def body(rt):
         with _lost_wake_ups(rt):  # noqa: SIM117
             with pytest.raises(_WAIT_TIMEOUT_ERRORS):
-                rt._submit(lambda: None, timeout=0.3)
+                inside(rt)._submit(lambda: None, timeout=0.3)
 
     run(body)
     line = _one_stall(records)
@@ -290,11 +289,11 @@ def test_a_job_that_raises_a_timeout_of_its_own_writes_no_line(records):
 
     async def body(rt):
         with pytest.raises(TimeoutError, match="the job's own"):
-            await rt._submit_async(own_timeout, timeout=2.0)
+            await inside(rt)._submit_async(own_timeout, timeout=2.0)
         with pytest.raises(_WAIT_TIMEOUT_ERRORS):
-            await rt._submit_async(nested_timeout, timeout=2.0)
+            await inside(rt)._submit_async(nested_timeout, timeout=2.0)
         with pytest.raises(TimeoutError, match="the job's own"):
-            rt._submit(own_timeout, timeout=2.0)
+            inside(rt)._submit(own_timeout, timeout=2.0)
 
     run(body)
     assert records.stalls() == []
@@ -303,7 +302,7 @@ def test_a_job_that_raises_a_timeout_of_its_own_writes_no_line(records):
 def test_a_job_that_answers_in_time_writes_no_line(records):
     async def body(rt):
         for _ in range(20):
-            assert await rt._submit_async(lambda: 1, timeout=2.0) == 1
+            assert await inside(rt)._submit_async(lambda: 1, timeout=2.0) == 1
 
     run(body)
     assert records.stalls() == []
@@ -324,10 +323,10 @@ def test_without_the_net_a_lost_wake_up_waits_for_the_next_one(records):
 
     async def body(rt):
         with _lost_wake_ups(rt):
-            job = rt._enqueue_job(lambda: "lost")
+            job = inside(rt)._enqueue_job(lambda: "lost")
             await asyncio.sleep(2.5)
             assert job.taken_at is None
-        assert await rt._submit_async(lambda: "next") == "next"
+        assert await inside(rt)._submit_async(lambda: "next") == "next"
         assert job.future.result(timeout=0) == "lost"
         return job
 
@@ -345,15 +344,15 @@ def test_the_net_takes_a_job_whose_wake_up_was_lost_within_one_tick(records):
     case for the bound."""
 
     async def body(rt):
-        assert rt._job_heartbeat_timer.timer_period_ns == 1_000_000_000
+        assert inside(rt)._job_heartbeat_timer.timer_period_ns == 1_000_000_000
         loop = asyncio.get_running_loop()
         jobs = []
         for n in range(3):
             with _lost_wake_ups(rt, net=True):
-                job = rt._enqueue_job(lambda n=n: n)
+                job = inside(rt)._enqueue_job(lambda n=n: n)
             assert await loop.run_in_executor(None, job.future.result, 5.0) == n
             jobs.append(job)
-        await rt._submit_async(rt._log_work_summary)
+        await inside(rt)._submit_async(inside(rt)._log_work_summary)
         return jobs
 
     jobs = run(body)
@@ -369,7 +368,7 @@ def test_a_job_the_net_took_says_so_when_it_times_out(records):
     async def body(rt):
         with _lost_wake_ups(rt, net=True):  # noqa: SIM117
             with pytest.raises(_WAIT_TIMEOUT_ERRORS):
-                await rt._submit_async(lambda: time.sleep(2.5), timeout=2.0)
+                await inside(rt)._submit_async(lambda: time.sleep(2.5), timeout=2.0)
 
     run(body)
     line = _one_stall(records)
@@ -397,7 +396,7 @@ def test_under_load_every_job_is_taken_within_one_tick_of_its_turn(records):
         await rt.apply_config(by_slug([_dp("battery", topic="/work_queue_stress")]))
         done = _keep_publishing("/work_queue_stress", hz=50)
         stop = threading.Event()
-        trigger = rt._trigger_guard
+        trigger = inside(rt)._trigger_guard
         started = time.monotonic()
         lifted = threading.Event()
 
@@ -409,12 +408,12 @@ def test_under_load_every_job_is_taken_within_one_tick_of_its_turn(records):
             pace = random.Random(seed)
             mine = []
             while not stop.is_set():
-                mine.append(rt._enqueue_job(lambda: None))
+                mine.append(inside(rt)._enqueue_job(lambda: None))
                 stop.wait(pace.uniform(0.0, 0.2))
             with lock:
                 jobs.extend(mine)
 
-        rt._trigger_guard = lossy_trigger
+        inside(rt)._trigger_guard = lossy_trigger
         try:
             loop = asyncio.get_running_loop()
             threads = asyncio.gather(
@@ -426,14 +425,14 @@ def test_under_load_every_job_is_taken_within_one_tick_of_its_turn(records):
             # The loss ends, and one wake-up takes whatever the last window
             # left: without the net, late, so the bound below says so.
             lifted.set()
-            await rt._submit_async(lambda: None)
+            await inside(rt)._submit_async(lambda: None)
             await loop.run_in_executor(
                 None, lambda: [job.future.result(timeout=5.0) for job in list(jobs)]
             )
-            assert time.monotonic() - rt._last_subscription_at < 2.0
+            assert time.monotonic() - inside(rt)._last_subscription_at < 2.0
         finally:
             stop.set()
-            del rt._trigger_guard
+            del inside(rt)._trigger_guard
             done()
 
     run(body)
@@ -467,10 +466,80 @@ def test_the_kind_is_the_method_a_job_was_written_in_never_its_arguments():
     assert _work_kind(_named("RosRuntime._rebuild_caps")) == "_rebuild_caps"
     assert _work_kind(_named("RosRuntime.stop.<locals>.teardown")) == "stop.teardown"
     assert _work_kind(_named("<lambda>")) == "<lambda>"
-    assert _work_kind(RosRuntime._destroy_all_cameras) == "_destroy_all_cameras"
+    assert _work_kind(home("_destroy_all_cameras")._destroy_all_cameras) == "_destroy_all_cameras"
     assert _work_kind(functools.partial(print, "frt_secret")) == "partial"
     secret = "job-with-a-secret"
     assert secret not in _work_kind(lambda: print(secret))  # noqa: T201
+
+
+#: The methods that hand the queue a job as themselves, a bound method.
+_QUEUED_AS_THEMSELVES = (
+    "_check_urdf_availability",
+    "_destroy_all_actions",
+    "_destroy_all_cameras",
+    "_destroy_all_publishers",
+    "_destroy_all_services",
+    "_destroy_all_subscriptions",
+    "_rebuild_caps",
+    "_report_current_camera_health",
+)
+
+#: The methods that hand the queue a lambda written in them.
+_QUEUED_AS_LAMBDAS = (
+    "_create_camera",
+    "_on_job_delivered",
+    "apply_actions",
+    "apply_cameras",
+    "apply_config",
+    "apply_publishers",
+    "apply_services",
+    "cancel_job",
+    "convert_newest_raw_frame",
+    "graph_snapshot",
+    "invoke",
+    "job_query",
+    "next_snapshot",
+    "publish",
+    "resolve_types",
+)
+
+
+@pytest.mark.parametrize("name", _QUEUED_AS_THEMSELVES)
+def test_a_method_queued_as_itself_is_named_by_its_own_name(name):
+    """A stall line names the job the same, whichever class of the runtime
+    the method is written in."""
+    assert _work_kind(getattr(home(name), name)) == name
+
+
+@pytest.mark.parametrize("name", _QUEUED_AS_LAMBDAS)
+def test_a_lambda_is_named_by_the_method_it_was_written_in(name):
+    method = getattr(home(name), name)
+    assert _work_kind(_named(method.__qualname__ + ".<locals>.<lambda>")) == name
+
+
+def test_stop_tears_down_the_publishers_first_each_kind_as_a_job_of_its_own():
+    """The publishers' parting failsafes go out before anything else is torn
+    down, and a kind that fails to go takes no other kind with it."""
+    torn_down = []
+
+    async def body(rt):
+        seam = inside(rt)
+        submit = seam._submit
+
+        def recording(fn, timeout):
+            torn_down.append(fn.__name__)
+            return submit(fn, timeout=timeout)
+
+        seam._submit = recording
+
+    run(body)
+    assert torn_down == [
+        "_destroy_all_publishers",
+        "_destroy_all_subscriptions",
+        "_destroy_all_actions",
+        "_destroy_all_services",
+        "_destroy_all_cameras",
+    ]
 
 
 # --- the hourly summary --------------------------------------------------------
@@ -478,14 +547,14 @@ def test_the_kind_is_the_method_a_job_was_written_in_never_its_arguments():
 
 def test_the_summary_names_the_periods_counters_and_starts_again(records):
     async def body(rt):
-        assert rt._work_summary_timer.timer_period_ns == int(WORK_SUMMARY_INTERVAL_S * 1e9)
+        assert inside(rt)._work_summary_timer.timer_period_ns == int(WORK_SUMMARY_INTERVAL_S * 1e9)
         for _ in range(5):
-            await rt._submit_async(lambda: None)
+            await inside(rt)._submit_async(lambda: None)
         with _lost_wake_ups(rt):  # noqa: SIM117
             with pytest.raises(_WAIT_TIMEOUT_ERRORS):
-                await rt._submit_async(lambda: None, timeout=0.3)
-        await rt._submit_async(rt._log_work_summary)
-        await rt._submit_async(rt._log_work_summary)
+                await inside(rt)._submit_async(lambda: None, timeout=0.3)
+        await inside(rt)._submit_async(inside(rt)._log_work_summary)
+        await inside(rt)._submit_async(inside(rt)._log_work_summary)
 
     run(body)
     first, second = records.summaries()
@@ -510,13 +579,13 @@ def test_a_failure_to_record_reaches_no_caller_and_is_logged_once(records, monke
         raise RuntimeError("the bookkeeping broke")
 
     async def body(rt):
-        monkeypatch.setattr(ros_runtime, "_work_kind", broken)
+        monkeypatch.setattr(where("_work_kind"), broken)
         with _lost_wake_ups(rt):
             for _ in range(2):
                 with pytest.raises(_WAIT_TIMEOUT_ERRORS):
-                    await rt._submit_async(lambda: None, timeout=0.2)
-        assert await rt._submit_async(lambda: "still works") == "still works"
-        await rt._submit_async(rt._log_work_summary)
+                    await inside(rt)._submit_async(lambda: None, timeout=0.2)
+        assert await inside(rt)._submit_async(lambda: "still works") == "still works"
+        await inside(rt)._submit_async(inside(rt)._log_work_summary)
 
     run(body)
     assert records.stalls() == []
@@ -538,7 +607,7 @@ def test_every_job_from_many_threads_is_taken_and_finished(records):
 
     async def body(rt):
         def enqueue_many(start):
-            mine = [rt._enqueue_job(lambda i=i: i) for i in range(start, start + 500)]
+            mine = [inside(rt)._enqueue_job(lambda i=i: i) for i in range(start, start + 500)]
             with lock:
                 jobs.extend(mine)
 

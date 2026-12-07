@@ -30,6 +30,7 @@ from sensor_msgs.msg import CompressedImage
 
 from fleetless_bridge import camera, camera_sources
 from fleetless_bridge.protocol import CameraConfig, MjpegSource
+from fleetless_bridge.runtime_seams import inside
 from test_ros_runtime import (
     _camera_cfg,
     _fake_live_factory,
@@ -130,7 +131,7 @@ async def _holds(rt, slug, data, timeout=5.0):
     """Waits until the camera's encoded slot holds exactly `data`."""
     deadline = time.monotonic() + timeout
     while True:
-        held = rt._cameras[slug].encoded.get()
+        held = inside(rt)._cameras[slug].encoded.get()
         if held is not None and bytes(held.data) == data:
             return held
         if time.monotonic() > deadline:
@@ -337,7 +338,7 @@ def test_a_camera_of_raw_images_keeps_nothing_encoded_and_is_served_as_before(mo
             await rt.apply_cameras(by_slug([_camera_cfg("front", width=WIDTH, height=HEIGHT)]))
             counters = _Counters(monkeypatch)
             wire = await _pull_snapshot(rt)
-            return wire, rt._cameras["front"].encoded.get(), dict(counters.calls)
+            return wire, inside(rt)._cameras["front"].encoded.get(), dict(counters.calls)
         finally:
             stop_pub()
 
@@ -360,11 +361,11 @@ def test_passthrough_holds_while_a_live_publisher_runs(monkeypatch):
         await rt.apply_cameras(by_slug([_cfg(snapshot_interval_seconds=1, fps=30)]))
         pub.wait_for_subscriber()
         await rt.start_live("front", "ws://livekit.invalid", "room", "token", "req-1")
-        assert "front" in rt._live_publishers
+        assert "front" in inside(rt)._live_publishers
         counters = _Counters(monkeypatch)
         await _deliver(rt, pub, first)
         # Live converts it: the frame reaches the holder the stream reads.
-        wait_until(lambda: rt._cameras["front"].latest.get() is not None)
+        wait_until(lambda: inside(rt)._cameras["front"].latest.get() is not None)
         converted_for_live = counters.calls["to_bgr"]
         wire = await _pull_snapshot(rt)
         after_snapshot = dict(counters.calls)
@@ -391,12 +392,12 @@ def test_a_changed_size_stops_passthrough_and_changing_it_back_resumes_it(monkey
     async def body(rt, pub):
         await rt.apply_cameras(by_slug([_cfg(snapshot_interval_seconds=1)]))
         pub.wait_for_subscriber()
-        adapter = rt._cameras["front"].adapter
+        adapter = inside(rt)._cameras["front"].adapter
         await _deliver(rt, pub, source)
         matching = await _pull_snapshot(rt)
 
         await rt.apply_cameras(by_slug([_cfg(snapshot_interval_seconds=1, width=32, height=24)]))
-        assert rt._cameras["front"].adapter is adapter  # same source, same subscription
+        assert inside(rt)._cameras["front"].adapter is adapter  # same source, same subscription
         counters = _Counters(monkeypatch)
         resized = await _pull_snapshot(rt)
         resized_calls = dict(counters.calls)
@@ -478,7 +479,7 @@ def test_an_mjpeg_stream_nobody_watches_is_not_decoded(monkeypatch):
         counters = _Counters(monkeypatch)
         for part in parts:
             await _deliver_part(rt, stream, part)
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         return dict(counters.calls), entry.latest.get(), entry.last_source_error
 
     calls, latest, error = _with_stream(body, monkeypatch)
@@ -538,8 +539,8 @@ def test_a_live_start_converts_the_newest_part_and_decoding_follows_the_stream(m
 
         await rt.start_live("front", "ws://livekit.invalid", "room", "token", "req-1")
         # The part that was held is the first picture of the stream.
-        wait_until(lambda: rt._cameras["front"].latest.get() is not None)
-        first = rt._cameras["front"].latest.get()
+        wait_until(lambda: inside(rt)._cameras["front"].latest.get() is not None)
+        first = inside(rt)._cameras["front"].latest.get()
         at_start = dict(counters.calls)
 
         # From here the adapter decodes every part as it arrives. Not within
@@ -547,7 +548,9 @@ def test_a_live_start_converts_the_newest_part_and_decoding_follows_the_stream(m
         # would drop.
         await asyncio.sleep(0.1)
         arriving = await _deliver_part(rt, stream, first_live)
-        wait_until(lambda: rt._cameras["front"].latest.get().timestamp_ms == arriving.timestamp_ms)
+        wait_until(
+            lambda: inside(rt)._cameras["front"].latest.get().timestamp_ms == arriving.timestamp_ms
+        )
         while_live = dict(counters.calls)
 
         await rt.stop_live("front", request_id="req-2")
@@ -581,8 +584,8 @@ def test_a_part_the_adapter_decodes_for_live_is_not_decoded_again_for_a_snapshot
         for part in parts:
             await _deliver_part(rt, stream, part)
         wait_until(lambda: counters.calls["imdecode"] == 3)
-        wait_until(lambda: rt._cameras["front"].latest.get() is not None)
-        held_for_the_lazy_path = rt._cameras["front"].raw.take()
+        wait_until(lambda: inside(rt)._cameras["front"].latest.get() is not None)
+        held_for_the_lazy_path = inside(rt)._cameras["front"].raw.take()
         before = dict(counters.calls)
         wire = await _pull_snapshot(rt)
         return before, held_for_the_lazy_path, wire, dict(counters.calls)
@@ -619,7 +622,7 @@ def test_a_camera_whose_frames_are_only_passed_through_is_restated_as_working(mo
         counters = _Counters(monkeypatch)
         held = await _deliver(rt, pub, source)
         await _pull_snapshot(rt)
-        assert rt._cameras["front"].latest.get() is None and counters.total == 0
+        assert inside(rt)._cameras["front"].latest.get() is None and counters.total == 0
         await _drain_camera_states(rt)
 
         await rt.report_current_camera_health()
@@ -641,7 +644,7 @@ def test_an_mjpeg_camera_nobody_watches_is_restated_as_working(monkeypatch):
 
         await rt.apply_cameras(by_slug([_mjpeg_cfg(snapshot_interval_seconds=3600)]))
         held = await _deliver_part(rt, stream, part)
-        assert rt._cameras["front"].latest.get() is None
+        assert inside(rt)._cameras["front"].latest.get() is None
         await _drain_camera_states(rt)
         await rt.report_current_camera_health()
         return await _drain_camera_states(rt), held
@@ -662,7 +665,7 @@ def test_the_restatement_is_dated_to_the_newer_of_the_two_frames(monkeypatch):
         pub.wait_for_subscriber()
         await _deliver(rt, pub, first)
         await _pull_snapshot(rt)  # another size: converted, so `latest` holds the first
-        converted = rt._cameras["front"].latest.get()
+        converted = inside(rt)._cameras["front"].latest.get()
         await asyncio.sleep(0.02)
         held = await _deliver(rt, pub, second)
         await _drain_camera_states(rt)
@@ -689,11 +692,11 @@ def test_a_live_start_is_not_refused_for_a_passed_through_camera_whose_stream_dr
         await rt.apply_cameras(by_slug([_mjpeg_cfg()]))
         await _deliver_part(rt, stream, part)
         await _pull_snapshot(rt)
-        entry = rt._cameras["front"]
+        entry = inside(rt)._cameras["front"]
         assert entry.latest.get() is None  # passed through: nothing was converted
         # The stream ends; the adapter reports it and goes into its backoff.
-        await rt._submit_async(
-            lambda: rt._on_source_error(
+        await inside(rt)._submit_async(
+            lambda: inside(rt)._on_source_error(
                 "front", entry, "source_unreachable", "could not reach the camera"
             )
         )
@@ -701,7 +704,7 @@ def test_a_live_start_is_not_refused_for_a_passed_through_camera_whose_stream_dr
         await rt.start_live("front", "ws://livekit.invalid", "room", "token", "req-1")
         states = await _drain_camera_states(rt)
         wait_until(lambda: entry.latest.get() is not None)
-        return "front" in rt._live_publishers, states, entry.latest.get().bgr.shape
+        return "front" in inside(rt)._live_publishers, states, entry.latest.get().bgr.shape
 
     live, states, first_picture = _with_stream(
         body, monkeypatch, live_publisher_factory=_fake_live_factory()
@@ -719,15 +722,15 @@ def test_a_camera_that_never_delivered_a_frame_is_still_answered_with_its_source
         from test_ros_runtime import _drain_camera_states
 
         await rt.apply_cameras(by_slug([_mjpeg_cfg()]))
-        entry = rt._cameras["front"]
-        await rt._submit_async(
-            lambda: rt._on_source_error(
+        entry = inside(rt)._cameras["front"]
+        await inside(rt)._submit_async(
+            lambda: inside(rt)._on_source_error(
                 "front", entry, "source_unreachable", "could not reach the camera"
             )
         )
         await _drain_camera_states(rt)
         await rt.start_live("front", "ws://livekit.invalid", "room", "token", "req-1")
-        return "front" in rt._live_publishers, await _drain_camera_states(rt)
+        return "front" in inside(rt)._live_publishers, await _drain_camera_states(rt)
 
     live, states = _with_stream(body, monkeypatch, live_publisher_factory=_fake_live_factory())
     assert not live

@@ -16,6 +16,7 @@ from test_ros_runtime import run
 
 from fleetless_bridge.live_settings import LiveSettings
 from fleetless_bridge.protocol import LIVE_DEFAULTS
+from fleetless_bridge.runtime_seams import inside
 
 _NAME = "live.max_packet_bytes"
 _RULE = "live.max_packet_bytes must be an integer in [576, 1350]"
@@ -23,7 +24,8 @@ _RULE = "live.max_packet_bytes must be an integer in [576, 1350]"
 
 def test_the_parameter_is_declared_with_the_vendored_default():
     async def body(rt):
-        return rt._node.get_parameter(_NAME).value, rt._node.describe_parameter(_NAME)
+        node = inside(rt)._node
+        return node.get_parameter(_NAME).value, node.describe_parameter(_NAME)
 
     value, descriptor = run(body)
     assert value == LIVE_DEFAULTS["max_packet_bytes"] == 1200
@@ -73,7 +75,7 @@ def test_a_parameter_set_reaches_the_callback_with_the_whole_layer():
 
     async def body(rt):
         rt.on_live_params(seen.append)
-        result = rt._node.set_parameters([Parameter(_NAME, Parameter.Type.INTEGER, 1000)])
+        result = inside(rt)._node.set_parameters([Parameter(_NAME, Parameter.Type.INTEGER, 1000)])
         await asyncio.sleep(0.1)
         return result, rt.live_params()
 
@@ -86,7 +88,7 @@ def test_a_parameter_set_reaches_the_callback_with_the_whole_layer():
 @pytest.mark.parametrize("value", [576, 1350])
 def test_the_bounds_themselves_are_accepted(value):
     async def body(rt):
-        result = rt._node.set_parameters([Parameter(_NAME, Parameter.Type.INTEGER, value)])
+        result = inside(rt)._node.set_parameters([Parameter(_NAME, Parameter.Type.INTEGER, value)])
         return result, rt.live_params()
 
     result, stored = run(body)
@@ -113,7 +115,7 @@ def test_a_value_outside_the_rule_is_refused_with_the_sentence(kind, value):
 
     async def body(rt):
         rt.on_live_params(seen.append)
-        result = rt._node.set_parameters([Parameter(_NAME, kind, value)])
+        result = inside(rt)._node.set_parameters([Parameter(_NAME, kind, value)])
         await asyncio.sleep(0.1)
         return result, rt.live_params()
 
@@ -130,7 +132,7 @@ def test_unsetting_the_parameter_is_refused_too():
     reads it at every greeting, so it stays declared."""
 
     async def body(rt):
-        result = rt._node.set_parameters([Parameter(_NAME, Parameter.Type.NOT_SET, None)])
+        result = inside(rt)._node.set_parameters([Parameter(_NAME, Parameter.Type.NOT_SET, None)])
         return result, rt.live_params()
 
     result, stored = run(body)
@@ -147,13 +149,15 @@ def test_each_group_hears_only_its_own_parameters():
     async def body(rt):
         rt.on_live_params(live.append)
         rt.on_low_bandwidth_params(mode.append)
-        rt._node.set_parameters([Parameter("use_sim_time", Parameter.Type.BOOL, False)])
+        inside(rt)._node.set_parameters([Parameter("use_sim_time", Parameter.Type.BOOL, False)])
         await asyncio.sleep(0.1)
         after_foreign = (list(live), list(mode))
-        rt._node.set_parameters([Parameter("low_bandwidth.mode", Parameter.Type.STRING, "on")])
+        inside(rt)._node.set_parameters(
+            [Parameter("low_bandwidth.mode", Parameter.Type.STRING, "on")]
+        )
         await asyncio.sleep(0.1)
         after_mode = (list(live), len(mode))
-        rt._node.set_parameters([Parameter(_NAME, Parameter.Type.INTEGER, 900)])
+        inside(rt)._node.set_parameters([Parameter(_NAME, Parameter.Type.INTEGER, 900)])
         await asyncio.sleep(0.1)
         return after_foreign, after_mode
 
@@ -172,13 +176,13 @@ def test_one_atomic_set_across_both_groups_is_refused_whole_if_either_is_bad():
     async def body(rt):
         rt.on_live_params(live.append)
         rt.on_low_bandwidth_params(mode.append)
-        bad_live = rt._node.set_parameters_atomically(
+        bad_live = inside(rt)._node.set_parameters_atomically(
             [
                 Parameter("low_bandwidth.mode", Parameter.Type.STRING, "on"),
                 Parameter(_NAME, Parameter.Type.INTEGER, 1401),
             ]
         )
-        bad_mode = rt._node.set_parameters_atomically(
+        bad_mode = inside(rt)._node.set_parameters_atomically(
             [
                 Parameter("low_bandwidth.enter_lag_ms", Parameter.Type.INTEGER, 50),
                 Parameter(_NAME, Parameter.Type.INTEGER, 900),
@@ -186,7 +190,7 @@ def test_one_atomic_set_across_both_groups_is_refused_whole_if_either_is_bad():
         )
         await asyncio.sleep(0.1)
         refused = (list(live), list(mode), rt.live_params(), rt.low_bandwidth_params()["mode"])
-        good = rt._node.set_parameters_atomically(
+        good = inside(rt)._node.set_parameters_atomically(
             [
                 Parameter("low_bandwidth.mode", Parameter.Type.STRING, "on"),
                 Parameter(_NAME, Parameter.Type.INTEGER, 900),
@@ -214,7 +218,8 @@ _ENCODER_RULE = "live.encoder must be one of software, auto, nvenc, vaapi, v4l2"
 
 def test_the_encoder_parameter_is_declared_as_software():
     async def body(rt):
-        return rt._node.get_parameter(_ENCODER).value, rt._node.describe_parameter(_ENCODER)
+        node = inside(rt)._node
+        return node.get_parameter(_ENCODER).value, node.describe_parameter(_ENCODER)
 
     value, descriptor = run(body)
     assert value == LIVE_DEFAULTS["encoder"] == "software"
@@ -228,7 +233,9 @@ def test_each_encoder_name_is_accepted_and_reaches_the_callback(value):
 
     async def body(rt):
         rt.on_live_params(seen.append)
-        result = rt._node.set_parameters([Parameter(_ENCODER, Parameter.Type.STRING, value)])
+        result = inside(rt)._node.set_parameters(
+            [Parameter(_ENCODER, Parameter.Type.STRING, value)]
+        )
         await asyncio.sleep(0.1)
         return result, rt.live_params()
 
@@ -256,7 +263,7 @@ def test_a_sixth_name_is_refused_with_the_list_and_nobody_is_told(kind, value):
 
     async def body(rt):
         rt.on_live_params(seen.append)
-        result = rt._node.set_parameters([Parameter(_ENCODER, kind, value)])
+        result = inside(rt)._node.set_parameters([Parameter(_ENCODER, kind, value)])
         await asyncio.sleep(0.1)
         return result, rt.live_params()
 
@@ -272,13 +279,13 @@ def test_both_live_parameters_in_one_set_are_judged_each_by_its_own_rule():
 
     async def body(rt):
         rt.on_live_params(seen.append)
-        bad = rt._node.set_parameters_atomically(
+        bad = inside(rt)._node.set_parameters_atomically(
             [
                 Parameter(_NAME, Parameter.Type.INTEGER, 900),
                 Parameter(_ENCODER, Parameter.Type.STRING, "h264"),
             ]
         )
-        good = rt._node.set_parameters_atomically(
+        good = inside(rt)._node.set_parameters_atomically(
             [
                 Parameter(_NAME, Parameter.Type.INTEGER, 900),
                 Parameter(_ENCODER, Parameter.Type.STRING, "auto"),
@@ -380,7 +387,7 @@ def test_a_changed_setting_applies_at_the_next_start_and_a_running_stream_keeps_
         await rt.apply_cameras(_camera())
         await rt.start_live("front", "ws://livekit.invalid", "room", "token", "req-1")
         rt.set_live_settings(LiveSettings(max_packet_bytes=1200, encoder="nvenc"))
-        still_running = ("front" in rt._live_publishers, publishers[0].stopped)
+        still_running = ("front" in inside(rt)._live_publishers, publishers[0].stopped)
         await rt.start_live("rear", "ws://livekit.invalid", "room", "token", "req-2")
         return still_running
 

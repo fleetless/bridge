@@ -2,6 +2,8 @@
 """Small utilities the client and runtime tests share."""
 
 import asyncio
+import contextlib
+import gc
 import time
 
 from fleetless_bridge.client import BridgeClient
@@ -148,3 +150,22 @@ async def drain_until_settled(rt, jobs, timeout=5.0):
         return len({u.job_id for u in terminal(updates)}) >= jobs
 
     return {u.job_id: u for u in reversed(terminal(await drain_until(rt, done, timeout)))}
+
+
+@contextlib.contextmanager
+def no_gc():
+    """No garbage collection inside the block, for a test that races a
+    deadline shorter than a full collection. Late in a long run, one full
+    collection holds the interpreter for about 70 ms; a test that gives the
+    bridge 50 ms then loses to the collector, not to the bridge, and which
+    test that happens to depends on where the collections fall, which any
+    change to the code moves. The bridge's own behaviour is the same either
+    way. The collector is back as it was when the block ends, however it
+    ends."""
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_enabled:
+            gc.enable()
