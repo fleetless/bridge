@@ -4,19 +4,23 @@
 Python's decoder recurses once per level and raises `RecursionError` past a
 limit of its own: about 940 levels on Humble's Python 3.10 (counted from the
 caller's stack, so it moves with it), 10,000 on Jazzy's 3.12, and on Lyrical's
-3.14 whatever the stack size allows (about 58,000 levels with 8 MB). One level
-past it the parser refuses the frame. At the limit the frame decodes, and
-whatever handles it next must not recurse its way out of `run()` either.
+3.14 whatever the stack size allows: about 58,000 levels on the 8 MB thread
+`fixed_stack` runs the session on, whatever `ulimit -s` says. One level past it
+the parser refuses the frame. At the limit the frame decodes, and whatever
+handles it next must not recurse its way out of `run()` either.
 """
 
 import asyncio
 import json
 import sys
 
+import pytest
 from fake_cloud import ROBOT_ID, FakeCloud
+from fixed_stack import on_a_fixed_stack
 from helpers import make_client, run_until
 
 import fleetless_bridge.client as client_module
+from fleetless_bridge.client import MAX_INCOMING_FRAME_BYTES
 
 _DEEP = "@@deep@@"
 
@@ -78,6 +82,8 @@ def _deepest_decodable(shape):
     caller, as `parse_cloud_message` calls it."""
     low, high = 1, 64
     while True:
+        if len(_frame(shape, high)) > MAX_INCOMING_FRAME_BYTES:
+            raise AssertionError("the decoder takes {} at every size accepted".format(shape))
         try:
             json.loads(_frame(shape, high))
         except RecursionError:
@@ -91,6 +97,15 @@ def _deepest_decodable(shape):
         except RecursionError:
             high = middle
     return low
+
+
+def _decodes_every_frame_this_client_accepts():
+    depth = MAX_INCOMING_FRAME_BYTES // 2
+    try:
+        json.loads("[" * depth + "]" * depth)
+    except RecursionError:
+        return False
+    return True
 
 
 def _stack_depth():
@@ -143,10 +158,15 @@ def test_run_survives_every_frame_at_the_deepest_nesting_the_decoder_takes(monke
 
         async with FakeCloud(sends_deep_frames) as cloud:
             client = make_client(cloud)
-            await run_until(client, lambda: {"type": "pong", "ts_ms": 99} in received)
+            await run_until(client, lambda: {"type": "pong", "ts_ms": 99} in received, timeout=30.0)
             return cloud.connections
 
-    connections = asyncio.run(scenario())
+    def session():
+        if _decodes_every_frame_this_client_accepts():
+            pytest.skip("no frame this client accepts is nested past this decoder's limit")
+        return asyncio.run(scenario())
+
+    connections = on_a_fixed_stack(session)
     assert connections == 1
     # Every frame parsed as deep in the stack as the limit was measured.
     assert len(set(parsed_at)) == 1, parsed_at
