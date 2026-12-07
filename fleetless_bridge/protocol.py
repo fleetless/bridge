@@ -78,6 +78,8 @@ from typing import (
     Union,
 )
 
+from fleetless_bridge import finite_json
+
 
 class FileLimit(TypedDict):
     max_bytes: int
@@ -2288,7 +2290,7 @@ def parse_cloud_message(raw: object) -> CloudMessage:
 
     try:
         try:
-            payload = json.loads(raw)
+            payload, finite = finite_json.loads(raw)
         except ValueError:
             return Unknown(raw, "frame is not valid JSON")
         if not isinstance(payload, dict):
@@ -2301,4 +2303,6 @@ def parse_cloud_message(raw: object) -> CloudMessage:
             return Unknown(raw, "unsupported message type {!r}".format(kind))
     except RecursionError:  # past the decoder's limit, or past `repr`'s below it
         return Unknown(raw, "frame is nested too deep to decode")
+    if not (finite or kind in {"ping", "hello_ok", "hello_error"}):  # no number read, or as None
+        return Unknown(raw, "frame has a number that is not finite")
     return parse(raw, payload)

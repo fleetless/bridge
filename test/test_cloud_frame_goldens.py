@@ -100,6 +100,7 @@ REFUSALS = {
     "config with a malformed shared message",
     "config without a usable doc",
     "config without a usable version",
+    "frame has a number that is not finite",
     "frame is not UTF-8",
     "frame is not a JSON object",
     "frame is not text",
