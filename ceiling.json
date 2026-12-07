@@ -1,7 +1,5 @@
 {
-  "pending": {
-    "fleetless_bridge/ros_runtime.py": "split into modules of its own (fleetless/fleetless#1393)"
-  },
+  "pending": {},
   "modules": {
     "fleetless_bridge/camera_sources.py": {
       "lines": 1611
@@ -28,7 +26,7 @@
       "lines": 2308
     },
     "fleetless_bridge/ros_runtime.py": {
-      "lines": 7367
+      "lines": 1213
     },
     "scripts/internal_markers.py": {
       "lines": 2102
@@ -103,55 +101,68 @@
     },
     "fleetless_bridge/ros_runtime.py": {
       "RosRuntime.__init__": {
-        "lines": 332
-      },
-      "RosRuntime._apply_cameras": {
-        "lines": 99
-      },
-      "RosRuntime._asset_upload_headers": {
-        "lines": 83
-      },
-      "RosRuntime._cancel_job": {
-        "lines": 161,
-        "complexity": 17
-      },
-      "RosRuntime._check_action_server_liveness": {
-        "lines": 122
-      },
-      "RosRuntime._create_camera": {
-        "lines": 187
-      },
-      "RosRuntime._emit_job_heartbeats": {
-        "lines": 95
-      },
-      "RosRuntime._extract_dae_texture_references": {
-        "lines": 88
-      },
-      "RosRuntime._next_snapshot": {
-        "lines": 106
-      },
-      "RosRuntime._on_goal_response": {
-        "lines": 86
-      },
-      "RosRuntime._run_asset_sync": {
-        "lines": 460,
-        "complexity": 32
-      },
-      "RosRuntime._settle_orphaned_job": {
-        "lines": 89
-      },
-      "RosRuntime._start_live": {
-        "lines": 313,
-        "complexity": 17
-      },
-      "RosRuntime._upload_asset_bytes": {
-        "lines": 101
-      },
-      "RosRuntime._upload_asset_stream": {
-        "lines": 105
+        "lines": 131
       },
       "RosRuntime.start": {
         "lines": 136
+      }
+    },
+    "fleetless_bridge/runtime_actions.py": {
+      "RuntimeActions._settle_orphaned_job": {
+        "lines": 89
+      }
+    },
+    "fleetless_bridge/runtime_asset_files.py": {
+      "AssetFiles._extract_dae_texture_references": {
+        "lines": 88
+      }
+    },
+    "fleetless_bridge/runtime_asset_upload.py": {
+      "AssetUploads._asset_upload_headers": {
+        "lines": 83
+      },
+      "AssetUploads._upload_asset_bytes": {
+        "lines": 101
+      },
+      "AssetUploads._upload_asset_stream": {
+        "lines": 105
+      }
+    },
+    "fleetless_bridge/runtime_camera_set.py": {
+      "RuntimeCameras._apply_cameras": {
+        "lines": 99
+      },
+      "RuntimeCameras._create_camera": {
+        "lines": 187
+      }
+    },
+    "fleetless_bridge/runtime_goal_events.py": {
+      "RuntimeGoalEvents._emit_job_heartbeats": {
+        "lines": 95
+      },
+      "RuntimeGoalEvents._on_goal_response": {
+        "lines": 86
+      }
+    },
+    "fleetless_bridge/runtime_goal_watch.py": {
+      "RuntimeGoalWatch._check_action_server_liveness": {
+        "lines": 122
+      }
+    },
+    "fleetless_bridge/runtime_jobs.py": {
+      "RuntimeJobs._cancel_job": {
+        "lines": 134
+      }
+    },
+    "fleetless_bridge/runtime_live.py": {
+      "RuntimeLive._start_live": {
+        "lines": 313,
+        "complexity": 17
+      }
+    },
+    "fleetless_bridge/runtime_snapshots.py": {
+      "RuntimeSnapshots._next_snapshot": {
+        "lines": 106
       }
     },
     "scripts/internal_markers.py": {
