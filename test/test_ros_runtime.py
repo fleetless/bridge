@@ -1792,24 +1792,11 @@ def test_a_second_invoke_of_a_running_slug_is_refused_busy():
             # server pointer is invalid" exception on the server's own
             # spin thread. Draining until job-1 also reaches its own
             # terminal state avoids the race.
-            updates = []
-            pending = {"job-1", "job-2"}
-            while pending:
-                update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=10.0)
-                updates.append(update)
-                if update.job_id in pending and update.state in (
-                    "succeeded",
-                    "failed",
-                    "cancelled",
-                    "lost",
-                ):
-                    pending.discard(update.job_id)
-            return updates
+            return await drain_until_settled(rt, 2, timeout=10.0)
         finally:
             stop_server()
 
-    updates = run(body)
-    busy = next(u for u in updates if u.job_id == "job-2")
+    busy = run(body)["job-2"]
     assert busy.state == "failed"
     assert busy.error[0] == "busy"
 
@@ -2966,14 +2953,6 @@ def test_an_action_server_that_recovers_within_1s_is_never_declared_lost():
             stop_server()
             raise
 
-        # Started here, not after stop_server() returns — see the sibling
-        # test above: a node destroyed while its callback thread is
-        # mid-`time.sleep` can itself take a couple of real seconds to tear
-        # down. Sleeping a *fixed* 1.0s after that teardown would let the
-        # real outage run well past the 3s debounce purely on teardown time;
-        # topping up to 1.0s *total* since the outage began keeps this test's
-        # own "about 1s, a third of the debounce" premise true regardless of
-        # how long stop_server() itself takes.
         # The watchdog's own reads from here on: a witness that the outage
         # happened at all. A leftover `/count` server once answered for the
         # stopped one, and this test passed with no outage (fleetless#1393).
@@ -2985,6 +2964,14 @@ def test_an_action_server_that_recovers_within_1s_is_never_declared_lost():
             return value
 
         rt._actions["count"].client.server_is_ready = read_by_watchdog
+        # Started here, not after stop_server() returns — see the sibling
+        # test above: a node destroyed while its callback thread is
+        # mid-`time.sleep` can itself take a couple of real seconds to tear
+        # down. Sleeping a *fixed* 1.0s after that teardown would let the
+        # real outage run well past the 3s debounce purely on teardown time;
+        # topping up to 1.0s *total* since the outage began keeps this test's
+        # own "about 1s, a third of the debounce" premise true regardless of
+        # how long stop_server() itself takes.
         outage_started = time.monotonic()
         stop_server()
         remaining = 1.0 - (time.monotonic() - outage_started)
@@ -3080,14 +3067,17 @@ def test_the_fibonacci_server_stops_within_1s_with_a_goal_in_flight(ros):
     within 1 s with a goal in flight" — the premise the recovery test's
     "about 1 s" outage rests on."""
     stop_server = _start_fibonacci_server(steps=60, step_delay=0.05)
-    _goal_id, _goal_handle, stop_client = _send_goal_directly()
-    try:
-        wait_until(stop_server.executing, message="the goal never started executing")
-        started = time.monotonic()
-        stop_server()
-        elapsed = time.monotonic() - started
+    try:  # `stop()` returns at once if the timed stop below already ran
+        _goal_id, _goal_handle, stop_client = _send_goal_directly()
+        try:
+            wait_until(stop_server.executing, message="the goal never started executing")
+            started = time.monotonic()
+            stop_server()
+            elapsed = time.monotonic() - started
+        finally:
+            stop_client()
     finally:
-        stop_client()
+        stop_server()
     assert elapsed < 1.0
 
 
@@ -3109,14 +3099,17 @@ def test_the_fibonacci_server_stop_is_bounded_even_if_the_callback_is_not(ros):
     handler = _RecordingHandler()
     _fibonacci_server_log.addHandler(handler)
     stop_server = _start_fibonacci_server(steps=3, step_delay=10.0)
-    _goal_id, _goal_handle, stop_client = _send_goal_directly()
-    try:
-        wait_until(stop_server.executing, message="the goal never started executing")
-        started = time.monotonic()
-        stop_server()
-        elapsed = time.monotonic() - started
+    try:  # `stop()` returns at once if the timed stop below already ran
+        _goal_id, _goal_handle, stop_client = _send_goal_directly()
+        try:
+            wait_until(stop_server.executing, message="the goal never started executing")
+            started = time.monotonic()
+            stop_server()
+            elapsed = time.monotonic() - started
+        finally:
+            stop_client()
     finally:
-        stop_client()
+        stop_server()
         _fibonacci_server_log.removeHandler(handler)
     assert elapsed < _FIBONACCI_STOP_JOIN_TIMEOUT_S + 1.0
     assert any(r.levelno == logging.WARNING for r in handler.records)
@@ -3142,7 +3135,6 @@ def test_a_late_result_after_action_server_lost_is_silently_ignored():
             # Confirmed ready first — see the vanishing-server test above for why
             # (seeded directly, not polled for real — same reasoning there).
             rt._actions["count"].liveness_confirmed_ready = True
-
         except BaseException:
             stop_server()
             raise
@@ -3569,14 +3561,17 @@ def test_cancel_by_slug_cancels_every_goal_active_on_the_action():
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             rt.set_robot_id("robot-xyz")
             goal_a, _handle_a, stop_a = _send_goal_directly("/count", order=5)
-            goal_b, _handle_b, stop_b = _send_goal_directly("/count", order=5)
             try:
-                wait_until(lambda: len(rt.jobs.job_ids_on("count")) == 2, timeout=3.0)
-                outcome = await rt.cancel_job("count", None)
-                ended = {u.goal_id: u.state for u in (await drain_until_settled(rt, 2)).values()}
+                goal_b, _handle_b, stop_b = _send_goal_directly("/count", order=5)
+                try:
+                    wait_until(lambda: len(rt.jobs.job_ids_on("count")) == 2, timeout=3.0)
+                    outcome = await rt.cancel_job("count", None)
+                    settled = await drain_until_settled(rt, 2)
+                    ended = {u.goal_id: u.state for u in settled.values()}
+                finally:
+                    stop_b()
             finally:
                 stop_a()
-                stop_b()
             return ended, goal_a, goal_b, outcome
         finally:
             stop_server()
@@ -3601,15 +3596,17 @@ def test_removing_an_action_settles_every_job_running_on_it():
             await rt.apply_actions(by_slug([_action_cfg("count")]))
             rt.set_robot_id("robot-xyz")
             goal_a, _handle_a, stop_a = _send_goal_directly("/count", order=5)
-            goal_b, _handle_b, stop_b = _send_goal_directly("/count", order=5)
             try:
-                wait_until(lambda: len(rt.jobs.job_ids_on("count")) == 2, timeout=3.0)
-                await rt.apply_actions({})
-                settled = await drain_until_settled(rt, 2)
-                ended = {u.goal_id: (u.state, u.error[0]) for u in settled.values()}
+                goal_b, _handle_b, stop_b = _send_goal_directly("/count", order=5)
+                try:
+                    wait_until(lambda: len(rt.jobs.job_ids_on("count")) == 2, timeout=3.0)
+                    await rt.apply_actions({})
+                    settled = await drain_until_settled(rt, 2)
+                    ended = {u.goal_id: (u.state, u.error[0]) for u in settled.values()}
+                finally:
+                    stop_b()
             finally:
                 stop_a()
-                stop_b()
             return ended, goal_a, goal_b
         finally:
             stop_server()
@@ -5650,10 +5647,7 @@ def test_invoking_beyond_the_tracked_job_bound_is_refused_job_queue_full():
             # The bound is already met by three still-running jobs — the
             # fourth must never reach the service at all.
             await rt.invoke("job-4", "svc-4", {}, patience_ms=15000)
-            updates = []
-            while len([u for u in updates if u.job_id == "job-4"]) == 0:
-                updates.append(await asyncio.wait_for(rt.jobs.updates.get(), timeout=5.0))
-            return updates
+            return await drain_until(rt, lambda us: us[-1].job_id == "job-4")
         finally:
             stop_server()
 
