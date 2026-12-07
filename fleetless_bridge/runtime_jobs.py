@@ -11,7 +11,7 @@ import logging
 import pathlib
 import time
 import uuid
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from fleetless_bridge import params, sampling
 from fleetless_bridge.goal_state import save_mapping
@@ -373,7 +373,7 @@ class RuntimeJobs(RuntimePart):
             lambda fut, job_id=job_id, slug=slug: self._on_goal_response(job_id, slug, fut)
         )
 
-    def _cancel_job(  # noqa: C901
+    def _cancel_job(
         self, slug: str, job_id: Optional[str], own_only: bool = False
     ) -> Tuple[List[Tuple[str, str, "concurrent.futures.Future"]], Optional[Tuple[str, str]]]:
         """Cancel by goal id, through the tracker — the one cancel
@@ -463,34 +463,7 @@ class RuntimeJobs(RuntimePart):
             return targets, None
 
         if job_id is None:
-            active_goal_ids = tracker.active_goal_ids()
-            pending = [
-                held_id
-                for held_id in held
-                if held_id in self._goal_deadlines
-                and self._job_goal_ids.get(held_id) not in active_goal_ids
-            ]
-            if not active_goal_ids and not pending:
-                if held:
-                    log.info(
-                        "Cancel for slug %r (job %r): no ROS-level cancel exists for this job",
-                        slug,
-                        held[0],
-                    )
-                else:
-                    log.info("Cancel for slug %r: nothing running, silent no-op", slug)
-                return targets, None
-            for held_id in pending:
-                targets.append(
-                    (
-                        held_id,
-                        self._job_goal_ids[held_id],
-                        self._remember_pending_cancel(slug, held_id),
-                    )
-                )
-            for goal_id in sorted(active_goal_ids):
-                send(self._job_id_for_goal(slug, tracker, goal_id), goal_id)
-            return targets, None
+            return self._cancel_every_goal(slug, tracker, held, targets, send)
 
         if job_id not in held:
             external_goal_ids = tracker.external_goal_ids()
@@ -533,6 +506,46 @@ class RuntimeJobs(RuntimePart):
             slug,
             job_id,
         )
+        return targets, None
+
+    def _cancel_every_goal(
+        self,
+        slug: str,
+        tracker: GoalTracker,
+        held: List[str],
+        targets: List[Tuple[str, str, "concurrent.futures.Future"]],
+        send: Callable[[Optional[str], str], None],
+    ) -> Tuple[List[Tuple[str, str, "concurrent.futures.Future"]], None]:
+        """`_cancel_job` with no job named: every goal active on the action is
+        sent a cancel, and an own goal not yet accepted has its cancel
+        remembered for when it is."""
+        active_goal_ids = tracker.active_goal_ids()
+        pending = [
+            held_id
+            for held_id in held
+            if held_id in self._goal_deadlines
+            and self._job_goal_ids.get(held_id) not in active_goal_ids
+        ]
+        if not active_goal_ids and not pending:
+            if held:
+                log.info(
+                    "Cancel for slug %r (job %r): no ROS-level cancel exists for this job",
+                    slug,
+                    held[0],
+                )
+            else:
+                log.info("Cancel for slug %r: nothing running, silent no-op", slug)
+            return targets, None
+        for held_id in pending:
+            targets.append(
+                (
+                    held_id,
+                    self._job_goal_ids[held_id],
+                    self._remember_pending_cancel(slug, held_id),
+                )
+            )
+        for goal_id in sorted(active_goal_ids):
+            send(self._job_id_for_goal(slug, tracker, goal_id), goal_id)
         return targets, None
 
     def _job_id_for_goal(self, slug: str, tracker: GoalTracker, goal_id: str) -> Optional[str]:
