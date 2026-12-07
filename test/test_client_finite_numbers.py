@@ -162,3 +162,69 @@ def test_a_hello_error_with_a_number_that_is_not_finite_still_stops_the_bridge(t
             return reason, cloud.connections
 
     assert asyncio.run(scenario()) == (StopReason.REJECTED, 1)
+
+
+def _strict(raw):
+    """`raw` as the cloud's `JSON.parse` reads it: no `NaN`, no `Infinity`."""
+
+    def refuse(token):
+        raise ValueError("{} is not JSON".format(token))
+
+    return json.loads(raw, parse_constant=refuse)
+
+
+def test_a_sample_scaled_past_a_floats_range_goes_out_as_null():
+    """21.5 times a scale of 1e308 is an infinity. It goes out as `null`,
+    which the cloud reads, rather than as `Infinity`, which its
+    `JSON.parse` refuses with the whole frame. The same reading under a
+    scale of 2 goes out as 43.0. A real runtime, a real topic."""
+    import threading
+
+    import rclpy
+    from rclpy.executors import SingleThreadedExecutor
+    from std_msgs.msg import Float64
+
+    from fleetless_bridge.ros_runtime import RosRuntime
+
+    topic = "/finite_numbers_reading"
+    datapoint = {"topic": topic, "type": "std_msgs/msg/Float64", "field": "data"}
+    datapoints = {
+        "overflowing": {**datapoint, "numeric": {"scale": 1e308}},
+        "doubled": {**datapoint, "numeric": {"scale": 2.0}},
+    }
+    seen = {}
+
+    async def behavior(session):
+        await session.recv_hello()
+        await session.accept(ROBOT_ID)
+        await session.send_config(1, datapoints)
+        while len(seen) < len(datapoints):
+            raw = await session.recv_raw()
+            frame = _strict(raw)
+            if frame.get("type") == "datapoint":
+                seen.setdefault(frame["slug"], frame["value"])
+        await session.drain()
+
+    async def scenario():
+        rt = RosRuntime(node_name="test_finite_numbers_rt")
+        rt.start(asyncio.get_event_loop())  # owns rclpy.init() from here on
+        node = rclpy.create_node("test_finite_numbers_pub")
+        executor = SingleThreadedExecutor()
+        executor.add_node(node)
+        thread = threading.Thread(target=executor.spin, daemon=True)
+        thread.start()
+        publisher = node.create_publisher(Float64, topic, 10)
+        timer = node.create_timer(0.05, lambda: publisher.publish(Float64(data=21.5)))
+        try:
+            async with FakeCloud(behavior) as cloud:
+                client = make_client(cloud, ros=rt)
+                await run_until(client, lambda: len(seen) == len(datapoints), timeout=30.0)
+        finally:
+            timer.cancel()
+            executor.shutdown()
+            node.destroy_node()
+            thread.join(timeout=5.0)
+            rt.stop()
+
+    asyncio.run(scenario())
+    assert seen == {"overflowing": None, "doubled": 43.0}

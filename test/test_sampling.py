@@ -203,6 +203,17 @@ def test_scale_and_offset_never_touch_a_bool_even_though_its_an_int_in_python():
     assert apply_scale_offset(True, scale=100, offset=0) is True
 
 
+def test_a_scaled_value_past_a_floats_range_goes_out_as_null():
+    """Finite numbers can overflow: 21.5 times 1e308 is an infinity, which
+    `json.dumps` writes as a bare `Infinity` and the cloud's `JSON.parse`
+    refuses with the whole frame. `null`, as for any value that is not
+    finite (`_finite_or_null`)."""
+    assert apply_scale_offset(21.5, scale=1e308, offset=0) is None
+    assert apply_scale_offset(21.5, scale=-1e308, offset=None) is None
+    assert apply_scale_offset(1e308, scale=None, offset=1e308) is None
+    assert apply_scale_offset(1.5, scale=1e308, offset=0) == 1.5e308
+
+
 # --- rate policies ------------------------------------------------------------
 
 
