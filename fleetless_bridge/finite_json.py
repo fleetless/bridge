@@ -70,9 +70,15 @@ def _has_309_digits_in_a_row(raw: str, samples: str) -> bool:
     characters in a row take in two consecutive multiples of 154, and the
     155 characters from one to the other. So such a run shows as two
     adjacent digits among the samples, with only digits between them. Never
-    `False` for a frame that has one; `True` for a few others (`isdigit`
-    takes any script's digits), which then take the slower decoder and are
-    read the same."""
+    `False` for a frame that has one. `True` too for any run of 155 digits
+    that starts at a multiple of 154, in a string as much as in a number
+    (and `isdigit` takes any script's digits between the two samples).
+
+    Such a frame takes the slower decoder, which reads it the same but for
+    depth: each integer costs it a call, so a frame whose deepest value is
+    an integer reaches the nesting limit 2 levels earlier on Python 3.10 and
+    3 on 3.12 and 3.14. `parse_cloud_message` refuses it as nested too deep;
+    nothing raises."""
     for pair in _TWO_DIGITS.finditer(samples):
         start = pair.start() * 154
         if raw[start : start + 155].isdigit():
