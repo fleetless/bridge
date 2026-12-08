@@ -112,7 +112,7 @@ class _RosSourceAdapter(camera_sources.CameraSourceAdapter):
 
     A `CompressedImage` is also kept as the source encoded it: `encoded`
     gets a reference to its data on every message, watched or not, so a
-    snapshot can be those bytes unchanged (`RosRuntime._passthrough_snapshot`).
+    snapshot can be those bytes unchanged (`RuntimeSnapshots._passthrough_snapshot`).
     Nothing is read here, the `format` string least of all: what the bytes
     are is found out when a snapshot is due."""
 

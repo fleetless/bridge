@@ -127,7 +127,7 @@ def save_mapping(
     disk before the bytes it points at.
 
     Raises `OSError` for a directory it cannot create or a file it cannot
-    write — the caller (`RosRuntime._save_goal_mapping`) decides what a
+    write — the caller (`RuntimeJobs._save_goal_mapping`) decides what a
     failed write means, since only it knows whether it runs on the
     executor thread."""
     path.parent.mkdir(parents=True, exist_ok=True)

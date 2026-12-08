@@ -684,7 +684,7 @@ class CloudInvoke:
     by the time the frame is on this socket somebody has decided (contracts'
     own doc comment). Used for goal acceptance in place of the constant
     `GOAL_ACCEPT_TIMEOUT_S` (ros_runtime.py) used to be — see
-    `RosRuntime._invoke_action`."""
+    `RuntimeJobs._invoke_action`."""
 
     job_id: str
     slug: str
@@ -701,7 +701,7 @@ class CloudCancel:
     stop). A non-`None` id that does not match what is currently running on
     `slug` must cancel **nothing** and must not fall back to the slug — a
     caller who named an id has ruled out "whatever is running" as the
-    answer (see `RosRuntime._cancel_job`).
+    answer (see `RuntimeJobs._cancel_job`).
 
     `request_id` (protocol 5, required) is echoed on the `cancel_result`
     that answers this frame, so the cloud can tell its caller what the

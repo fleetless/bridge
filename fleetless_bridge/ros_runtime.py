@@ -57,14 +57,14 @@ It does not live in this file any more. It runs in a process of its own
 (`failsafe.py`, `failsafe_process.py`; fleetless/fleetless#1124), because a
 thread here needs this interpreter's GIL to publish, and under a busy
 executor that made it up to hundreds of milliseconds late. That process owns
-the only writer of every publisher: `_publish` builds the client's message
-here, as before, and hands it over serialized, so the failsafe always lands
-after every command that came before it. A publish is refused while the
-watchdog is not `ok` (fail closed).
+the only writer of every publisher: `RuntimePublishers._publish` builds the
+client's message in this process, as before, and hands it over serialized,
+so the failsafe always lands after every command that came before it. A
+publish is refused while the watchdog is not `ok` (fail closed).
 
-What stays here is the shared watchdog tick for goals, service calls and
-terminal results (`_check_watchdogs`), and it exists only while one of them
-is due (`_watchdog_needed`).
+What stays in this process is the shared watchdog tick for goals, service
+calls and terminal results (`RuntimeGoalWatch._check_watchdogs`), and it
+exists only while one of them is due (`RuntimeGoalWatch._watchdog_needed`).
 """
 
 from __future__ import annotations  # noqa: I001
@@ -335,8 +335,8 @@ def _work_kind(fn) -> str:
     """What a job is, for a log line: the name of the function, never its
     arguments. Most jobs are lambdas, whose `__name__` is `<lambda>`; the
     method they were written in names them instead.
-    `RosRuntime.next_snapshot.<locals>.<lambda>` is `next_snapshot`,
-    `RosRuntime._rebuild_caps` is `_rebuild_caps`,
+    `RuntimeSnapshots.next_snapshot.<locals>.<lambda>` is `next_snapshot`,
+    `RuntimeSubscriptions._rebuild_caps` is `_rebuild_caps`,
     `RosRuntime.stop.<locals>.teardown` is `stop.teardown`. Asked only when
     a line is written, never at enqueue."""
     qualname = getattr(fn, "__qualname__", None) or getattr(fn, "__name__", None)

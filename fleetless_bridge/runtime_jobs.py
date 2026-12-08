@@ -32,7 +32,7 @@ log = logging.getLogger("fleetless_bridge.ros_runtime")
 
 
 # How often, at most, a failed write of the persisted goal mapping is
-# logged (`RosRuntime._save_goal_mapping`). A state directory that cannot
+# logged (`RuntimeJobs._save_goal_mapping`). A state directory that cannot
 # be written usually stays that way, and every own job would otherwise log
 # the same line twice.
 GOAL_STATE_ERROR_LOG_INTERVAL_S = 60.0
