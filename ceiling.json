@@ -41,7 +41,7 @@
       "lines": 2199
     },
     "test/test_ros_runtime.py": {
-      "lines": 11391
+      "lines": 11389
     }
   },
   "functions": {
@@ -212,12 +212,6 @@
       },
       "test_a_restart_longer_than_the_result_bound_still_asks_the_server.body": {
         "lines": 82
-      },
-      "test_dae_per_file_sentinels_share_the_sync_wide_reference_ceiling": {
-        "lines": 83
-      },
-      "test_run_asset_sync_caps_dae_references_across_the_whole_sync": {
-        "lines": 81
       }
     },
     "tools/capture_camera_state.py": {
