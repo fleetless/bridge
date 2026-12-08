@@ -519,7 +519,8 @@ def test_a_lambda_is_named_by_the_method_it_was_written_in(name):
 
 def test_stop_tears_down_the_publishers_first_each_kind_as_a_job_of_its_own():
     """The publishers' parting failsafes go out before anything else is torn
-    down, and a kind that fails to go takes no other kind with it."""
+    down, each kind in a job of its own. That a kind that fails to go takes
+    no other kind with it is the next test's."""
     torn_down = []
 
     async def body(rt):
@@ -540,6 +541,65 @@ def test_stop_tears_down_the_publishers_first_each_kind_as_a_job_of_its_own():
         "_destroy_all_services",
         "_destroy_all_cameras",
     ]
+
+
+_TEARDOWNS = (
+    "_destroy_all_publishers",
+    "_destroy_all_subscriptions",
+    "_destroy_all_actions",
+    "_destroy_all_services",
+    "_destroy_all_cameras",
+)
+
+
+@pytest.mark.parametrize("failing", _TEARDOWNS)
+def test_a_kind_that_fails_to_go_on_stop_takes_no_other_kind_with_it(records, failing):
+    """One kind's teardown raises on the executor thread; `stop()` logs it
+    and every other kind is still torn down, the failsafe stopped and ROS
+    shut down. One `try` around all five would leave the kinds after the
+    failing one standing, a camera thread inside `rclpy.shutdown()` among
+    them.
+
+    **What makes this fail**: move `stop()`'s `try` from around each
+    teardown to around the whole loop."""
+    ran = []
+    failsafe_stopped = []
+
+    async def body(rt):
+        seam = inside(rt)
+        submit = seam._submit
+
+        def failing_on_the_executor(name):
+            def teardown():
+                raise RuntimeError("{} would not go".format(name))
+
+            return teardown
+
+        def one_failing(fn, timeout):
+            name = fn.__name__
+            if name == failing:
+                return submit(failing_on_the_executor(name), timeout=timeout)
+            result = submit(fn, timeout=timeout)
+            ran.append(name)
+            return result
+
+        seam._submit = one_failing
+        failsafe = seam._failsafe
+        stop = failsafe.stop
+
+        def recording_stop():
+            failsafe_stopped.append(True)
+            return stop()
+
+        failsafe.stop = recording_stop
+
+    run(body)
+    assert ran == [name for name in _TEARDOWNS if name != failing]
+    assert failsafe_stopped == [True]
+    assert [m for m in records.messages(logging.ERROR) if m.startswith("Error during ")] == [
+        "Error during {} on shutdown".format(failing)
+    ]
+    assert not rclpy.ok()
 
 
 # --- the hourly summary --------------------------------------------------------
