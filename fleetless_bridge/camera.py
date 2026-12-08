@@ -354,7 +354,7 @@ class RawFrame:
     #: `None` when nobody recorded it: `0.0` would be a reading too, and say
     #: the message arrived when the clock started. `RawFrameHolder.set`
     #: always records it; a reader takes `None` as "now"
-    #: (`RosRuntime._on_source_frame`).
+    #: (`RuntimeCameraFrames._on_source_frame`).
     arrived_s: Optional[float] = None
 
 
@@ -370,7 +370,7 @@ class RawFrameHolder:
 
     `take()` — unlike `LatestFrameHolder.get()` — clears the slot: the
     frame is converted at most once, by whichever path consumes it. There
-    are two, and both go through `RosRuntime._convert_due_raw_frame`: the
+    are two, and both go through `RuntimeSnapshots._convert_due_raw_frame`: the
     dueness walk of `_next_snapshot`, and the moment live wants a picture —
     a live start, or a paused publisher resuming
     (`RosRuntime.convert_newest_raw_frame`). Written on the executor thread

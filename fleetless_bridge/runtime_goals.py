@@ -106,7 +106,7 @@ class GoalTracker:
     goals *this* client itself sent.
 
     Sending a goal still goes through the ordinary, public `ActionClient`
-    (`RosRuntime._invoke_action` keeps doing that, and now also passes it
+    (`RuntimeJobs._invoke_action` keeps doing that, and now also passes it
     a bridge-chosen `goal_uuid` instead of taking rclpy's random one, so
     the tracker can be told the goal's id *before* the goal is even sent —
     see B3's persisted mapping). What this tracker adds is the other four
@@ -149,7 +149,7 @@ class GoalTracker:
         self._terminal_seen_at: Dict[str, float] = {}
         self._on_terminal_status = on_terminal_status
         # Told after every status snapshot, so a goal nobody here sent makes
-        # the watchdog tick exist (`RosRuntime._arm_watchdog`).
+        # the watchdog tick exist (`RuntimeGoalWatch._arm_watchdog`).
         self._on_status_seen = on_status
         # Goal ids `forget_own_goal` just dropped, until a status snapshot
         # names the goal ended or no longer names it — see there. A dict
@@ -227,7 +227,7 @@ class GoalTracker:
 
     def forget_own_goal(self, goal_id: str) -> None:
         """Called once *any* job for this goal id is settled (any terminal
-        state) — `RosRuntime._forget_goal_mapping` calls it uniformly
+        state) — `RuntimeJobs._forget_goal_mapping` calls it uniformly
         for an own job and an external one alike, since both share the
         same `_job_goal_ids` map from protocol 5 on. Drops the goal from
         every part of this tracker's state, including `_status`: the
@@ -270,7 +270,7 @@ class GoalTracker:
     def terminal_seen_at(self, goal_id: str) -> Optional[float]:
         """When this process first saw `goal_id` end, or `None`. A restarted
         process starts empty: the time a previous one saw it end is evidence
-        that it ended, not a clock (`RosRuntime._check_reconciled_goals`)."""
+        that it ended, not a clock (`RuntimeGoalWatch._check_reconciled_goals`)."""
         return self._terminal_seen_at.get(goal_id)
 
     def active_goal_ids(self) -> Set[str]:
@@ -328,7 +328,7 @@ class GoalTracker:
 
     def cancel_service_ready(self) -> bool:
         """Whether the `cancel_goal` service is matched. `cancel` does not
-        gate on it (see there); `RosRuntime._cancel_job` reads it only once
+        gate on it (see there); `RuntimeJobs._cancel_job` reads it only once
         the liveness check already holds the server gone."""
         return self._cancel_client.service_is_ready()
 
@@ -339,7 +339,7 @@ class GoalTracker:
         topic's transient-local durability) sent before the server-side
         endpoint has matched this brand-new client is genuinely dropped,
         and a freshly-restarted process always has a brand-new client.
-        `RosRuntime._check_reconciled_goals` polls this on its watchdog
+        `RuntimeGoalWatch._check_reconciled_goals` polls this on its watchdog
         tick rather than blocking the executor thread in
         `wait_for_service`."""
         return self._result_client.service_is_ready()
@@ -359,7 +359,7 @@ class GoalTracker:
 @dataclass
 class _ReconciledGoal:
     """A persisted goal re-attached after a restart, from the config that
-    created its slug's action until its job settles (`RosRuntime._reconciling`).
+    created its slug's action until its job settles (`RuntimeGoalWatch._reconciling`).
     Every time is `time.monotonic()`. Executor-thread state."""
 
     slug: str

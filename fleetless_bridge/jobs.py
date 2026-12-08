@@ -313,7 +313,7 @@ class JobManager:
     def origin_of(self, job_id: str) -> Optional[str]:
         """`'fleetless'` or `'external'` for a job this manager still holds,
         `None` if it does not (already delivered, or never started) — the
-        same shape as `state_of`. What `RosRuntime._emit_job` reads so every
+        same shape as `state_of`. What `RuntimeJobs._emit_job` reads so every
         call site can go on naming only a state, never an origin: a job's
         origin is decided once, at `start()`/`register_external()`, and
         every later word about it — including one this method itself does
@@ -372,7 +372,7 @@ class JobManager:
         `succeeded` via `emit()` keeps being named by `running_job_id`
         until `mark_delivered()` runs (correct: don't free the slug before
         the outcome genuinely reached the cloud). See
-        `RosRuntime._settle_orphaned_job` for the bug that distinction
+        `RuntimeActions._settle_orphaned_job` for the bug that distinction
         closes."""
         with self._lock:
             record = self._jobs.get(job_id)

@@ -116,7 +116,7 @@ class CameraSourceAdapter:
     must return quickly (it hands the actual connect attempt to a
     background thread); `stop()` is idempotent and blocks until that
     thread has genuinely exited, the same "fully torn down before
-    returning" contract `RosRuntime._destroy_camera` already holds for a
+    returning" contract `RuntimeCameras._destroy_camera` already holds for a
     subscription."""
 
     def start(self) -> None:
