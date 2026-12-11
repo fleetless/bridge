@@ -74,6 +74,15 @@ async def _fill_until_stalled(ws, stall_s: float = 0.5, limit_s: float = 30.0) -
             pass
 
 
+async def _abandon(ws) -> None:
+    """Drops a connection whose peer stopped reading. Not `ws.close()`: its
+    close frame would queue behind everything the peer is not reading. And
+    the socket goes down before the session closes: aiohttp 3.13's
+    `ClientSession.close()` otherwise waits for that same peer."""
+    ws.tcp_socket.shutdown(socket.SHUT_RDWR)
+    await asyncio.wait_for(ws._session.close(), timeout=5.0)
+
+
 def test_a_peer_that_stops_reading_leaves_at_most_the_mark_and_a_segment_unsent():
     async def scenario():
         done = asyncio.Event()
@@ -84,9 +93,7 @@ def test_a_peer_that_stops_reading_leaves_at_most_the_mark_and_a_segment_unsent(
                 await _fill_until_stalled(ws)
                 return _notsent_bytes(ws.tcp_socket)
             finally:
-                # Not `ws.close()`: its close frame would queue behind
-                # everything the peer is not reading.
-                await ws._session.close()
+                await _abandon(ws)
         finally:
             done.set()
             await runner.cleanup()
