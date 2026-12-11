@@ -5,9 +5,9 @@ link delivers.
 `PrioritizedWriter` (`client.py`) orders frames by tier before they reach the
 socket, pong first and snapshots last. The tiers end at `send()`: whatever the
 kernel has accepted and not yet sent is ahead of the next pong, whatever its
-tier. With an autotuned send buffer that was hundreds of kilobytes of
-snapshots on a slow uplink, and the pong waited a second behind them
-(fleetless/fleetless#1479, measured on RX1). Everything here reads or sets
+tier. With an autotuned send buffer that is hundreds of kilobytes of
+snapshots on a slow uplink, and a pong waits a second behind them
+(fleetless/fleetless#1479). Everything here reads or sets
 that socket; nothing here is fatal, and a socket that is not TCP (a test fake,
 `None`) is left alone without a word.
 """
@@ -32,8 +32,8 @@ log = logging.getLogger(__name__)
 # of up to 64 KiB the kernel accepted with the last write, and the rest of that
 # snapshot. It caps unsent bytes, not bytes in flight, so it does not limit
 # throughput (`SO_SNDBUF` caps both: a 50 Mbit/s link fell from 39 to
-# 9.6 Mbit/s with it). Measured on a 3 Mbit/s link: 64 KiB left 81 kB unsent
-# and 763 ms of pong, 16 KiB left 36 kB and 527 ms, the rest being the frame
+# 9.6 Mbit/s with it). On a 3 Mbit/s link a 64 KiB mark leaves 81 kB unsent
+# and 763 ms of pong, 16 KiB leaves 36 kB and 527 ms, the rest being the frame
 # in flight.
 NOTSENT_LOWAT_BYTES = 16384
 
@@ -147,12 +147,12 @@ class LinkRate:
 
     Not from `send()`'s timing: with `NOTSENT_LOWAT_BYTES` set, a 100 kB
     snapshot fits into the mark, one segment and asyncio's write buffer and
-    `send()` returns at once (it read 319 MB/s on a 375 kB/s link). And not
+    `send()` returns at once, so its timing reads hundreds of MB/s on a
+    375 kB/s link. And not
     from the send path at all: during one long snapshot no send boundary
     arrives, and those are exactly the intervals that measure the link.
 
-    `estimate()`, in bytes a second, is one of two readings (spec §3.2 of
-    fleetless/fleetless#1479, the spike's `hy2`):
+    `estimate()`, in bytes a second, is one of two readings:
 
     1. When the socket had unsent bytes for at least `BUSY_SHARE_MIN` of the
        last `WINDOW_S`, the link was the limit: bytes acked over the most
@@ -176,8 +176,8 @@ class LinkRate:
     SAMPLE_INTERVAL_S = 0.05
     WINDOW_S = 5.0
     BUSY_WINDOW_S = 2.0
-    #: At 0.4 the goodput took over too late after a drop (flip link: pong
-    #: p95 1012 ms instead of 318-461).
+    #: At 0.4 the goodput takes over too late after a drop: on a link whose
+    #: rate flips fourfold every 2 s the pong's p95 is a second, not 0.3-0.5 s.
     BUSY_SHARE_MIN = 0.2
     BUSY_TIME_MIN_S = 0.2
     #: A hard bound on the intervals kept, whatever the clock does: twice
