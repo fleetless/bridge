@@ -204,3 +204,286 @@ def test_a_transport_without_a_socket_is_left_alone(monkeypatch, logged):
     ws = asyncio.run(_with_server(scenario))
     assert ws.tcp_socket is None
     assert not logged
+
+
+# --- read_tcp_info ------------------------------------------------------------
+
+
+def _tcp_info_bytes(delivery_rate=0, app_limited=False, bytes_acked=0, notsent=0, length=232):
+    raw = bytearray(232)
+    raw[7] = 0xA0 | (0x01 if app_limited else 0x00)  # rcv_wscale in the high bits
+    struct.pack_into("<Q", raw, 120, bytes_acked)
+    struct.pack_into("<I", raw, 144, notsent)
+    struct.pack_into("<Q", raw, 160, delivery_rate)
+    return bytes(raw[:length])
+
+
+class _RecordedSocket:
+    def __init__(self, raw):
+        self.raw = raw
+        self.asked = []
+
+    def getsockopt(self, level, option, length):
+        self.asked.append((level, option, length))
+        if isinstance(self.raw, Exception):
+            raise self.raw
+        return self.raw
+
+
+@pytest.fixture
+def tcp_info_logged(monkeypatch):
+    monkeypatch.setattr(link_rate, "_warned_tcp_info", False)
+    recording = _RecordingLog()
+    monkeypatch.setattr(link_rate, "log", recording)
+    return recording.lines
+
+
+def _rate_warnings(lines):
+    return [m for level, m in lines if level == "warning" and "link rate is not readable" in m]
+
+
+def test_tcp_info_is_read_with_the_app_limited_bit_clear(tcp_info_logged):
+    sock = _RecordedSocket(_tcp_info_bytes(375_000, False, 12_345_678_901, 16_000))
+    info = link_rate.read_tcp_info(sock)
+    assert info == link_rate.TcpInfo(
+        delivery_rate=375_000, app_limited=False, bytes_acked=12_345_678_901, notsent=16_000
+    )
+    assert sock.asked == [(socket.IPPROTO_TCP, socket.TCP_INFO, 232)]
+    assert not tcp_info_logged
+
+
+def test_tcp_info_is_read_with_the_app_limited_bit_set(tcp_info_logged):
+    info = link_rate.read_tcp_info(_RecordedSocket(_tcp_info_bytes(9_000_000, True)))
+    assert info.app_limited is True
+    assert info.delivery_rate == 9_000_000
+
+
+def test_a_tcp_info_of_168_bytes_is_enough(tcp_info_logged):
+    info = link_rate.read_tcp_info(_RecordedSocket(_tcp_info_bytes(400_000, length=168)))
+    assert info.delivery_rate == 400_000
+
+
+def test_a_tcp_info_too_short_for_the_delivery_rate_is_none_and_warns_once(tcp_info_logged):
+    sock = _RecordedSocket(_tcp_info_bytes(400_000, length=100))
+    assert link_rate.read_tcp_info(sock) is None
+    assert link_rate.read_tcp_info(sock) is None
+    assert len(_rate_warnings(tcp_info_logged)) == 1
+    assert "100 bytes" in _rate_warnings(tcp_info_logged)[0]
+
+
+def test_a_failing_tcp_info_is_none_and_warns_once(tcp_info_logged):
+    sock = _RecordedSocket(OSError(9, "Bad file descriptor"))
+    assert link_rate.read_tcp_info(sock) is None
+    assert link_rate.read_tcp_info(sock) is None
+    assert len(_rate_warnings(tcp_info_logged)) == 1
+
+
+def test_a_python_without_tcp_info_is_none(monkeypatch, tcp_info_logged):
+    monkeypatch.delattr(socket, "TCP_INFO")
+    assert link_rate.read_tcp_info(_RecordedSocket(_tcp_info_bytes())) is None
+    assert len(_rate_warnings(tcp_info_logged)) == 1
+
+
+def test_a_failed_read_without_warn_says_nothing(tcp_info_logged):
+    assert link_rate.read_tcp_info(_RecordedSocket(OSError(9, "closed")), warn=False) is None
+    assert not tcp_info_logged
+
+
+def test_tcp_info_is_read_from_a_real_connection():
+    """The offsets against this kernel: a fresh connection has acked nothing
+    and has nothing unsent."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    client = socket.create_connection(listener.getsockname())
+    server, _ = listener.accept()
+    try:
+        client.sendall(b"x" * 1000)
+        server.recv(1000)
+        deadline = time.monotonic() + 2.0
+        info = link_rate.read_tcp_info(client)
+        while info.bytes_acked < 1000 and time.monotonic() < deadline:
+            time.sleep(0.01)
+            info = link_rate.read_tcp_info(client)
+        assert info.notsent == 0
+        assert 1000 <= info.bytes_acked <= 1001
+    finally:
+        client.close()
+        server.close()
+        listener.close()
+
+
+# --- LinkRate -------------------------------------------------------------------
+
+
+class _Kernel:
+    """Scripted `tcp_info` readings and the clock they are read at."""
+
+    def __init__(self):
+        self.now = 1000.0
+        self.acked = 0
+        self.notsent = 0
+        self.delivery_rate = 0
+        self.app_limited = False
+        self.readable = True
+        self.warn_asked = []
+
+    def read(self, sock, warn=True):
+        self.warn_asked.append(warn)
+        if not self.readable:
+            return None
+        return link_rate.TcpInfo(self.delivery_rate, self.app_limited, self.acked, self.notsent)
+
+    def clock(self):
+        return self.now
+
+
+def _link(kernel):
+    return link_rate.LinkRate(object(), clock=kernel.clock, read=kernel.read)
+
+
+def _step(rate, kernel, seconds=1.0, acked_per_s=0, notsent=0, delivery_rate=0, app_limited=False):
+    """Samples every 50 ms for `seconds` with the given readings."""
+    for _ in range(round(seconds / 0.05)):
+        kernel.now += 0.05
+        kernel.acked += int(acked_per_s * 0.05)
+        kernel.notsent = notsent
+        kernel.delivery_rate = delivery_rate
+        kernel.app_limited = app_limited
+        rate.sample()
+
+
+def test_nothing_read_is_no_estimate():
+    kernel = _Kernel()
+    rate = _link(kernel)
+    assert rate.estimate() is None
+    rate.sample()
+    assert rate.estimate() is None
+
+
+def test_a_busy_link_gives_its_goodput():
+    kernel = _Kernel()
+    rate = _link(kernel)
+    rate.sample()
+    # Always something unsent, 375 kB/s acked; the delivery rate reads high.
+    _step(rate, kernel, 3.0, acked_per_s=375_000, notsent=40_000, delivery_rate=800_000)
+    assert rate.estimate() == pytest.approx(375_000, rel=0.01)
+
+
+def test_the_goodput_follows_a_drop_within_its_two_busy_seconds():
+    kernel = _Kernel()
+    rate = _link(kernel)
+    rate.sample()
+    _step(rate, kernel, 3.0, acked_per_s=750_000, notsent=40_000, delivery_rate=800_000)
+    _step(rate, kernel, 2.1, acked_per_s=190_000, notsent=40_000, delivery_rate=800_000)
+    assert rate.estimate() == pytest.approx(190_000, rel=0.01)
+
+
+def test_an_idle_link_gives_the_windows_largest_delivery_rate():
+    kernel = _Kernel()
+    rate = _link(kernel)
+    rate.sample()
+    _step(rate, kernel, 1.0, acked_per_s=10_000, delivery_rate=2_000_000)
+    _step(rate, kernel, 1.0, acked_per_s=10_000, delivery_rate=6_000_000)
+    _step(rate, kernel, 1.0, acked_per_s=10_000, delivery_rate=3_000_000)
+    assert rate.estimate() == 6_000_000
+
+
+def test_a_link_busy_under_a_fifth_of_the_window_gives_the_delivery_rate():
+    kernel = _Kernel()
+    rate = _link(kernel)
+    rate.sample()
+    _step(rate, kernel, 0.5, acked_per_s=200_000, notsent=40_000, delivery_rate=5_000_000)
+    _step(rate, kernel, 4.5, acked_per_s=1_000, delivery_rate=5_000_000)
+    assert rate.estimate() == 5_000_000
+
+
+def test_app_limited_delivery_rates_are_ignored():
+    kernel = _Kernel()
+    rate = _link(kernel)
+    rate.sample()
+    _step(rate, kernel, 1.0, delivery_rate=3_000_000)
+    _step(rate, kernel, 1.0, delivery_rate=9_000_000, app_limited=True)
+    assert rate.estimate() == 3_000_000
+
+
+def test_only_app_limited_rates_are_no_estimate():
+    kernel = _Kernel()
+    rate = _link(kernel)
+    _step(rate, kernel, 1.0, delivery_rate=9_000_000, app_limited=True)
+    assert rate.estimate() is None
+
+
+def test_a_reading_older_than_five_seconds_drops_out():
+    kernel = _Kernel()
+    rate = _link(kernel)
+    _step(rate, kernel, 0.5, delivery_rate=6_000_000)
+    _step(rate, kernel, 4.0, delivery_rate=2_000_000)
+    assert rate.estimate() == 6_000_000
+    _step(rate, kernel, 1.1, delivery_rate=2_000_000)
+    assert rate.estimate() == 2_000_000
+
+
+def test_busy_seconds_older_than_five_seconds_drop_out():
+    kernel = _Kernel()
+    rate = _link(kernel)
+    rate.sample()
+    _step(rate, kernel, 2.0, acked_per_s=375_000, notsent=40_000, delivery_rate=4_000_000)
+    _step(rate, kernel, 5.1, acked_per_s=0, delivery_rate=0)
+    assert rate.estimate() is None
+
+
+def test_the_window_stays_bounded_after_ten_thousand_samples():
+    kernel = _Kernel()
+    rate = _link(kernel)
+    for i in range(10_000):
+        kernel.now += 0.05
+        kernel.acked += 10_000
+        kernel.notsent = 40_000 if i % 3 else 0
+        kernel.delivery_rate = 1_000_000 - i  # falling: every reading stays in the max deque
+        rate.sample()
+    assert len(rate._intervals) <= 101
+    assert len(rate._rates) <= 101
+    assert rate._seconds == pytest.approx(sum(i[1] for i in rate._intervals))
+
+
+def test_the_window_is_bounded_even_by_a_clock_that_stands_still():
+    kernel = _Kernel()
+    rate = _link(kernel)
+    for _ in range(10_000):
+        kernel.now += 1e-6
+        rate.sample()
+    assert len(rate._intervals) <= link_rate.LinkRate.MAX_INTERVALS
+
+
+def test_only_a_failed_read_before_the_first_reading_may_warn():
+    kernel = _Kernel()
+    rate = _link(kernel)
+    kernel.readable = False
+    rate.sample()
+    kernel.readable = True
+    rate.sample()
+    kernel.readable = False
+    rate.sample()
+    assert kernel.warn_asked == [True, True, False]
+
+
+def test_run_without_a_socket_returns_at_once():
+    asyncio.run(asyncio.wait_for(link_rate.LinkRate(None).run(), timeout=1.0))
+
+
+def test_run_samples_until_cancelled():
+    kernel = _Kernel()
+    rate = link_rate.LinkRate(object(), read=kernel.read)
+
+    async def scenario():
+        task = asyncio.ensure_future(rate.run())
+        await asyncio.sleep(0.3)
+        task.cancel()
+        try:  # noqa: SIM105
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(scenario())
+    assert 3 <= len(kernel.warn_asked) <= 8
