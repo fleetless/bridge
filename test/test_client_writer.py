@@ -2,14 +2,13 @@
 """`PrioritizedWriter` — the one writer that owns the socket.
 
 Tests it directly here, against `TimedWs` (a fake socket whose `send()`
-takes a fixed, known time, so the throughput estimate is predictable) and
-small `FakeSource` stand-ins for the duck-typed `WriterSource` contract
+takes a fixed, known time), `FakeLinkRate` (the link's rate, as the test
+sets it) and small `FakeSource` stand-ins for the duck-typed `WriterSource` contract
 (`try_next`/`on_sent`/`on_send_failure`). `test_client_writer_wiring.py`
 covers `BridgeClient` building and driving a real one.
 """
 
 import asyncio
-import re
 
 import pytest
 from helpers import TimedWs
@@ -18,9 +17,10 @@ import fleetless_bridge.client as client_module
 from fleetless_bridge.camera import SNAPSHOT_MAX_BYTES
 from fleetless_bridge.client import (
     MAX_SEND_OCCUPANCY_S,
-    RATE_SAMPLE_MIN_BYTES,
+    SNAPSHOT_OCCUPANCY_S,
     PrioritizedWriter,
 )
+from fleetless_bridge.link_rate import LinkRate
 
 
 class FakeSource:
@@ -91,140 +91,151 @@ def test_a_lower_tier_item_enqueued_later_still_goes_first():
     assert sent == ["first-accepted", "pong", "bulk"]
 
 
-def test_every_large_send_feeds_the_rate_estimate():
-    # A push send and a pulled-source send, both timed by the same fake
-    # socket, must both fold into one estimate — not just the snapshot path
-    # 2.0.2 measured. Both are over `RATE_SAMPLE_MIN_BYTES`, which is what
-    # makes them measurements of the link at all (see the two tests below).
-    # seconds_per_send=0.1: a 100_000-byte payload observes ~1_000_000 B/s,
-    # a 300_000-byte payload observes ~3_000_000 B/s; the second folds onto
-    # the first exactly like `_record_snapshot_send`'s `(prev+observed)/2`.
-    # Priced from what each send actually took (`ws.elapsed`), not from the
-    # 0.1 s it asked for: `asyncio.sleep` is a floor, and on a loaded
-    # machine it overshoots by more than the tolerance below — which failed
-    # this test for the machine's timer rather than for the fold.
-    async def scenario():
-        ws = TimedWs(0.1)
-        source = FakeSource([b"y" * 300_000])
-        writer = PrioritizedWriter(ws, sources=[(1, source)])
-        writer.enqueue(0, b"x" * 100_000)
-        await _run_briefly(writer, 0.5)
-        return writer.rate_estimate(), ws.elapsed
+class FakeLinkRate:
+    """Stands in for `link_rate.LinkRate`: `estimate()` is whatever the test
+    sets, and `run()` records that the writer sampled it and stopped it."""
 
-    rate, elapsed = asyncio.run(scenario())
-    first, second = 100_000 / elapsed[0], 300_000 / elapsed[1]
-    assert rate == pytest.approx((first + second) / 2, rel=0.05)
+    def __init__(self, estimate=None):
+        self.rate = estimate
+        self.started = 0
+        self.cancelled = 0
+
+    def estimate(self):
+        return self.rate
+
+    async def run(self):
+        self.started += 1
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            self.cancelled += 1
+            raise
 
 
-def test_a_mix_of_small_sends_never_sets_the_rate_estimate():
-    """The defect, from the writer's side: a send under the transport's
-    64 KiB write high-water returns before a byte leaves the robot, so
-    timing it measures per-send CPU, not the link. On a 151 kB/s uplink,
-    folding those put the steady estimate between 300 kB/s and 3.8 MB/s
-    — pinning `snapshot_max_bytes()` at the wire-format ceiling and
-    making the fitted-snapshot design inert, with 2.0.2's own guard
-    already deleted in its favour.
+def test_the_rate_estimate_is_the_link_rates():
+    writer = PrioritizedWriter(TimedWs(0.0), sources=[], link_rate=FakeLinkRate(375_000.0))
+    assert writer.rate_estimate() == 375_000.0
+    assert writer.snapshot_max_bytes() == int(375_000 * SNAPSHOT_OCCUPANCY_S)
 
-    Twelve sends, four tiers, both feed paths (push and pulled), all
-    under `RATE_SAMPLE_MIN_BYTES`: the estimate must stay `None` — a
-    session that has only sent control frames has not measured its link
-    and must say so, not report its own `send()` cost as a link speed.
 
-    `snapshot_max_bytes()` is asserted too: that's where the estimate is
-    actually *spent* — `None` there means the wire-format ceiling,
-    2.0.2's seeding semantics (the first snapshot of a session
-    establishes the rate)."""
+def test_a_session_without_a_reading_asks_at_the_ceiling():
+    """The session's first snapshot, a kernel without `tcp_info`, a socket
+    that is not TCP: no rate, and the snapshot is asked for at the
+    wire-format ceiling. Its own transfer gives the kernel a reading."""
+    without_reading = PrioritizedWriter(TimedWs(0.0), sources=[], link_rate=FakeLinkRate(None))
+    without_link_rate = PrioritizedWriter(TimedWs(0.0), sources=[])
+    assert without_reading.rate_estimate() is None
+    assert without_reading.snapshot_max_bytes() == SNAPSHOT_MAX_BYTES
+    assert without_link_rate.rate_estimate() is None
+    assert without_link_rate.snapshot_max_bytes() == SNAPSHOT_MAX_BYTES
+
+
+def test_sends_never_set_the_rate_estimate():
+    """`send()`'s timing is no measurement of the link: with the kernel's
+    unsent bytes bounded, a send returns before most of its bytes left the
+    robot (it read 319 MB/s on a 375 kB/s link). Large and small sends, push
+    and pulled, leave a writer without a `link_rate` without a rate."""
 
     async def scenario():
         ws = TimedWs(0.01)
-        source = FakeSource([b"p" * 900, b"q" * 4000, b"r" * (RATE_SAMPLE_MIN_BYTES - 1)])
+        source = FakeSource([b"p" * 900, b"q" * 300_000])
         writer = PrioritizedWriter(ws, sources=[(1, source)])
-        for size in (10, 200, 900, 4000, 30_000, RATE_SAMPLE_MIN_BYTES - 1):
+        for size in (10, 4000, 100_000, 400_000):
             writer.enqueue(0, b"x" * size)
-        for size in (120, 8000, RATE_SAMPLE_MIN_BYTES - 1):
-            writer.enqueue(3, b"z" * size)
         await _run_briefly(writer, 0.5)
         return writer.rate_estimate(), writer.snapshot_max_bytes(), len(ws.sent)
 
     rate, max_bytes, sent_count = asyncio.run(scenario())
-    assert sent_count == 12, "the writer did not actually send the frames: {}".format(sent_count)
+    assert sent_count == 6, "the writer did not actually send the frames: {}".format(sent_count)
     assert rate is None, rate
     assert max_bytes == SNAPSHOT_MAX_BYTES
 
 
-def test_small_sends_after_a_large_one_do_not_drag_the_estimate():
-    """The bias the size bound exists to keep out, made visible.
-
-    `TimedWs` charges the same wall-clock time per send regardless of
-    payload, so a small frame reads as a very slow link — 900 bytes in
-    0.1 s is 9 kB/s against the large send's 1 MB/s. Opposite sign from
-    the real defect (a buffered send returns in microseconds, so the real
-    one reads *fast*), but the same point: the number is about something
-    other than the link.
-
-    So the claim is `==`, not "close to": the estimate after eight small
-    sends must be the *unchanged* value the large send established. One
-    folded small send would halve it — no tolerance would hide that."""
-
-    async def scenario():
-        ws = TimedWs(0.1)
-        writer = PrioritizedWriter(ws, sources=[])
-        writer.enqueue(0, b"x" * 100_000)  # ~1_000_000 B/s
-        await _run_briefly(writer, 0.25)
-        established = writer.rate_estimate()
-        for _ in range(8):
-            writer.enqueue(0, b"s" * 900)  # ~9_000 B/s each, if folded
-        await _run_briefly(writer, 1.2)
-        return established, writer.rate_estimate(), len(ws.sent), ws.elapsed[0]
-
-    established, after, sent_count, took = asyncio.run(scenario())
-    # Priced from what the large send actually took, not the 0.1 s it asked
-    # for — the claim here is only that a rate *was* established for the
-    # small sends to drag; the exact number is the machine's timer, which
-    # overshoots `asyncio.sleep` under load and has nothing to do with
-    # the size bound under test.
-    assert established == pytest.approx(100_000 / took, rel=0.05), established
-    assert sent_count == 9, "the small sends never happened: {}".format(sent_count)
-    assert after == established
-
-
 def test_snapshot_max_bytes_follows_the_rate():
-    async def scenario():
-        ws = TimedWs(0.1)
-        writer = PrioritizedWriter(ws, sources=[])
-        # Unknown rate: falls back to the wire-format ceiling.
-        before = writer.snapshot_max_bytes()
-        # One send of 70_000 bytes (over `RATE_SAMPLE_MIN_BYTES`, so it
-        # counts) in ~0.1 s -> ~700_000 B/s. Deliberately a rate whose
-        # occupancy budget still lands under `SNAPSHOT_MAX_BYTES`: a faster
-        # one would be clamped by the ceiling and this test would pass
-        # without the rate ever being consulted.
-        writer.enqueue(0, b"x" * 70_000)
-        await _run_briefly(writer, 0.3)
-        return before, writer.snapshot_max_bytes(), ws.elapsed[0]
+    link_rate = FakeLinkRate(375_000.0)
+    writer = PrioritizedWriter(TimedWs(0.0), sources=[], link_rate=link_rate)
+    slow = writer.snapshot_max_bytes()
+    link_rate.rate = 1_500_000.0
+    fast = writer.snapshot_max_bytes()
+    link_rate.rate = 100_000_000.0
+    clamped = writer.snapshot_max_bytes()
+    assert (slow, fast) == (93_750, 375_000)
+    assert clamped == SNAPSHOT_MAX_BYTES
 
-    before, after, took = asyncio.run(scenario())
-    assert before == SNAPSHOT_MAX_BYTES
-    # Against what the send actually took, not the 0.1 s it asked for:
-    # `asyncio.sleep` is a floor, and on a loaded machine it overshoots by
-    # more than the tolerance below. Compared against the nominal rate this
-    # failed for the machine's timer rather than for anything
-    # `snapshot_max_bytes` does — a third of the time on the container this
-    # suite runs in.
-    assert after == pytest.approx(70_000 / took * MAX_SEND_OCCUPANCY_S, rel=0.05)
-    assert after < SNAPSHOT_MAX_BYTES, "clamped by the ceiling; the rate was never spent"
+
+def test_a_snapshot_budget_is_a_quarter_second_not_the_must_deliver_budget():
+    """The two budgets stay apart: a snapshot holds the link for at most
+    `SNAPSHOT_OCCUPANCY_S`, a tier 0-4 frame may project to
+    `MAX_SEND_OCCUPANCY_S` before it is even warned about."""
+    assert SNAPSHOT_OCCUPANCY_S == 0.25
+    assert MAX_SEND_OCCUPANCY_S == 2.0
+
+
+def test_the_link_rate_is_sampled_while_the_writer_runs_and_stopped_after():
+    async def scenario():
+        link_rate = FakeLinkRate(None)
+        writer = PrioritizedWriter(TimedWs(0.0), sources=[], link_rate=link_rate)
+        await _run_briefly(writer, 0.1)
+        await asyncio.sleep(0)
+        return link_rate.started, link_rate.cancelled
+
+    assert asyncio.run(scenario()) == (1, 1)
+
+
+def test_the_link_rate_also_stops_when_a_send_fails():
+    """A send that fails at once ends `run()` before the sampler ever ran:
+    nothing of it may be left pending."""
+
+    async def scenario():
+        link_rate = FakeLinkRate(None)
+        writer = PrioritizedWriter(
+            FailingWs(), sources=[(0, FakeSource(["doomed"]))], link_rate=link_rate
+        )
+        await asyncio.wait_for(writer.run(), timeout=2.0)
+        await asyncio.sleep(0)
+        others = asyncio.all_tasks() - {asyncio.current_task()}
+        return link_rate.started == link_rate.cancelled, [t for t in others if not t.done()]
+
+    stopped, pending = asyncio.run(scenario())
+    assert stopped
+    assert pending == []
+
+
+def test_the_writer_reads_the_rate_of_its_sockets_tcp_socket():
+    """A socket that has a TCP socket (`_Socket.tcp_socket`) gets a
+    `LinkRate` on it without the caller building one; a fake without one
+    gets none."""
+
+    class TcpWs(TimedWs):
+        tcp_socket = object()
+
+    with_socket = PrioritizedWriter(TcpWs(0.0), sources=[])
+    without = PrioritizedWriter(TimedWs(0.0), sources=[])
+    assert isinstance(with_socket._link_rate, LinkRate)
+    assert with_socket._link_rate._sock is TcpWs.tcp_socket
+    assert without._link_rate is None
+
+
+def test_a_tier2_frame_of_one_seconds_rate_logs_no_warning(monkeypatch):
+    warnings = []
+    monkeypatch.setattr(client_module.log, "warning", lambda fmt, *a: warnings.append(fmt % a))
+
+    async def scenario():
+        ws = TimedWs(0.0)
+        writer = PrioritizedWriter(ws, sources=[], link_rate=FakeLinkRate(300_000.0))
+        writer.enqueue(2, b"t" * 300_000)
+        await _run_briefly(writer, 0.2)
+        return ws.sent
+
+    assert len(asyncio.run(scenario())) == 1
+    assert not [w for w in warnings if "occupancy budget" in w]
 
 
 def test_an_oversized_tier3_payload_is_sent_with_a_warning(monkeypatch):
-    # Rate is pinned to ~1_000_000 B/s by a priming send; a 2_000_000-byte
-    # tier-3 payload then projects to ~2 s, well over a 1 s test budget.
-    # Tier <= 4 is must-deliver: it goes out anyway, with a warning naming
-    # bytes, rate and projected seconds.
-    #
-    # The priming send is 100_000 bytes rather than the 10 it used to be
-    # because only a send of at least `RATE_SAMPLE_MIN_BYTES` folds into
-    # the estimate at all — and this warning cannot fire before there is an
-    # estimate, which is the accepted consequence recorded on that constant.
+    # The link reads 1_000_000 B/s; a 2_000_000-byte tier-3 payload then
+    # projects to 2 s, over a 1 s test budget. Tier <= 4 is must-deliver: it
+    # goes out anyway, with a warning naming bytes, rate and projected
+    # seconds.
     #
     # Not `caplog`: this suite has already found (see
     # `test_client_datapoints.py`'s `_RecordingLog`, `test_camera_sources.py`'s
@@ -247,11 +258,10 @@ def test_an_oversized_tier3_payload_is_sent_with_a_warning(monkeypatch):
     monkeypatch.setattr(client_module, "log", recording_log)
 
     async def scenario():
-        ws = TimedWs(0.1)  # fixed per-send time, independent of payload size
-        writer = PrioritizedWriter(ws, sources=[], max_occupancy_s=1.0)
-        # 100_000 bytes / ~0.1 s = ~1_000_000 B/s, seeds the rate.
-        writer.enqueue(0, b"x" * 100_000)
-        await _run_briefly(writer, 0.25)
+        ws = TimedWs(0.01)
+        writer = PrioritizedWriter(
+            ws, sources=[], max_occupancy_s=1.0, link_rate=FakeLinkRate(1_000_000.0)
+        )
         writer.enqueue(3, b"y" * 2_000_000)
         await _run_briefly(writer, 0.3)
         return ws.sent
@@ -264,12 +274,8 @@ def test_an_oversized_tier3_payload_is_sent_with_a_warning(monkeypatch):
     assert "2000000" in message  # the payload size
     assert "tier 3" in message
     assert "occupancy budget" in message  # names the budget it exceeded
-    # The priming send's rate is a real (scheduler-jittered) wall-clock
-    # measurement, not an exact 1_000_000 B/s — assert it landed in the
-    # neighbourhood, not the literal value.
-    match = re.search(r"at (\d+) B/s", message)
-    assert match is not None
-    assert 500_000 <= int(match.group(1)) <= 2_000_000
+    assert "at 1000000 B/s" in message
+    assert "2.0 s" in message
 
 
 def test_send_failure_calls_on_send_failure_and_ends_run():

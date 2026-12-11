@@ -74,7 +74,7 @@ from fleetless_bridge import __version__
 from fleetless_bridge.camera import SNAPSHOT_MAX_BYTES
 from fleetless_bridge.config import BridgeConfig
 from fleetless_bridge.link_mode import LinkMode, LowBandwidthSettings, Transition
-from fleetless_bridge.link_rate import bound_send_buffer
+from fleetless_bridge.link_rate import LinkRate, bound_send_buffer
 from fleetless_bridge.live_settings import LiveSettings
 from fleetless_bridge.protocol import (
     APPLY_ERROR_CODE_LOW_BANDWIDTH_INVALID,
@@ -159,52 +159,30 @@ REFUSAL_WAIT_S = 120.0
 
 CLOSE_TIMEOUT_S = 5.0
 
-# `PrioritizedWriter`'s occupancy budget — one prioritized writer owns the
-# socket: how long any tier <= 4 payload may project to
-# take before it is sent anyway, with only a warning.
+# `PrioritizedWriter`'s occupancy budget for tiers 0-4: how long one such
+# payload may project to take at `rate_estimate()` before it is sent anyway,
+# with only a warning. Snapshots have their own, `SNAPSHOT_OCCUPANCY_S`.
 #
-# 2.0's `SNAPSHOT_MAX_SOCKET_SECONDS` lives on as this number, generalized
-# from one frame kind to every tier. Its reasoning is unchanged and worth
-# keeping: one writer owns the socket, so every second any frame spends
-# on the wire is a second the `pong` queued behind it is not being sent —
-# and the cloud pings every 2 s and closes the socket after three
+# 2.0's `SNAPSHOT_MAX_SOCKET_SECONDS` lives on as this number. Its reasoning
+# is worth keeping: one writer owns the socket, so every second any frame
+# spends on the wire is a second the `pong` queued behind it is not being
+# sent — and the cloud pings every 2 s and closes the socket after three
 # unanswered ones, so the whole session has about six seconds of slack for
 # everything. A third of that, because the rate estimate is an estimate:
 # being wrong by a factor of two must still not be what ends a session.
-#
-# `camera.SNAPSHOT_MAX_BYTES` bounds a snapshot in bytes, against the ws
-# library's own 2 MiB ceiling. That bound knows nothing about how long
-# those bytes take to leave the robot: on a 151 kB/s uplink it
-# is ten seconds of exclusive use of the one socket that also carries the
-# control channel. `snapshot_max_bytes()` is where the two meet.
 MAX_SEND_OCCUPANCY_S = 2.0
 
-# Only a send at least this large says anything about the *link*.
+# How long one snapshot may hold the link: `snapshot_max_bytes()` asks for
+# what the link delivers in this long (fleetless/fleetless#1479).
 #
-# `asyncio`'s default transport write high-water mark is 64 KiB. A send
-# below it is accepted straight into the write buffer and returns before a
-# single byte has had to leave the robot, so what `_record_send` times for
-# it is per-send CPU, not drain — only a send that outlives the buffer
-# measures the wire at all. This suite measured exactly that and wrote the
-# number down: `test_client_writer_wiring.py:81-88` records 50 backfill
-# frames of 400 kB each, 20 MB in total, all accepted by `send()` over
-# loopback before a ping sent after the second frame had round-tripped.
-#
-# What folding every send cost, since it is the reason this bound exists:
-# on a 151 kB/s uplink the steady estimate landed somewhere
-# between 300 kB/s and 3.8 MB/s depending on per-send overhead, which pins
-# `snapshot_max_bytes()` at the flat `SNAPSHOT_MAX_BYTES` ceiling — the
-# fitted-snapshot design inert, and 2.0.2's own guard already deleted in
-# its favour.
-#
-# The consequence, stated rather than implied: the estimate stays `None`
-# until the first send this large, so `snapshot_max_bytes()` returns the
-# wire-format ceiling and the **first snapshot is what establishes the
-# rate** — precisely 2.0.2's original seeding semantics, which seeded from
-# snapshots and nothing else. `_send`'s tier <= 4 occupancy warning is
-# silent for the same window, and that is the right silence: a warning
-# whose whole content is a rate cannot honestly fire before there is one.
-RATE_SAMPLE_MIN_BYTES = 65536
+# A snapshot is one WebSocket message, and the pong is a text message, not a
+# control frame: once a snapshot's first byte is written, a pong waits for the
+# rest of it. With the kernel's unsent bytes bounded (`link_rate`), that rest
+# is what a pong waits behind. At 2 s, the tier 0-4 budget, a pong waited a
+# second on a 3 Mbit/s uplink; at 0.25 s it waits about 30 ms at the median
+# and under 400 ms at p95, with snapshots of about 100 kB instead of 240 kB.
+# `camera.SNAPSHOT_MAX_BYTES` stays the wire-format ceiling over both.
+SNAPSHOT_OCCUPANCY_S = 0.25
 
 # What a stalled ROS work queue looks like arriving out of the tier-5 pull.
 # `RosRuntime._submit_async` waits on a `concurrent.futures.Future` through
@@ -565,18 +543,13 @@ class PrioritizedWriter:
 
         snapshot_source.next(max_bytes: int) -> Awaitable[bytes | None]
 
-    Every send — push, pulled, or snapshot — is timed, and every send of
-    at least `RATE_SAMPLE_MIN_BYTES` folds into one throughput estimate —
-    the estimate is fed by every frame, the same fold 2.0.2's
-    retired `_record_snapshot_send` used for snapshots alone:
-    `(previous + observed) / 2`, seeded by the first large send. The size
-    bound is not a tuning knob — a send under the transport's 64 KiB write
-    high-water returns without any byte having left the robot, so folding
-    it measures per-send CPU and not the link; see
-    `RATE_SAMPLE_MIN_BYTES` for what that costs. `rate_estimate()`
-    exposes the estimate; `snapshot_max_bytes()` is the one place it is
-    spent, fitting a snapshot to `max_occupancy_s` of the current rate
-    rather than only the wire-format ceiling
+    The link's rate comes from the kernel, not from timing `send()`:
+    `link_rate`, a `link_rate.LinkRate` sampled beside `run()`, built from
+    the socket's `tcp_socket` when the caller passes none. With the kernel's
+    unsent bytes bounded, a `send()` returns before most of its bytes left
+    the robot, so its timing measures buffers. `rate_estimate()` exposes
+    the rate; `snapshot_max_bytes()` spends it, fitting a snapshot to
+    `SNAPSHOT_OCCUPANCY_S` of it under the wire-format ceiling
     (`camera.SNAPSHOT_MAX_BYTES`).
 
     Tiers 0-4 are must-deliver: a payload that projects to take longer than
@@ -609,8 +582,14 @@ class PrioritizedWriter:
         sources,
         snapshot_source=None,
         max_occupancy_s: float = MAX_SEND_OCCUPANCY_S,
+        link_rate: Optional[LinkRate] = None,
     ) -> None:
         self._ws = ws
+        tcp_socket = getattr(ws, "tcp_socket", None)
+        if link_rate is None and tcp_socket is not None:
+            link_rate = LinkRate(tcp_socket)
+        self._link_rate = link_rate
+        self._link_rate_task: Optional["asyncio.Future"] = None
         # Sorted once here, not trusted from the caller: registration
         # order must never decide scan order. `sources` is fixed for the
         # writer's whole life — nothing adds to it after construction — so
@@ -623,13 +602,6 @@ class PrioritizedWriter:
         self._max_occupancy_s = max_occupancy_s
         self._push: Dict[int, Deque] = {}
         self._wake = asyncio.Event()
-        # `None` until the first send of at least `RATE_SAMPLE_MIN_BYTES`,
-        # so every frame before that one goes out unmeasured — a guessed
-        # rate low enough to be safe would drop the first frame on a
-        # healthy link, and there is nothing to guess from yet. In practice
-        # the first snapshot is what seeds this, because it is the first
-        # frame big enough to have drained the write buffer.
-        self._rate_bps: Optional[float] = None
         # Whether the tier-5 pull is currently in a timeout streak, so a
         # ROS work queue stalled for minutes logs once rather than four
         # times a second. Cleared by the first pull that comes back without
@@ -649,29 +621,23 @@ class PrioritizedWriter:
         self._wake.set()
 
     def rate_estimate(self) -> Optional[float]:
-        """Bytes/second, folded from every completed send of at least
-        `RATE_SAMPLE_MIN_BYTES`; `None` before the first such send — a
-        session that has only ever sent small control frames has not
-        measured the link and says so, rather than reporting the CPU cost
-        of its own `send()` calls as a link speed."""
-        return self._rate_bps
+        """Bytes/second the link delivers, as `link_rate` last read it from
+        the kernel; `None` without a reading (no `link_rate`, a kernel
+        without `tcp_info`, nothing sent yet)."""
+        return self._link_rate.estimate() if self._link_rate is not None else None
 
     def snapshot_max_bytes(self) -> int:
-        """`min(camera.SNAPSHOT_MAX_BYTES, rate * max_occupancy_s)` — the
-        wire-format ceiling when the rate is not yet known, otherwise
-        whatever fits the occupancy budget at the current measured rate, so
-        that `encode_snapshot_jpeg` receives a true target instead of a flat
-        1.5 MiB.
+        """`min(camera.SNAPSHOT_MAX_BYTES, rate * SNAPSHOT_OCCUPANCY_S)`, or
+        the wire-format ceiling without a rate.
 
-        "Not yet known" is the ordinary state at the start of a session,
-        not an edge case: the estimate only moves on sends of at least
-        `RATE_SAMPLE_MIN_BYTES`, and on most robots the first of those is a
-        snapshot. So the first snapshot of a session is asked for at the
-        wire-format ceiling and is itself what establishes the rate every
-        later one is fitted to — 2.0.2's seeding semantics, unchanged."""
-        if self._rate_bps is None or self._rate_bps <= 0:
+        Without a rate is the rule for the session's first snapshot, not a
+        guess: it goes out unfitted, and its own transfer gives the kernel
+        its first reading. A guessed rate low enough to be safe would shrink
+        it on a healthy link, and there is nothing to guess from yet."""
+        rate = self.rate_estimate()
+        if not rate or rate <= 0:
             return SNAPSHOT_MAX_BYTES
-        return min(SNAPSHOT_MAX_BYTES, int(self._rate_bps * self._max_occupancy_s))
+        return min(SNAPSHOT_MAX_BYTES, int(rate * SNAPSHOT_OCCUPANCY_S))
 
     def wake(self) -> None:
         """Lets a pull-source feeder tell `run()` "something may be ready
@@ -779,6 +745,7 @@ class PrioritizedWriter:
         `recv()` notice and reconnect. Not swallow-and-continue: a source
         that raises is broken, and looping back to it would just repeat
         the same error every tick."""
+        self._start_link_rate()
         try:
             while True:
                 try:
@@ -794,6 +761,7 @@ class PrioritizedWriter:
                     return
         finally:
             self._cancel_pull()
+            self._stop_link_rate()
 
     async def _run_once(self) -> bool:
         """One iteration of `run`'s loop. Returns whether to keep going —
@@ -884,6 +852,18 @@ class PrioritizedWriter:
         pull.cancel()
         pull.add_done_callback(lambda task: task.cancelled() or task.exception())
 
+    def _start_link_rate(self) -> None:
+        """Samples the kernel's link rate for as long as `run` runs."""
+        if self._link_rate is not None:
+            self._link_rate_task = asyncio.ensure_future(self._link_rate.run())
+
+    def _stop_link_rate(self) -> None:
+        """Synchronous, from `run`'s `finally`, as `_cancel_pull` is."""
+        task, self._link_rate_task = self._link_rate_task, None
+        if task is not None:
+            task.cancel()
+            task.add_done_callback(lambda done: done.cancelled() or done.exception())
+
     async def _tick(self) -> None:
         """Wait for `wake()` or `_WRITER_TICK_S`, whichever comes first.
 
@@ -922,7 +902,7 @@ class PrioritizedWriter:
             pass
 
     async def _send(self, tier: int, payload, source) -> bool:
-        """Sends one payload, timing it into the rate estimate. Returns
+        """Sends one payload. Returns
         whether the socket is still usable — `False` ends `run()`.
 
         A text payload over `BRIDGE_FRAME_MAX_BYTES` is refused here, the
@@ -949,8 +929,9 @@ class PrioritizedWriter:
                     else:
                         source.on_sent(payload)
                 return True
-        if tier < _SNAPSHOT_TIER and self._rate_bps:
-            projected = len(payload) / self._rate_bps
+        rate = self.rate_estimate()
+        if tier < _SNAPSHOT_TIER and rate:
+            projected = len(payload) / rate
             if projected > self._max_occupancy_s:
                 # Must-deliver: sent anyway — shaping is
                 # only for tier 5, which is fitted to the budget before it
@@ -963,10 +944,9 @@ class PrioritizedWriter:
                     len(payload),
                     tier,
                     projected,
-                    self._rate_bps,
+                    rate,
                     self._max_occupancy_s,
                 )
-        started = time.monotonic()
         try:
             await self._ws.send(payload)
         except (ConnectionClosed, OSError, aiohttp.ClientError) as exc:
@@ -974,23 +954,9 @@ class PrioritizedWriter:
             if source is not None:
                 source.on_send_failure(payload)
             return False
-        elapsed = time.monotonic() - started
-        self._record_send(len(payload), elapsed)
         if source is not None:
             source.on_sent(payload)
         return True
-
-    def _record_send(self, size: int, elapsed: float) -> None:
-        """Same fold 2.0.2 used for snapshots alone, now applied to every
-        frame this writer sends that is large enough to have measured the
-        link rather than its own CPU (see `RATE_SAMPLE_MIN_BYTES` for why
-        that bound is 64 KiB)."""
-        if size < RATE_SAMPLE_MIN_BYTES:
-            return
-        if elapsed <= 0:
-            return
-        observed = size / elapsed
-        self._rate_bps = observed if self._rate_bps is None else (self._rate_bps + observed) / 2
 
 
 class _GatedSource:

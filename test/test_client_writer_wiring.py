@@ -33,7 +33,6 @@ import asyncio
 import concurrent.futures
 import json
 
-import pytest
 from fake_cloud import FakeCloud
 from helpers import TimedWs, make_client, run_until
 from test_client_datapoints import FakeRos, _run_one_exchange
@@ -41,7 +40,7 @@ from test_client_datapoints import FakeRos, _run_one_exchange
 import fleetless_bridge.client as client_module
 from fleetless_bridge.camera import SNAPSHOT_MAX_BYTES
 from fleetless_bridge.client import (
-    MAX_SEND_OCCUPANCY_S,
+    SNAPSHOT_OCCUPANCY_S,
     BridgeClient,
     PrioritizedWriter,
 )
@@ -83,7 +82,8 @@ def test_a_ping_during_a_backfill_drain_is_answered_before_the_drain_ends():
     ones. The pong must overtake the queued backfill, not wait behind it.
 
     `TimedWs`, not `FakeCloud`: over a
-    loopback socket `ws.send()` does not block. 50 backfill frames of
+    loopback socket `ws.send()` did not block before the kernel's unsent
+    bytes were bounded (`link_rate`). 50 backfill frames of
     400 kB each, 20 MB in total, were all accepted by `send()` before a ping
     sent after the second frame had round-tripped, so the pong went out 51st no
     matter what the writer did.
@@ -548,11 +548,44 @@ def test_a_snapshot_pull_stall_is_logged_once_per_streak(monkeypatch):
 # --- tier 5: pulled, and fitted to the writer's own budget --------------------
 
 
-def test_a_snapshot_is_pulled_with_the_writer_budget():
+class _FakeLinkRate:
+    """The link's rate as the test sets it, standing in for
+    `link_rate.LinkRate`, which reads it from the kernel."""
+
+    def __init__(self, estimate):
+        self.rate = estimate
+
+    def estimate(self):
+        return self.rate
+
+    async def run(self):
+        await asyncio.sleep(3600)
+
+
+class _TcpTimedWs(TimedWs):
+    """A `TimedWs` that, like `_Socket`, has a TCP socket to read."""
+
+    tcp_socket = object()
+
+
+def _session_link_rate(monkeypatch, estimate):
+    """What `_build_writer`'s writer builds on the session's `tcp_socket`."""
+    built = []
+
+    def fake(sock):
+        built.append(sock)
+        return _FakeLinkRate(estimate)
+
+    monkeypatch.setattr(client_module, "LinkRate", fake)
+    return built
+
+
+def test_a_snapshot_is_pulled_with_the_writer_budget(monkeypatch):
     """`encode_snapshot_jpeg` "finally receives a true target instead
     of the flat 1.5 MiB". The number the runtime is asked for must be
-    `rate x MAX_SEND_OCCUPANCY_S`, estimated on this socket — not
-    `camera.SNAPSHOT_MAX_BYTES`, which knows only the wire format."""
+    `rate x SNAPSHOT_OCCUPANCY_S`, the rate read on this session's socket —
+    not `camera.SNAPSHOT_MAX_BYTES`, which knows only the wire format."""
+    built = _session_link_rate(monkeypatch, 375_000.0)
 
     async def scenario():
         fake_ros = FakeRos()
@@ -560,46 +593,36 @@ def test_a_snapshot_is_pulled_with_the_writer_budget():
         # The gate `_converse` opens at hello_ok; opened by hand because
         # this test drives the writer without a session around it.
         client._session_open = True
-        ws = TimedWs(0.1)
-        writer = client._build_writer(ws)
-        # 70_000 bytes in ~0.1 s seeds the estimate at ~700_000 B/s. Over
-        # `RATE_SAMPLE_MIN_BYTES`, which is the only kind of send that
-        # counts — a smaller one is accepted into the socket's write buffer
-        # and times CPU rather than the link (see the constant). And the
-        # occupancy budget still lands under `SNAPSHOT_MAX_BYTES`, so the
-        # assertion below is about rate, not ceiling.
-        writer.enqueue(0, b"x" * 70_000)
+        writer = client._build_writer(_TcpTimedWs(0.01))
         await _run_briefly(writer, 0.6)
         return fake_ros.snapshot_max_bytes_asked
 
     asked = asyncio.run(scenario())
+    assert built == [_TcpTimedWs.tcp_socket]
     assert asked, "the writer never asked the runtime for a snapshot at all"
-    assert asked[-1] == pytest.approx(700_000 * MAX_SEND_OCCUPANCY_S, rel=0.15)
+    assert asked[-1] == int(375_000 * SNAPSHOT_OCCUPANCY_S)
     assert asked[-1] < SNAPSHOT_MAX_BYTES, (
         "clamped by the wire-format ceiling; the measured rate was never spent"
     )
 
 
-def test_the_first_snapshot_of_a_session_is_asked_for_at_the_wire_ceiling():
-    """The other half of the same claim, and the one `RATE_SAMPLE_MIN_BYTES`
-    made true again: a session's *first* snapshot is pulled before anything
-    has measured the link, so the number the runtime is asked for is
-    `camera.SNAPSHOT_MAX_BYTES` — and that snapshot is what establishes the
-    rate every later one is fitted to. 2.0.2's seeding semantics, unchanged
-    by the writer taking the measurement over.
+def test_the_first_snapshot_of_a_session_is_asked_for_at_the_wire_ceiling(monkeypatch):
+    """The other half of the same claim: a session's *first* snapshot is
+    pulled before the kernel has measured the link, so the number the
+    runtime is asked for is `camera.SNAPSHOT_MAX_BYTES` — and that snapshot's
+    own transfer gives the kernel the reading every later one is fitted to.
 
     Without this, the honest reading of the test above would be "the budget
     tracks the rate *once there is one*" with nothing saying what happens
-    before that — which is every session's first frames."""
+    before that — which is every session's first frames. Control-sized
+    sends, however many, don't change it: `send()` is not timed."""
+    _session_link_rate(monkeypatch, None)
 
     async def scenario():
         fake_ros = FakeRos()
         client = _offline_client(fake_ros)
         client._session_open = True
-        ws = TimedWs(0.05)
-        writer = client._build_writer(ws)
-        # Control-sized traffic only: real pongs and hellos, none of them
-        # anywhere near the write high-water.
+        writer = client._build_writer(_TcpTimedWs(0.05))
         writer.enqueue(0, pong_message(1))
         writer.enqueue(0, pong_message(2))
         await _run_briefly(writer, 0.6)
