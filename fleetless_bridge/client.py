@@ -74,6 +74,7 @@ from fleetless_bridge import __version__
 from fleetless_bridge.camera import SNAPSHOT_MAX_BYTES
 from fleetless_bridge.config import BridgeConfig
 from fleetless_bridge.link_mode import LinkMode, LowBandwidthSettings, Transition
+from fleetless_bridge.link_rate import bound_send_buffer
 from fleetless_bridge.live_settings import LiveSettings
 from fleetless_bridge.protocol import (
     APPLY_ERROR_CODE_LOW_BANDWIDTH_INVALID,
@@ -372,9 +373,11 @@ class _Socket:
     and the bridge reconnects for a living.
     """
 
-    def __init__(self, session: "aiohttp.ClientSession", ws) -> None:
+    def __init__(self, session: "aiohttp.ClientSession", ws, tcp_socket=None) -> None:
         self._session = session
         self._ws = ws
+        # The transport's TCP socket, for `link_rate`; `None` when it has none.
+        self.tcp_socket = tcp_socket
 
     @property
     def close_code(self) -> Optional[int]:
@@ -470,7 +473,9 @@ async def websocket_connect(
         # exceptional one.
         await session.close()
         raise
-    return _Socket(session, ws)
+    tcp_socket = ws.get_extra_info("socket")
+    bound_send_buffer(tcp_socket)
+    return _Socket(session, ws, tcp_socket)
 
 
 class StopReason(enum.Enum):

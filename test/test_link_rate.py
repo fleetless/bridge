@@ -11,7 +11,11 @@ import socket
 import struct
 import time
 
+import pytest
+
+from fleetless_bridge import link_rate
 from fleetless_bridge.client import websocket_connect
+from fleetless_bridge.link_rate import NOTSENT_LOWAT_BYTES
 
 TCPI_NOTSENT_BYTES_OFFSET = 144
 
@@ -78,7 +82,7 @@ def test_a_peer_that_stops_reading_leaves_at_most_the_mark_and_a_segment_unsent(
             ws = await websocket_connect(url, heartbeat=None)
             try:
                 await _fill_until_stalled(ws)
-                return _notsent_bytes(ws._ws.get_extra_info("socket"))
+                return _notsent_bytes(ws.tcp_socket)
             finally:
                 # Not `ws.close()`: its close frame would queue behind
                 # everything the peer is not reading.
@@ -88,4 +92,115 @@ def test_a_peer_that_stops_reading_leaves_at_most_the_mark_and_a_segment_unsent(
             await runner.cleanup()
 
     notsent = asyncio.run(scenario())
-    assert notsent <= 16384 + 65536, notsent
+    assert notsent <= NOTSENT_LOWAT_BYTES + 65536, notsent
+
+
+class _RecordingLog:
+    """`link_rate`'s logger, as a list of `(level, sentence)`."""
+
+    def __init__(self) -> None:
+        self.lines = []
+
+    def __getattr__(self, level):
+        def record(fmt, *args, **kwargs):
+            self.lines.append((level, fmt % args if args else str(fmt)))
+
+        return record
+
+
+@pytest.fixture
+def logged(monkeypatch):
+    """Every test starts as a fresh process would, nothing warned yet, and
+    sees what `link_rate` logs."""
+    monkeypatch.setattr(link_rate, "_warned_lowat", False)
+    recording = _RecordingLog()
+    monkeypatch.setattr(link_rate, "log", recording)
+    return recording.lines
+
+
+async def _connect_and_close(url):
+    ws = await websocket_connect(url, heartbeat=None)
+    await ws._session.close()
+    return ws
+
+
+async def _with_server(scenario):
+    done = asyncio.Event()
+    runner, url = await _silent_server(done)
+    try:
+        return await scenario(url)
+    finally:
+        done.set()
+        await runner.cleanup()
+
+
+def test_the_websocket_socket_carries_the_mark(logged):
+    async def scenario(url):
+        ws = await websocket_connect(url, heartbeat=None)
+        try:
+            return ws.tcp_socket.getsockopt(socket.IPPROTO_TCP, socket.TCP_NOTSENT_LOWAT)
+        finally:
+            await ws._session.close()
+
+    assert asyncio.run(_with_server(scenario)) == NOTSENT_LOWAT_BYTES
+
+
+def _lowat_warnings(lines):
+    return [m for level, m in lines if level == "warning" and "send buffer is not bounded" in m]
+
+
+def test_a_python_without_the_option_connects_and_warns_once(monkeypatch, logged):
+    monkeypatch.delattr(socket, "TCP_NOTSENT_LOWAT")
+
+    async def scenario(url):
+        await _connect_and_close(url)
+        await _connect_and_close(url)
+
+    asyncio.run(_with_server(scenario))
+    assert len(_lowat_warnings(logged)) == 1
+
+
+class _RefusingSocket:
+    def setsockopt(self, *args):
+        raise OSError(92, "Protocol not available")
+
+
+def test_a_kernel_that_refuses_the_option_connects_and_warns_once(logged):
+    link_rate.bound_send_buffer(_RefusingSocket())
+    link_rate.bound_send_buffer(_RefusingSocket())
+    assert len(_lowat_warnings(logged)) == 1
+    assert "Protocol not available" in _lowat_warnings(logged)[0]
+
+
+def test_a_kernel_that_refuses_the_option_still_opens_the_session(monkeypatch, logged):
+    """The real adapter, with the socket's `setsockopt` failing: the
+    connection opens both times and one warning is logged across them."""
+    real_bound = link_rate.bound_send_buffer
+    monkeypatch.setattr(
+        "fleetless_bridge.client.bound_send_buffer",
+        lambda sock: real_bound(_RefusingSocket()),
+    )
+
+    async def scenario(url):
+        first = await _connect_and_close(url)
+        second = await _connect_and_close(url)
+        return first, second
+
+    first, second = asyncio.run(_with_server(scenario))
+    assert first.tcp_socket is not None and second.tcp_socket is not None
+    assert len(_lowat_warnings(logged)) == 1
+
+
+def test_a_transport_without_a_socket_is_left_alone(monkeypatch, logged):
+    import aiohttp
+
+    monkeypatch.setattr(
+        aiohttp.ClientWebSocketResponse, "get_extra_info", lambda self, name, default=None: None
+    )
+
+    async def scenario(url):
+        return await _connect_and_close(url)
+
+    ws = asyncio.run(_with_server(scenario))
+    assert ws.tcp_socket is None
+    assert not logged
