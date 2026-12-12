@@ -8,8 +8,9 @@ kernel has accepted and not yet sent is ahead of the next pong, whatever its
 tier. With an autotuned send buffer that is hundreds of kilobytes of
 snapshots on a slow uplink, and a pong waits a second behind them
 (fleetless/fleetless#1479). Everything here reads or sets
-that socket; nothing here is fatal, and a socket that is not TCP (a test fake,
-`None`) is left alone without a word.
+that socket, and nothing here is fatal. Only `None` (a test fake, a transport
+without a socket) is left alone without a word; a socket that refuses an
+option, one that is not TCP among them, gets a warning once per process.
 """
 
 import asyncio
@@ -47,7 +48,7 @@ def bound_send_buffer(sock) -> None:
 
     `sock` is what `get_extra_info("socket")` returned for the websocket's
     transport: the TCP socket under `ws://` and `wss://` alike, `None` for a
-    transport that is not TCP. `None` is left alone. A system without the
+    transport without one. `None` is left alone. A system without the
     option, or a `setsockopt` that fails, gets one warning per process and
     today's unbounded buffer; the session goes on. Never raises."""
     global _warned_lowat
