@@ -99,7 +99,9 @@ def test_a_peer_that_stops_reading_leaves_at_most_the_mark_and_a_segment_unsent(
             await runner.cleanup()
 
     notsent = asyncio.run(scenario())
-    assert notsent <= NOTSENT_LOWAT_BYTES + 65536, notsent
+    # The literal, not `NOTSENT_LOWAT_BYTES`: a bound that moves with the
+    # constant passes a 1 MiB mark (1,075,067 bytes unsent).
+    assert notsent <= 16384 + 65536, notsent
 
 
 class _RecordingLog:
@@ -403,6 +405,18 @@ def test_a_link_busy_under_a_fifth_of_the_window_gives_the_delivery_rate():
     _step(rate, kernel, 0.5, acked_per_s=200_000, notsent=40_000, delivery_rate=5_000_000)
     _step(rate, kernel, 4.5, acked_per_s=1_000, delivery_rate=5_000_000)
     assert rate.estimate() == 5_000_000
+
+
+def test_a_link_busy_a_quarter_of_the_window_gives_its_goodput():
+    """`BUSY_SHARE_MIN` is 0.2, not more: at 0.4 the goodput takes over too
+    late after the link's rate drops, and a pong waits a second behind
+    snapshots (fleetless/fleetless#1479)."""
+    kernel = _Kernel()
+    rate = _link(kernel)
+    rate.sample()
+    _step(rate, kernel, 3.75, acked_per_s=1_000, delivery_rate=5_000_000)
+    _step(rate, kernel, 1.25, acked_per_s=200_000, notsent=40_000, delivery_rate=5_000_000)
+    assert rate.estimate() == pytest.approx(200_000, rel=0.01)
 
 
 def test_app_limited_delivery_rates_are_ignored():
