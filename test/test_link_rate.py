@@ -200,6 +200,20 @@ def test_a_send_cut_off_by_the_close_is_a_failed_send(monkeypatch):
     assert source.failed == [in_flight]
 
 
+def test_an_abort_without_the_connection_leaves_a_send_alone():
+    """An aiohttp without `ws._response` gives `_Socket` no connection, so
+    `_abort` drops nothing: a send that returns afterwards left like any
+    other. Failed, it would be put back, and the cloud would get it twice."""
+
+    class Ws:
+        async def send_bytes(self, payload):
+            pass
+
+    ws = client_module._Socket(None, Ws())
+    ws._abort()
+    asyncio.run(ws.send(b"frame"))
+
+
 class _RecordingLog:
     """`link_rate`'s logger, as a list of `(level, sentence)`."""
 
