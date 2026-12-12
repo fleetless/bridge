@@ -107,7 +107,7 @@ def test_a_peer_that_stops_reading_leaves_at_most_the_mark_and_a_segment_unsent(
 
 def test_a_close_against_a_peer_that_stopped_reading_closes_the_socket(monkeypatch):
     """asyncio's transport, told to close, waits for the peer to take what it
-    still holds. A peer that stopped reading never does: without the shutdown
+    still holds. A peer that stopped reading never does: without the abort
     in `_Socket.close`, the fd stayed open after the close, one per reconnect.
     The close itself must still end at `CLOSE_TIMEOUT_S`, and leave nothing
     for asyncio's default handler to print."""
