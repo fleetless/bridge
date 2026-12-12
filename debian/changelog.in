@@ -1,3 +1,34 @@
+ros-@ROS_DISTRO@-fleetless-bridge (6.6.7-0@DEB_CODENAME@) @DEB_CODENAME@; urgency=medium
+
+  * fix(client): an invoke, cancel, publish, camera start or stop or asset sync from the cloud, a low-bandwidth parameter set on the robot, or a live session's remote ICE candidate is no longer lost to the garbage collector while it waits
+  * fix(camera): a camera source's classified error no longer carries the exception it replaced
+  * fix(assets): an asset sync no longer copies the last reported mesh list, which it never read
+  * refactor(runtime): the ROS runtime's 16 helper classes live in six topic modules, and ros_runtime still exports every name
+  * refactor(protocol): each cloud frame type has a parser of its own, found by its type in one table
+  * refactor(client): a session hands each frame from the cloud to a handler of its own
+  * refactor(client): the handler table's comment says frame classes are frozen and have no subclasses
+  * fix(protocol): a ping whose latency or lag is NaN or infinite is answered instead of stopping the bridge (fleetless/fleetless#1431)
+  * fix(protocol): a frame nested deeper than the JSON decoder goes is refused instead of stopping the bridge (fleetless/fleetless#1431)
+  * fix(protocol): a frame whose type is a list nested almost as deep as the JSON decoder goes is refused instead of stopping the bridge on Lyrical (fleetless/fleetless#1431)
+  * fix(protocol): a frame from the cloud that carries NaN or an infinity is refused instead of reaching ROS, the failsafe's message included (fleetless/fleetless#1431)
+  * fix(sampling): a value scaled past a float's range goes out as null instead of an Infinity the cloud cannot read (fleetless/fleetless#1431)
+  * fix(protocol): a ping whose lag is an integer past a float's range reads as nothing measured instead of losing the low-bandwidth transition (fleetless/fleetless#1431)
+  * fix(protocol): a frame from the cloud that carries an integer past a float's range is refused instead of stopping the bridge (fleetless/fleetless#1431)
+  * refactor(runtime): the ROS runtime's work is done by collaborators it owns, each in a module of its own (fleetless/fleetless#1436)
+  * refactor(runtime): the asset sync and a job's cancel come under the complexity limit by extraction (fleetless/fleetless#1436)
+  * refactor(runtime): the ceiling follows what the split moved, and the runtime leaves the pending list (fleetless/fleetless#1436)
+  * docs(runtime): comments that sent a reader to a method the ROS runtime no longer has now name the collaborator that owns it (fleetless/fleetless#1436)
+  * docs(protocol): the JSON gate's docstring says what a frame that opens it without a past-range integer costs: nesting depth, not its reading (fleetless/fleetless#1436)
+  * fix(client): the kernel holds at most 16 KiB of unsent frames, so a pong no longer waits behind hundreds of kilobytes of snapshots
+  * fix(client): the bridge reads the link's rate from the kernel, by what it delivered while it was the limit
+  * fix(client): a snapshot holds the link for at most a quarter second, sized by the rate the link delivered
+  * docs(client): the socket's surface names the TCP socket the writer reads, and only a missing socket goes without a warning
+  * fix(client): a close against a cloud that stopped reading closes the socket instead of leaving it open behind the session
+  * fix(client): a send cut off by a close against a stalled cloud fails and is sent again, instead of counting as delivered
+  * fix(client): an aiohttp the abort cannot reach leaves a send that left as sent, instead of failing it and sending it again
+
+ -- Andre Dehne <andre@dehne-robotik.de>  Sat, 12 Dec 2026 05:10:10 +0000
+
 ros-@ROS_DISTRO@-fleetless-bridge (6.6.6-0@DEB_CODENAME@) @DEB_CODENAME@; urgency=medium
 
   * fix(work-queue): a queued job whose wake-up was lost now runs within a second instead of waiting up to 10 s (fleetless/fleetless#1238)
