@@ -14,7 +14,7 @@ touched.
 - `mute_server`: accepts the TCP connection and never writes a byte, so a TLS
   ClientHello or a WebSocket upgrade waits for an answer that never comes.
 - `go_silent`: the cloud's end of a `fake_cloud` session stops reading.
-- `TurnStandIn`: a TURN server over TCP that answers ALLOCATE and then, on
+- `TurnStandIn`: a TURN server over TCP or TLS that answers ALLOCATE and then, on
   `go_silent()`, stops reading and answering. Behind it a real aiortc peer
   connection, which is what holds a live session's teardown when the relay
   goes quiet.
@@ -29,7 +29,9 @@ touched.
 import asyncio  # noqa: I001
 import contextlib
 import socket
+import ssl
 import struct
+import subprocess
 
 from aioice import stun
 from aiortc import RTCPeerConnection, RTCSessionDescription
@@ -90,6 +92,37 @@ def reset(session):
     transport.abort()
 
 
+def relay_certificate(directory):
+    """A throwaway self-signed certificate for 127.0.0.1 and its key, written
+    to `directory`, for `TurnStandIn(tls=...)`. aiortc opens `turns:` with
+    Python's default context, which trusts it once `SSL_CERT_FILE` names it."""
+    cert = str(directory / "relay.crt")
+    key = str(directory / "relay.key")
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-keyout",
+            key,
+            "-out",
+            cert,
+            "-subj",
+            "/CN=127.0.0.1",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    return cert, key
+
+
 class _TurnProtocol(asyncio.Protocol):
     def __init__(self, stand_in):
         self._stand_in = stand_in
@@ -128,19 +161,27 @@ class _TurnProtocol(asyncio.Protocol):
 
 
 class TurnStandIn:
-    """A TURN server over TCP on 127.0.0.1 that answers ALLOCATE until
-    `go_silent()`, and from then on reads and answers nothing."""
+    """A TURN server on 127.0.0.1, over TCP or, given a certificate and its key,
+    over TLS (`turns:`, as LiveKit's `join` names it), that answers ALLOCATE
+    until `go_silent()`, and from then on reads and answers nothing."""
 
-    def __init__(self):
+    def __init__(self, tls=None):
         self.connections = []
         self.allocations = 0
         self.silent = False
+        self._tls = tls
         self._server = None
         self.port = None
 
     async def start(self):
         loop = asyncio.get_running_loop()
-        self._server = await loop.create_server(lambda: _TurnProtocol(self), "127.0.0.1", 0)
+        context = None
+        if self._tls is not None:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(*self._tls)
+        self._server = await loop.create_server(
+            lambda: _TurnProtocol(self), "127.0.0.1", 0, ssl=context
+        )
         self.port = self._server.sockets[0].getsockname()[1]
         return self
 
@@ -151,7 +192,11 @@ class TurnStandIn:
 
     def ice_server(self):
         return IceServer(
-            urls=("turn:127.0.0.1:{}?transport=tcp".format(self.port),),
+            urls=(
+                "{}:127.0.0.1:{}?transport=tcp".format(
+                    "turn" if self._tls is None else "turns", self.port
+                ),
+            ),
             username="user",
             credential="secret",
         )
