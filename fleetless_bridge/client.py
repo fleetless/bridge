@@ -335,9 +335,10 @@ class ConnectionFailed(aiohttp.ClientError):
 
 
 class _Socket:
-    """One WebSocket, reduced to the four things this file asks of it.
+    """One WebSocket, reduced to the five things this file asks of it.
 
-    `send`, `recv`, `close` and `close_code` are the whole surface. Most of
+    `send`, `recv`, `close`, `close_code` and `tcp_socket` are the whole
+    surface; `PrioritizedWriter` reads `tcp_socket` for the link's rate. Most of
     the tests' own fakes implement only the three this file's own read/send
     path actually calls (`send`, `recv`, `close`) -- `close_code` is read by
     `_converse`'s own close-reason branch, not by anything a fake stands in
