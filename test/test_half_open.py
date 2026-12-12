@@ -16,10 +16,13 @@ phase                                 what ends it
                                       `CLOSE_TIMEOUT_S` for the close
 (d) the same with the send buffer     the same: the receive side's clock does
     full                              not depend on the send side
-(e) the session after a reset, with   the session's teardown waits for every
-    a live session whose TURN relay   live session's stop, and that stop for
-    stopped answering                 the peer connection's close, at most
-                                      `PEER_CONNECTION_CLOSE_TIMEOUT_S`
+(e) the session after a reset, with   the session's teardown stops every
+    live sessions whose TURN relay    camera together, each stop waiting for
+    stopped answering, or starts      its peer connection's close at most
+    still waiting for its ALLOCATE    `PEER_CONNECTION_CLOSE_TIMEOUT_S`, and
+                                      cancels a start still joining, which
+                                      stops its half-joined publisher the same
+                                      way
 ====================================  ==========================================
 
 (a) to (d) were bounded already in 6.6.7, and these tests pin that. (e) was not:
@@ -27,7 +30,9 @@ the peer connection's close waits for aioice to delete the TURN allocation
 (63.5 s of retries) and then for the relay's TCP or TLS socket to close, which
 over TLS on Python 3.10 takes until the kernel gives up on it. That is the
 field report's eight minutes with no log line, and the SIGTERM that did not
-end them.
+end them. The cameras were stopped one after another, so k of them waited k
+such closes, and a start still gathering against the silent relay held the
+session end for aioice's 63.5 s on Humble and Jazzy.
 """
 
 import asyncio  # noqa: I001
@@ -300,6 +305,70 @@ def relay_tls(request, tmp_path, monkeypatch):
     return tls
 
 
+def _reset_with_live_on_a_silent_relay(relay_tls, slugs, joining):
+    """The cloud connection is reset while live runs for `slugs`, or, with
+    `joining`, while their starts still wait for the relay's ALLOCATE, and the
+    TURN relay has stopped answering. Returns the seconds from the reset to
+    the reconnect (`None`: none within the bound and 5 s more), the reason
+    the client stopped, and the publishers."""
+    bound = PEER_CONNECTION_CLOSE_TIMEOUT_S + MARGIN_S
+
+    async def scenario():
+        turn = await TurnStandIn(relay_tls).start()
+        if joining:
+            turn.go_silent()
+        release = asyncio.Event()
+        async with FakeCloud(sequence(_resets_when(release), accepts())) as cloud:
+            attempts = _Attempts()
+            ros = LiveRos(turn, slugs)
+            client = _client(cloud.url, attempts, ros=ros)
+            task = asyncio.ensure_future(client.run())
+            elapsed = None
+            try:
+                if joining:
+                    await _until(
+                        lambda: len(turn.connections) >= len(slugs) and ros.starting(),
+                        "every start waiting for the relay",
+                        GIVE_UP_S,
+                    )
+                    # Long enough for every ALLOCATE to have gone out.
+                    await asyncio.sleep(0.5)
+                    assert ros.starting() and turn.allocations == 0
+                else:
+                    await asyncio.wait_for(ros.live_started.wait(), timeout=GIVE_UP_S)
+                    await _until(
+                        lambda: ros.connected_publishers() == len(slugs),
+                        "every live connection up",
+                        GIVE_UP_S,
+                    )
+                    assert turn.allocations == len(slugs)
+                    turn.go_silent()
+                reset_at = time.monotonic()
+                release.set()
+                with contextlib.suppress(AssertionError):
+                    await _until(lambda: len(attempts.started) >= 2, "a reconnect", bound + 5.0)
+                if len(attempts.started) >= 2:
+                    elapsed = attempts.started[1] - reset_at
+            finally:
+                # The relay goes away for good, which ends a close still
+                # waiting for it. A join aioice still retries is not ended by
+                # that: a stop that does not end is left to the assertions.
+                turn.close()
+                reason = None
+                with contextlib.suppress(asyncio.TimeoutError):
+                    reason = await _stop(client, task)
+            return elapsed, reason, ros
+
+    elapsed, reason, ros = asyncio.run(scenario())
+    assert elapsed is not None, "no reconnect within {:.0f} s of the reset".format(bound + 5.0)
+    assert elapsed <= bound, elapsed
+    assert reason is StopReason.SHUTDOWN
+    assert ros.live_stopped.is_set()
+    assert ros.live._live_publishers == {} and ros.live._live_joins == {}
+    assert len(ros.publishers) == len(slugs)
+    return ros
+
+
 def test_a_reset_with_a_live_session_on_a_silent_relay_reconnects(monkeypatch, relay_tls):
     """(e) The field report's sequence: the cloud connection is reset while a live
     session runs, and the live session's TURN relay has stopped answering
@@ -310,43 +379,29 @@ def test_a_reset_with_a_live_session_on_a_silent_relay_reconnects(monkeypatch, r
     more. Here: one bound for the close, and the reconnect right after it."""
     warnings = _RecordingLog()
     monkeypatch.setattr(live_close_module, "log", warnings)
+    _reset_with_live_on_a_silent_relay(relay_tls, ["front"], joining=False)
+    assert [m for m in warnings.messages if m.startswith("A live peer connection did not close")]
 
-    bound = PEER_CONNECTION_CLOSE_TIMEOUT_S + MARGIN_S
 
-    async def scenario():
-        turn = await TurnStandIn(relay_tls).start()
-        release = asyncio.Event()
-        async with FakeCloud(sequence(_resets_when(release), accepts())) as cloud:
-            attempts = _Attempts()
-            ros = LiveRos(turn)
-            client = _client(cloud.url, attempts, ros=ros)
-            task = asyncio.ensure_future(client.run())
-            elapsed = None
-            try:
-                await asyncio.wait_for(ros.live_started.wait(), timeout=GIVE_UP_S)
-                assert turn.allocations == 1
-                turn.go_silent()
-                reset_at = time.monotonic()
-                release.set()
-                with contextlib.suppress(AssertionError):
-                    await _until(lambda: len(attempts.started) >= 2, "a reconnect", bound + 5.0)
-                if len(attempts.started) >= 2:
-                    elapsed = attempts.started[1] - reset_at
-            finally:
-                # The relay goes away for good, which ends a close still
-                # waiting for it, so a failure here ends the test too.
-                turn.close()
-                reason = await _stop(client, task)
-            return elapsed, reason, ros.live_stopped.is_set()
+def test_a_reset_with_three_live_cameras_on_a_silent_relay_reconnects_within_one_bound(
+    monkeypatch,
+):
+    """(e) with three cameras live: their stops run together, so the session
+    end waits for one bounded close, not three after one another."""
+    warnings = _RecordingLog()
+    monkeypatch.setattr(live_close_module, "log", warnings)
+    _reset_with_live_on_a_silent_relay(None, ["front", "rear", "arm"], joining=False)
+    closes = [m for m in warnings.messages if m.startswith("A live peer connection did not close")]
+    assert len(closes) == 3, warnings.messages
 
-    elapsed, reason, live_stopped = asyncio.run(scenario())
-    assert elapsed is not None, "no reconnect within {:.0f} s of the reset".format(bound + 5.0)
-    assert elapsed <= bound, elapsed
-    assert reason is StopReason.SHUTDOWN
-    assert live_stopped
-    assert any(m.startswith("A live peer connection did not close") for m in warnings.messages), (
-        warnings.messages
-    )
+
+def test_a_reset_while_a_live_start_waits_for_a_silent_relay_reconnects(relay_tls):
+    """(e) with a `camera_start` still joining: its TURN ALLOCATE is never
+    answered. aioice gathers for 63.5 s on Humble and Jazzy (5 s on Lyrical),
+    and the session end used to wait for the start. It cancels the join
+    instead, and the start stops its half-joined publisher, within the same
+    bound."""
+    _reset_with_live_on_a_silent_relay(relay_tls, ["front"], joining=True)
 
 
 # --- SIGTERM while the teardown hangs -------------------------------------------
@@ -381,6 +436,8 @@ _BRIDGE = textwrap.dedent(
 
         async def setup():
             servers["turn"] = await TurnStandIn({tls!r}).start()
+            if {joining!r}:
+                servers["turn"].go_silent()
             servers["cloud"] = FakeCloud(sequence(resets_on_request, accepts()))
             await servers["cloud"].__aenter__()
 
@@ -402,13 +459,20 @@ _BRIDGE = textwrap.dedent(
             pass
 
         async def _cut_off(self):
-            await self.live_started.wait()
-            server_loop.call_soon_threadsafe(servers["turn"].go_silent)
-            await asyncio.sleep(0.2)
+            if {joining!r}:
+                while not (servers["turn"].connections and self.starting()):
+                    await asyncio.sleep(0.05)
+                await asyncio.sleep(0.5)
+            else:
+                await self.live_started.wait()
+                while self.connected_publishers() < 1:
+                    await asyncio.sleep(0.05)
+                server_loop.call_soon_threadsafe(servers["turn"].go_silent)
+                await asyncio.sleep(0.2)
             reset_now.set()
 
         async def stop_all_live(self):
-            if self.publisher:
+            if not self.live_stopping.is_set():
                 print("LIVE-STOPPING", flush=True)
             await super().stop_all_live()
 
@@ -420,13 +484,19 @@ _BRIDGE = textwrap.dedent(
 )
 
 
-def test_sigterm_while_a_live_teardown_hangs_ends_the_bridge_with_exit_0(relay_tls):
+@pytest.mark.parametrize("joining", [False, True], ids=["live", "joining"])
+def test_sigterm_while_a_live_teardown_hangs_ends_the_bridge_with_exit_0(relay_tls, joining):
     """The field report's SIGTERM: logged, and then nothing, because the stop waits for
-    the session's teardown and the teardown for the relay. Bound: the close's
-    own bound, and what the rest of the stop takes."""
+    the session's teardown and the teardown for the relay. The same with a
+    `camera_start` still joining, whose ALLOCATE the relay never answers.
+    Bound: the close's own bound, and what the rest of the stop takes."""
     bound = PEER_CONNECTION_CLOSE_TIMEOUT_S + 3.0
     child = subprocess.Popen(
-        [sys.executable, "-c", _BRIDGE.format(test_dir=TEST_DIR, repo_dir=REPO_DIR, tls=relay_tls)],
+        [
+            sys.executable,
+            "-c",
+            _BRIDGE.format(test_dir=TEST_DIR, repo_dir=REPO_DIR, tls=relay_tls, joining=joining),
+        ],
         cwd=REPO_DIR,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -446,7 +516,7 @@ def test_sigterm_while_a_live_teardown_hangs_ends_the_bridge_with_exit_0(relay_t
                 pytest.fail("the live teardown never began:\n{}".format("".join(output)))
             with contextlib.suppress(queue.Empty):
                 output.append(lines.get(timeout=min(remaining, 0.1)))
-        # Well inside the close: aioice is still retrying the delete.
+        # Well inside the close, or the join: aioice is still retrying.
         time.sleep(0.5)
         child.send_signal(signal.SIGTERM)
         sent = time.monotonic()

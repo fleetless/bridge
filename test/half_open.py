@@ -22,8 +22,9 @@ touched.
   answer comes from a second, real peer connection, so the publisher's own
   connection gets a real remote description and does everything a live
   session does.
-- `LiveRos`: a `FakeRos` that starts one live session when the first cloud
-  session is greeted and stops it from `stop_all_live`, as `RosRuntime` does.
+- `LiveRos`: a `FakeRos` around the bridge's own `RuntimeLive`, which starts
+  live for its cameras when the first cloud session is greeted and stops them
+  from `stop_all_live`, as `RosRuntime` does.
 """
 
 import asyncio  # noqa: I001
@@ -32,6 +33,7 @@ import socket
 import ssl
 import struct
 import subprocess
+import types
 
 from aioice import stun
 from aiortc import RTCPeerConnection, RTCSessionDescription
@@ -39,6 +41,7 @@ from aiortc import RTCPeerConnection, RTCSessionDescription
 from fleetless_bridge.camera import LatestFrameHolder
 from fleetless_bridge.live import LivePublisher
 from fleetless_bridge.livekit_signal import IceServer, JoinInfo
+from fleetless_bridge.runtime_live import RuntimeLive
 
 from test_client_datapoints import FakeRos
 
@@ -232,59 +235,92 @@ class AnsweringSignal:
             await self.answerer.close()
 
 
-def live_publisher(turn):
-    """A `LivePublisher` whose peer connection is aiortc's own, relayed
-    through `turn`, and whose signal is `AnsweringSignal`."""
-    signals = []
+class _Runtime:
+    """What `RuntimeLive` reads from the `RosRuntime` it belongs to, for
+    cameras that hold no frame yet and that nothing refuses."""
 
-    def signal_factory(url, token, **callbacks):
-        signal = AnsweringSignal([turn.ice_server()])
-        signals.append(signal)
-        return signal
-
-    publisher = LivePublisher(
-        holder=LatestFrameHolder(),
-        width=64,
-        height=48,
-        fps=10,
-        bitrate_kbps=500,
-        signal_factory=signal_factory,
-        slug="front",
-    )
-    return publisher, signals
+    def __init__(self, slugs):
+        cameras = {
+            slug: types.SimpleNamespace(
+                latest=LatestFrameHolder(),
+                width=64,
+                height=48,
+                fps=10,
+                bitrate_kbps=500,
+                passes_through=False,
+                last_source_error=None,
+                h264_stream=None,
+            )
+            for slug in slugs
+        }
+        self._camera_part = types.SimpleNamespace(
+            _cameras=cameras, _newest_frame_ms=lambda entry: None
+        )
+        self._snapshot_part = types.SimpleNamespace(convert_newest_raw_frame=lambda slug: None)
+        self._lb_active = False
+        self._lb_bitrate_kbps = 0
+        self._lb_camera = "stop"
+        self._live_encoder = "software"
+        self.camera_states = types.SimpleNamespace(put=lambda update: None)
 
 
 class LiveRos(FakeRos):
-    """Starts one live session, relayed through `turn`, when the first cloud
-    session is greeted; `stop_all_live` stops it, the way
-    `RosRuntime.stop_all_live` does from `_converse`'s `finally`."""
+    """The bridge's own `RuntimeLive` for the cameras `slugs`, each relayed
+    through `turn`, its signalling `AnsweringSignal`. When the first cloud
+    session is greeted every camera is started as a `camera_start` starts it,
+    and `stop_all_live` is `RuntimeLive`'s, as `RosRuntime` forwards it."""
 
-    def __init__(self, turn, **kwargs):
+    def __init__(self, turn, slugs=("front",), **kwargs):
         super().__init__(**kwargs)
         self._turn = turn
-        self.publisher = None
+        self.slugs = tuple(slugs)
+        self.publishers = []
+        self.live = RuntimeLive(_Runtime(self.slugs), self._publisher)
         self._starting = None
         self.live_started = asyncio.Event()
         self.live_stopping = asyncio.Event()
         self.live_stopped = asyncio.Event()
 
+    def _publisher(self, **kwargs):
+        def signal_factory(url, token, **callbacks):
+            return AnsweringSignal([self._turn.ice_server()])
+
+        publisher = LivePublisher(signal_factory=signal_factory, **kwargs)
+        self.publishers.append(publisher)
+        return publisher
+
     def set_connected(self, connected):
         super().set_connected(connected)
-        if connected and self.publisher is None:
-            self.publisher, _ = live_publisher(self._turn)
+        if connected and self._starting is None:
             self._starting = asyncio.ensure_future(self._start())
 
     async def _start(self):
-        await self.publisher.start("wss://livekit.invalid", "room-1", "token")
-        self.live_started.set()
+        await asyncio.gather(
+            *(
+                self.live.start_live(slug, "wss://livekit.invalid", "room-1", "token", slug)
+                for slug in self.slugs
+            )
+        )
+        if len(self.live._live_publishers) == len(self.slugs):
+            self.live_started.set()
+
+    def connected_publishers(self):
+        """How many of the committed publishers have their connection up."""
+        return sum(
+            1
+            for publisher in self.live._live_publishers.values()
+            if publisher._pc is not None and publisher._pc.connectionState == "connected"
+        )
+
+    def starting(self):
+        """Whether a start has not finished yet."""
+        return bool(self.live._live_starting)
 
     async def stop_all_live(self):
         await super().stop_all_live()
-        publisher = self.publisher
-        if not publisher:
+        if self.live_stopping.is_set():
+            await self.live.stop_all_live()
             return
-        # Not `None` again, so the next session does not start a second one.
-        self.publisher = False
         self.live_stopping.set()
-        await publisher.stop()
+        await self.live.stop_all_live()
         self.live_stopped.set()
