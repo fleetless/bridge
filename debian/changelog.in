@@ -9,7 +9,7 @@ ros-@ROS_DISTRO@-fleetless-bridge (6.6.7-0@DEB_CODENAME@) @DEB_CODENAME@; urgenc
   * refactor(client): the handler table's comment says frame classes are frozen and have no subclasses
   * fix(protocol): a ping whose latency or lag is NaN or infinite is answered instead of stopping the bridge (fleetless/fleetless#1431)
   * fix(protocol): a frame nested deeper than the JSON decoder goes is refused instead of stopping the bridge (fleetless/fleetless#1431)
-  * fix(protocol): a frame whose type is a list nested almost as deep as the JSON decoder goes is refused instead of stopping the bridge on Lyrical (fleetless/fleetless#1431)
+  * fix(protocol): a frame whose type is a list nested almost as deep as the JSON decoder goes is refused (fleetless/fleetless#1431)
   * fix(protocol): a frame from the cloud that carries NaN or an infinity is refused instead of reaching ROS, the failsafe's message included (fleetless/fleetless#1431)
   * fix(sampling): a value scaled past a float's range goes out as null instead of an Infinity the cloud cannot read (fleetless/fleetless#1431)
   * fix(protocol): a ping whose lag is an integer past a float's range reads as nothing measured instead of losing the low-bandwidth transition (fleetless/fleetless#1431)
