@@ -52,7 +52,15 @@ from fleetless_bridge.client import BridgeClient, StopReason, websocket_connect
 from fleetless_bridge.config import BridgeConfig
 from fleetless_bridge.link_rate import NOTSENT_LOWAT_BYTES
 from fleetless_bridge.live_close import PEER_CONNECTION_CLOSE_TIMEOUT_S
-from half_open import LiveRos, TurnStandIn, full_listener, go_silent, mute_server, reset
+from half_open import (
+    LiveRos,
+    TurnStandIn,
+    full_listener,
+    go_silent,
+    mute_server,
+    relay_certificate,
+    reset,
+)
 from helpers import RecordingSleep
 
 from test_client_credential_audit import _RecordingLog
@@ -279,7 +287,20 @@ def _resets_when(release):
     return behavior
 
 
-def test_a_reset_with_a_live_session_on_a_silent_relay_reconnects(monkeypatch):
+@pytest.fixture(params=["tcp", "tls"])
+def relay_tls(request, tmp_path, monkeypatch):
+    """`None` for a TURN relay over TCP; for one over TLS, the certificate and
+    key `TurnStandIn` serves, trusted through `SSL_CERT_FILE`. Over TLS the
+    close also waits for the relay's close_notify, which on Python 3.10
+    (Humble) never comes: the field report's case."""
+    if request.param == "tcp":
+        return None
+    tls = relay_certificate(tmp_path)
+    monkeypatch.setenv("SSL_CERT_FILE", tls[0])
+    return tls
+
+
+def test_a_reset_with_a_live_session_on_a_silent_relay_reconnects(monkeypatch, relay_tls):
     """(e) The field report's sequence: the cloud connection is reset while a live
     session runs, and the live session's TURN relay has stopped answering
     too. The session's teardown stops the live session, whose peer connection
@@ -293,7 +314,7 @@ def test_a_reset_with_a_live_session_on_a_silent_relay_reconnects(monkeypatch):
     bound = PEER_CONNECTION_CLOSE_TIMEOUT_S + MARGIN_S
 
     async def scenario():
-        turn = await TurnStandIn().start()
+        turn = await TurnStandIn(relay_tls).start()
         release = asyncio.Event()
         async with FakeCloud(sequence(_resets_when(release), accepts())) as cloud:
             attempts = _Attempts()
@@ -359,7 +380,7 @@ _BRIDGE = textwrap.dedent(
         asyncio.set_event_loop(server_loop)
 
         async def setup():
-            servers["turn"] = await TurnStandIn().start()
+            servers["turn"] = await TurnStandIn({tls!r}).start()
             servers["cloud"] = FakeCloud(sequence(resets_on_request, accepts()))
             await servers["cloud"].__aenter__()
 
@@ -399,13 +420,13 @@ _BRIDGE = textwrap.dedent(
 )
 
 
-def test_sigterm_while_a_live_teardown_hangs_ends_the_bridge_with_exit_0():
+def test_sigterm_while_a_live_teardown_hangs_ends_the_bridge_with_exit_0(relay_tls):
     """The field report's SIGTERM: logged, and then nothing, because the stop waits for
     the session's teardown and the teardown for the relay. Bound: the close's
     own bound, and what the rest of the stop takes."""
     bound = PEER_CONNECTION_CLOSE_TIMEOUT_S + 3.0
     child = subprocess.Popen(
-        [sys.executable, "-c", _BRIDGE.format(test_dir=TEST_DIR, repo_dir=REPO_DIR)],
+        [sys.executable, "-c", _BRIDGE.format(test_dir=TEST_DIR, repo_dir=REPO_DIR, tls=relay_tls)],
         cwd=REPO_DIR,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
