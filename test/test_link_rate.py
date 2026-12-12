@@ -13,8 +13,9 @@ import time
 
 import pytest
 
+import fleetless_bridge.client as client_module
 from fleetless_bridge import link_rate
-from fleetless_bridge.client import websocket_connect
+from fleetless_bridge.client import BridgeClient, websocket_connect
 from fleetless_bridge.link_rate import NOTSENT_LOWAT_BYTES
 
 TCPI_NOTSENT_BYTES_OFFSET = 144
@@ -102,6 +103,46 @@ def test_a_peer_that_stops_reading_leaves_at_most_the_mark_and_a_segment_unsent(
     # The literal, not `NOTSENT_LOWAT_BYTES`: a bound that moves with the
     # constant passes a 1 MiB mark (1,075,067 bytes unsent).
     assert notsent <= 16384 + 65536, notsent
+
+
+def test_a_close_against_a_peer_that_stopped_reading_closes_the_socket(monkeypatch):
+    """asyncio's transport, told to close, waits for the peer to take what it
+    still holds. A peer that stopped reading never does: without the shutdown
+    in `_Socket.close`, the fd stayed open after the close, one per reconnect.
+    The close itself must still end at `CLOSE_TIMEOUT_S`, and leave nothing
+    for asyncio's default handler to print."""
+    monkeypatch.setattr(client_module, "CLOSE_TIMEOUT_S", 1.0)
+
+    async def scenario():
+        unhandled = []
+        asyncio.get_running_loop().set_exception_handler(
+            lambda loop, context: unhandled.append(context)
+        )
+        done = asyncio.Event()
+        runner, url = await _silent_server(done)
+        try:
+            ws = await websocket_connect(url, heartbeat=None)
+            try:
+                # Cancels the sender, as `_cancel_pump(writer)` does before
+                # `_close`.
+                await _fill_until_stalled(ws)
+                started = time.monotonic()
+                await asyncio.wait_for(BridgeClient._close(None, ws), timeout=10.0)
+                elapsed = time.monotonic() - started
+                fd = ws.tcp_socket.fileno()
+                await asyncio.sleep(0.2)
+                return elapsed, fd, unhandled
+            finally:
+                if ws.tcp_socket.fileno() != -1:
+                    await _abandon(ws)
+        finally:
+            done.set()
+            await runner.cleanup()
+
+    elapsed, fd, unhandled = asyncio.run(scenario())
+    assert fd == -1
+    assert elapsed < 1.0 + 0.5, elapsed
+    assert unhandled == []
 
 
 class _RecordingLog:
