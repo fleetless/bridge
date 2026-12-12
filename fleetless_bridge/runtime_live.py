@@ -88,10 +88,36 @@ class RuntimeLive(RuntimePart):
         # slug's lock or joining. `stop_all_live` waits for them as well as
         # for the committed publishers (fleetless/fleetless#1247).
         self._live_starting: Dict[str, int] = {}
+        # The joins (`publisher.start()`) in flight, each with whether the
+        # session that asked for it has ended and cancelled it. A join can
+        # wait a minute for a TURN relay that stopped answering, and the end
+        # of a session does not wait for it (fleetless/fleetless#1485).
+        self._live_joins: Dict["asyncio.Future[None]", bool] = {}
         # Counts the cloud sessions that ended (`stop_all_live`). A start
         # whose session ended while it joined does not commit: it stops its
         # publisher instead, and answers nobody.
         self._live_session = 0
+
+    async def _join(self, slug: str, publisher, url: str, room: str, token: str) -> bool:
+        """`publisher.start()`, in a task of its own that `stop_all_live` can
+        cancel. `False` when it did: the session ended, and the half-joined
+        publisher is stopped. When the bridge's loop cancels the start
+        instead, the publisher is stopped the same way, in its own order,
+        and the cancellation goes on. A failure of the start is raised."""
+        join = asyncio.ensure_future(publisher.start(url, room, token))
+        self._live_joins[join] = False
+        try:
+            await join
+        except asyncio.CancelledError:
+            ended = self._live_joins.pop(join, False)
+            await _finish_stop(publisher)
+            if not ended:
+                raise
+            log.info("Live start for camera slug %r ended with its session", slug)
+            return False
+        finally:
+            self._live_joins.pop(join, None)
+        return True
 
     async def _apply_camera_lever(self) -> None:
         """`stop` ends every running stream and says why; `reduce` re-targets
@@ -410,13 +436,8 @@ class RuntimeLive(RuntimePart):
                 **passthrough_kwargs,
             )
             try:
-                await publisher.start(url, room, token)
-            except asyncio.CancelledError:
-                # The bridge is stopping, and its loop cancels this start. The
-                # half-joined publisher is stopped, in its own order, before
-                # the cancellation goes on.
-                await _finish_stop(publisher)
-                raise
+                if not await self._join(slug, publisher, url, room, token):
+                    return
             except Exception as exc:  # noqa: BLE001 - see docstring: any failure, not only LiveStartError
                 # Same class as the module-wide rule in
                 # camera_sources.py: `token` is a LiveKit access token —
@@ -642,12 +663,37 @@ class RuntimeLive(RuntimePart):
         the session counts as ended first, so a start still joining stops
         its own publisher instead of committing it, and this waits for that
         start's lock too, not only for the committed slugs
-        (fleetless/fleetless#1247)."""
+        (fleetless/fleetless#1247).
+
+        **Bounded once per session end, not once per camera**
+        (fleetless/fleetless#1485). A join still in flight is cancelled
+        rather than waited for: against a TURN relay that stopped answering
+        it gathers for a minute on Humble and Jazzy. Its start then stops the
+        half-joined publisher and lets the slug's lock go. And the cameras
+        are stopped together, each under its own lock, so k cameras on a
+        silent relay hold the session end for one bounded close, not k. An
+        error stopping one camera is logged for that camera and does not
+        keep the others running."""
         self._live_session += 1
+        for join in list(self._live_joins):
+            self._live_joins[join] = True
+            join.cancel()
         slugs = list(dict.fromkeys(list(self._live_publishers) + list(self._live_starting)))
-        for slug in slugs:
-            async with self._live_lock(slug):
-                publisher = self._live_publishers.pop(slug, None)
-                if publisher is None:
-                    continue  # never committed, or stopped or lost meanwhile
-                await _finish_stop(publisher)
+        outcomes = await asyncio.gather(
+            *(self._stop_with_the_session(slug) for slug in slugs), return_exceptions=True
+        )
+        for slug, outcome in zip(slugs, outcomes, strict=True):
+            if isinstance(outcome, Exception):
+                log.error(
+                    "Error stopping live for camera slug %r at the end of its session: %s",
+                    slug,
+                    type(outcome).__name__,
+                )
+
+    async def _stop_with_the_session(self, slug: str) -> None:
+        """`stop_all_live` for one slug, under the slug's lock."""
+        async with self._live_lock(slug):
+            publisher = self._live_publishers.pop(slug, None)
+            if publisher is None:
+                return  # never committed, or stopped or lost meanwhile
+            await _finish_stop(publisher)

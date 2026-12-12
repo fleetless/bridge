@@ -773,7 +773,7 @@ class LivePublisher:
                     "TURN gathering failed for %s (%s); retrying without TURN", turn_url, detail
                 )
                 self._pc = None
-                await pc.close()
+                await close_connection(pc)
                 # No ICE server at all: host candidates are what is left once
                 # the relay is out, and they reach every media server the
                 # robot can reach without one.
@@ -1435,7 +1435,7 @@ def _published_track_sid(published: Any) -> Optional[str]:
 
 async def _end_remote_candidates(pc) -> None:
     """Tell every ICE transport of `pc` that no more remote candidates are
-    coming. `_teardown` calls it right after `pc.close()`.
+    coming. `_teardown` calls it right after `close_connection(pc)`.
 
     aioice's `connect()` checks in a loop until no pair is left waiting and
     the remote side has ended its candidates. LiveKit trickles its candidates
@@ -1443,10 +1443,10 @@ async def _end_remote_candidates(pc) -> None:
     check list failed, which the loop only reads once it has ended. Ended
     candidates let it end, read the failure and cancel its remaining checks.
 
-    **After the close, not before.** Before it, a check still in flight can
-    complete ICE in the gap, and aiortc then starts DTLS and an RTCP loop
-    on a connection that is about to close, which nothing ever stops. After
-    it, the sockets are closed and nothing can complete any more.
+    **After the close, or after its bound, not before.** Before it, a check
+    still in flight can complete ICE in the gap, and aiortc then starts DTLS
+    and an RTCP loop on a connection about to close, which nothing stops.
+    After it, the check list has failed and the host sockets are closed.
 
     `addRemoteCandidate(None)` is aiortc's own end-of-candidates, and a
     transport whose candidates already ended ignores it. A connection
