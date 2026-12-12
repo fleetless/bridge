@@ -134,6 +134,7 @@ from aiortc.sdp import candidate_from_sdp
 from av import VideoFrame
 
 from fleetless_bridge.camera import LatestFrameHolder
+from fleetless_bridge.live_close import close_connection
 from fleetless_bridge.live_encoder import MAX_BITRATE_BPS, MIN_BITRATE_BPS, RUNNING_CLOSE_BOUND_S
 from fleetless_bridge.live_settings import check_max_packet_bytes
 from fleetless_bridge.livekit_signal import IceServer, SignalClient
@@ -921,14 +922,13 @@ class LivePublisher:
             self._on_lost("room disconnected: {}".format(reason))
 
     async def _teardown(self) -> None:
-        """Closes everything this session owns, in the order that leaves
-        nothing waiting: the track first (so the sender's own loop stops
-        pulling), then the remote candidates still being added (so none goes
-        on against the connection closing under it), then the peer
-        connection, then the end of its remote ICE candidates (so aioice's
-        check loop can end, see `_end_remote_candidates`), then the encoder
-        the connection's sender was calling, then the signalling socket,
-        which is the only one that has anything to say to the server."""
+        """Closes everything this session owns, in the order that leaves nothing waiting:
+        the track first (so the sender's own loop stops pulling), then the remote candidates
+        still being added (so none goes on against the connection closing under it), then the
+        peer connection (for at most `PEER_CONNECTION_CLOSE_TIMEOUT_S`, see `live_close.py`),
+        then the end of its remote ICE candidates (so aioice's check loop can end, see
+        `_end_remote_candidates`), then the encoder the connection's sender was calling, then
+        the signalling socket, which is the only one that has anything to say to the server."""
         self._cancel_bitrate()
         track, self._track = self._track, None
         pc, self._pc = self._pc, None
@@ -943,7 +943,7 @@ class LivePublisher:
         await self._cancel_candidates()
         if pc is not None:
             try:
-                await pc.close()
+                await close_connection(pc)
             except Exception as exc:  # noqa: BLE001 - already stopping; nothing to report to
                 # Same rule as `start`'s two `except` blocks: this session was
                 # opened with a LiveKit token, so no exception on this path
