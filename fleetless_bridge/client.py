@@ -435,12 +435,12 @@ class _Socket:
         aiohttp's drain waiter behind a shield, which the loss would fail for asyncio
         to print; resumed first (its assert precedes any change), it ends clean, and
         a send it wakes fails (`send`)."""
+        if self._transport is None:
+            return
         self._aborted = True
-        if self._protocol is not None:
-            with contextlib.suppress(AssertionError):
-                self._protocol.resume_writing()
-        if self._transport is not None:
-            self._transport.abort()
+        with contextlib.suppress(AssertionError):
+            self._protocol.resume_writing()
+        self._transport.abort()
 
 
 async def websocket_connect(
