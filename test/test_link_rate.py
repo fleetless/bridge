@@ -145,6 +145,61 @@ def test_a_close_against_a_peer_that_stopped_reading_closes_the_socket(monkeypat
     assert unhandled == []
 
 
+def test_a_send_cut_off_by_the_close_is_a_failed_send(monkeypatch):
+    """The close that aborts the transport also wakes a send still waiting to
+    drain. Its bytes were discarded with the transport, so it must fail: a
+    job update reported as sent would be marked delivered, and the cloud would
+    never hear how the job ended."""
+    monkeypatch.setattr(client_module, "CLOSE_TIMEOUT_S", 1.0)
+
+    class JobLike:
+        def __init__(self):
+            self.count = 0
+            self.sent = []
+            self.failed = []
+
+        def try_next(self):
+            self.count += 1
+            return b"\0" * 256_000
+
+        def on_sent(self, payload):
+            self.sent.append(self.count)
+
+        def on_send_failure(self, payload):
+            self.failed.append(self.count)
+
+    async def scenario():
+        done = asyncio.Event()
+        runner, url = await _silent_server(done)
+        try:
+            ws = await websocket_connect(url, heartbeat=None)
+            source = JobLike()
+            writer = client_module.PrioritizedWriter(ws, sources=[(1, source)])
+            task = asyncio.ensure_future(writer.run())
+            try:
+                last = (len(source.sent), time.monotonic())
+                while time.monotonic() - last[1] < 0.5:
+                    await asyncio.sleep(0.05)
+                    if len(source.sent) != last[0]:
+                        last = (len(source.sent), time.monotonic())
+                in_flight = source.count
+                # As `_pump_control`'s error path does: close with the writer running.
+                await asyncio.wait_for(BridgeClient._close(None, ws), timeout=10.0)
+                await asyncio.wait_for(task, timeout=5.0)
+                return in_flight, source
+            finally:
+                task.cancel()
+                if ws.tcp_socket.fileno() != -1:
+                    await _abandon(ws)
+        finally:
+            done.set()
+            await runner.cleanup()
+
+    in_flight, source = asyncio.run(scenario())
+    assert in_flight not in source.sent
+    assert source.failed == [in_flight]
+
+
 class _RecordingLog:
     """`link_rate`'s logger, as a list of `(level, sentence)`."""
 

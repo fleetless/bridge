@@ -360,10 +360,10 @@ class _Socket:
         self._ws = ws
         # The transport's TCP socket, for `link_rate`; `None` when it has none.
         self.tcp_socket = tcp_socket
-        # aiohttp's protocol and its transport, for `_abort`; kept here, as
-        # aiohttp lets go of both when a close is cancelled.
+        # For `_abort`, kept here: aiohttp lets go of both when a close is cancelled.
         self._protocol = connection.protocol if connection else None
         self._transport = connection.transport if connection else None
+        self._aborted = False
 
     @property
     def close_code(self) -> Optional[int]:
@@ -377,6 +377,9 @@ class _Socket:
             await self._ws.send_str(payload)
         else:
             await self._ws.send_bytes(payload)
+        if self._aborted:
+            # `_abort` woke this send's drain without its bytes leaving: it failed.
+            raise ConnectionClosed("the connection was aborted")
 
     async def recv(self):
         """One frame: `str` for text, `bytes` for binary.
@@ -416,9 +419,7 @@ class _Socket:
         `BridgeClient._close`, under a `wait_for` that may cancel it: a close
         handshake the peer never answers must still not leak the connector.
         `ClientSession.close()` does not wait for the peer, so it is safe
-        there. A handshake that did not finish aborts the transport first:
-        closed, it would wait past the close for a peer that stopped reading to
-        take what it holds, and keep the socket open.
+        there. A handshake that did not finish aborts the transport (`_abort`).
         """
         try:
             await self._ws.close()
@@ -429,14 +430,12 @@ class _Socket:
             await self._session.close()
 
     def _abort(self) -> None:
-        """Drops the transport and what it holds, and closes its socket.
-
-        A send cancelled while the link was full leaves aiohttp's drain waiter
-        behind its shield. The connection's loss ends that waiter with an
-        error, and asyncio prints it for nobody (3.14: "exception in shielded
-        future"). Resumed first, the waiter ends without one, and the loss
-        then leaves it alone. `resume_writing` asserts that writing was
-        paused, before it changes anything."""
+        """Drops the transport, what it holds, and its socket, which a close keeps
+        open for a peer that stopped reading. A send cancelled on a full link left
+        aiohttp's drain waiter behind a shield, which the loss would fail for asyncio
+        to print; resumed first (its assert precedes any change), it ends clean, and
+        a send it wakes fails (`send`)."""
+        self._aborted = True
         if self._protocol is not None:
             with contextlib.suppress(AssertionError):
                 self._protocol.resume_writing()
@@ -481,8 +480,9 @@ async def websocket_connect(
         raise
     tcp_socket = ws.get_extra_info("socket")
     bound_send_buffer(tcp_socket)
-    # `ws.get_extra_info`'s own path to the connection; aiohttp has no public one.
-    return _Socket(session, ws, tcp_socket, ws._response.connection)
+    # `get_extra_info`'s path (none is public); without it, `_abort` does nothing.
+    connection = getattr(getattr(ws, "_response", None), "connection", None)
+    return _Socket(session, ws, tcp_socket, connection)
 
 
 class StopReason(enum.Enum):
