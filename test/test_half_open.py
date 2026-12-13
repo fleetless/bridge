@@ -38,6 +38,7 @@ session end for aioice's 63.5 s on Humble and Jazzy.
 import asyncio  # noqa: I001
 import contextlib
 import fcntl
+import gc
 import os
 import queue
 import signal
@@ -48,6 +49,7 @@ import termios
 import textwrap
 import threading
 import time
+import weakref
 
 import fleetless_bridge.client as client_module
 import fleetless_bridge.live_close as live_close_module
@@ -305,7 +307,7 @@ def relay_tls(request, tmp_path, monkeypatch):
     return tls
 
 
-def _reset_with_live_on_a_silent_relay(relay_tls, slugs, joining):
+def _reset_with_live_on_a_silent_relay(relay_tls, slugs, joining, before_reset=None):
     """The cloud connection is reset while live runs for `slugs`, or, with
     `joining`, while their starts still wait for the relay's ALLOCATE, and the
     TURN relay has stopped answering. Returns the seconds from the reset to
@@ -344,6 +346,8 @@ def _reset_with_live_on_a_silent_relay(relay_tls, slugs, joining):
                     )
                     assert turn.allocations == len(slugs)
                     turn.go_silent()
+                if before_reset is not None:
+                    before_reset()
                 reset_at = time.monotonic()
                 release.set()
                 with contextlib.suppress(AssertionError):
@@ -411,6 +415,36 @@ def test_a_reset_while_a_live_start_waits_for_a_silent_relay_reconnects(relay_tl
     instead, and the start stops its half-joined publisher, within the same
     bound."""
     _reset_with_live_on_a_silent_relay(relay_tls, ["front"], joining=True)
+
+
+def test_a_dead_weakref_proxy_in_the_process_does_not_keep_a_relay_socket_open():
+    """The relay socket a cancelled join left open is looked for among every
+    object the collector tracks, and a dead `weakref.proxy` is one that
+    `isinstance` cannot ask its class: it raises `ReferenceError`. That one
+    object used to end the scan, and the socket stayed open.
+
+    The proxy is made just before the reset, after a collection has moved the
+    join's relay client to an older generation, so the scan meets the proxy
+    first."""
+
+    class Gone:
+        pass
+
+    dead = []
+
+    def leave_a_dead_proxy():
+        gc.collect()
+        gone = Gone()
+        dead.append(weakref.proxy(gone))
+        del gone
+        assert any(candidate is dead[0] for candidate in gc.get_objects())
+        with pytest.raises(ReferenceError):
+            isinstance(dead[0], int)
+
+    _reset_with_live_on_a_silent_relay(
+        None, ["front"], joining=True, before_reset=leave_a_dead_proxy
+    )
+    assert dead
 
 
 # --- SIGTERM while the teardown hangs -------------------------------------------
