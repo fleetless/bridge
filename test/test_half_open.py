@@ -37,6 +37,7 @@ session end for aioice's 63.5 s on Humble and Jazzy.
 
 import asyncio  # noqa: I001
 import contextlib
+import datetime
 import fcntl
 import gc
 import os
@@ -530,6 +531,21 @@ _BRIDGE = textwrap.dedent(
 )
 
 
+#: What the child's interpreter may take to start, up to the stand-in's first
+#: line, and to exit after "Bridge stopped". Neither is the bridge's bound; a
+#: CPU starved to an eighth of a core takes seconds for each.
+_START_S = 2 * GIVE_UP_S
+_EXIT_S = 10.0
+
+
+def _logged_at(text, phrase):
+    """The time, in seconds, of the first log line of `text` that says
+    `phrase`, from the line's own timestamp (`2026-12-13 01:38:53,930 ...`)."""
+    line = next(line for line in text.splitlines() if phrase in line)
+    stamp = datetime.datetime.strptime(line[:23], "%Y-%m-%d %H:%M:%S,%f")
+    return stamp.timestamp()
+
+
 @pytest.mark.parametrize("case", ["live", "joining", "joining-unreset"])
 def test_sigterm_while_a_live_teardown_hangs_ends_the_bridge_with_exit_0(relay_tls, case):
     """The field report's SIGTERM: logged, and then nothing, because the stop waits for
@@ -540,7 +556,12 @@ def test_sigterm_while_a_live_teardown_hangs_ends_the_bridge_with_exit_0(relay_t
 
     Nothing is logged as an error after the stop: a relay socket a cancelled
     join left open used to log, on Python 3.10 over TLS, `Fatal error on SSL
-    transport` once the loop had closed."""
+    transport` once the loop had closed.
+
+    The bound is the bridge's: from its own "Received SIGTERM" to its "Bridge
+    stopped", read off its log. The exit after that is the interpreter's
+    (unloading aiortc, av and their threads), and a starved CPU stretches it
+    by seconds; it gets `_EXIT_S` of its own, and the start `_START_S`."""
     ready = "JOINING" if case == "joining-unreset" else "LIVE-STOPPING"
     bound = PEER_CONNECTION_CLOSE_TIMEOUT_S + 3.0
     child = subprocess.Popen(
@@ -561,7 +582,7 @@ def test_sigterm_while_a_live_teardown_hangs_ends_the_bridge_with_exit_0(relay_t
     reader.start()
     output = []
     try:
-        deadline = time.monotonic() + GIVE_UP_S
+        deadline = time.monotonic() + _START_S
         while not output or output[-1].strip() != ready:
             remaining = deadline - time.monotonic()
             if remaining <= 0 or (child.poll() is not None and lines.empty()):
@@ -573,11 +594,11 @@ def test_sigterm_while_a_live_teardown_hangs_ends_the_bridge_with_exit_0(relay_t
         child.send_signal(signal.SIGTERM)
         sent = time.monotonic()
         try:
-            child.wait(timeout=bound)
+            child.wait(timeout=bound + _EXIT_S)
         except subprocess.TimeoutExpired:
             pytest.fail(
                 "the bridge was still running {:.0f} s after SIGTERM:\n{}".format(
-                    bound, "".join(output)
+                    bound + _EXIT_S, "".join(output)
                 )
             )
         elapsed = time.monotonic() - sent
@@ -590,7 +611,9 @@ def test_sigterm_while_a_live_teardown_hangs_ends_the_bridge_with_exit_0(relay_t
             output.append(lines.get())
         child.stdout.close()
     assert child.returncode == 0, "".join(output)
-    assert elapsed <= bound, elapsed
     text = "".join(output)
     assert "Received SIGTERM" in text and "Bridge stopped" in text, text
+    stopped_after = _logged_at(text, "Bridge stopped") - _logged_at(text, "Received SIGTERM")
+    assert 0 <= stopped_after <= bound, (stopped_after, text)
+    assert elapsed <= bound + _EXIT_S, elapsed
     assert "Fatal error" not in text and "Traceback" not in text, text
