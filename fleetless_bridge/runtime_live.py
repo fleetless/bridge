@@ -668,7 +668,7 @@ class RuntimeLive(RuntimePart):
         **Bounded once per session end, not once per camera**
         (fleetless/fleetless#1485). A join still in flight is cancelled
         rather than waited for: against a TURN relay that stopped answering
-        it gathers for a minute on Humble and Jazzy. Its start then stops the
+        an aioice before 0.10 gathers for a minute. Its start then stops the
         half-joined publisher and lets the slug's lock go. And the cameras
         are stopped together, each under its own lock, so k cameras on a
         silent relay hold the session end for one bounded close, not k. An
