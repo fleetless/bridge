@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Awaitable, Dict, Optional, Tuple
 
 from fleetless_bridge import live, live_encoder, live_passthrough, sampling
 from fleetless_bridge.protocol import CAMERA_STATE_CAUSE_COMMAND, CAMERA_STATE_CAUSE_LIVE_LOST
@@ -216,7 +216,9 @@ class RuntimeLive(RuntimePart):
             self._live_locks[slug] = lock
         return lock
 
-    async def start_live(self, slug: str, url: str, room: str, token: str, request_id: str) -> None:
+    def start_live(
+        self, slug: str, url: str, room: str, token: str, request_id: str
+    ) -> Awaitable[None]:
         """Starts live for `slug` on `cloudCameraStart`. Not
         routed through `_submit_async`/the executor thread — joining
         LiveKit is not a ROS/rclpy concern, only reading `entry.latest`
@@ -244,14 +246,34 @@ class RuntimeLive(RuntimePart):
         `request_id` names this attempt; every `camera_state` frame
         this call emits echoes it (`cause=CAMERA_STATE_CAUSE_COMMAND`) so a
         late answer to an earlier, already-superseded attempt cannot be
-        mistaken for one to this one."""
+        mistaken for one to this one.
+
+        **The session is read when this is called, not when it first runs.**
+        The client calls it as it reads the `camera_start` and spawns what it
+        returns; the read that ends the session can come before the spawned
+        start's first step, and `stop_all_live` with it. Read then, the start
+        would take the next session for its own and commit with no session
+        to stop it (fleetless/fleetless#1485)."""
         # Read before the lock: the publisher logs how long this start took,
         # and a stop still running for the same slug is part of that time.
         received_s = time.monotonic()
-        # The session that asked, and this start counted as one in flight:
-        # `stop_all_live` waits for it, and it commits only if its session
-        # is still the current one (fleetless/fleetless#1247).
+        # The session that asked. The start commits only if it is still the
+        # current one (fleetless/fleetless#1247).
         session = self._live_session
+        return self._counted_start(slug, url, room, token, request_id, received_s, session)
+
+    async def _counted_start(
+        self,
+        slug: str,
+        url: str,
+        room: str,
+        token: str,
+        request_id: str,
+        received_s: float,
+        session: int,
+    ) -> None:
+        """`start_live`'s start, counted as one in flight: `stop_all_live`
+        waits for it."""
         self._live_starting[slug] = self._live_starting.get(slug, 0) + 1
         try:
             await self._start_live(slug, url, room, token, request_id, received_s, session)
