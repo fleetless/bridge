@@ -94,14 +94,16 @@ def _abort_unallocated_relays(pc) -> None:
     """Aborts the relay sockets aioice opened for `pc`'s ICE gathering and
     left open when that gathering was cancelled: no allocation yet, transport
     still open. Nothing else holds them, so they are looked for among the
-    live objects, and only when the gathering did not complete.
+    live objects, and only when the gathering did not complete. Which of
+    them belong to `pc` is `_made_for`'s question.
 
-    A relay client belongs to `pc` when its receiver is one of `pc`'s ICE
-    connections' protocols (aioice before 0.10 sets it before the
-    allocation). Without a receiver (0.10 sets it only after), when it was
-    made for the relay, user name and password of one of them: LiveKit hands
-    every participant credentials of its own. Aborted, not closed: over TLS a
-    close would wait for the silent relay's close_notify."""
+    The type is read with `type()`, not `isinstance`, and every attribute
+    with a default: `isinstance` asks the object for its `__class__`, which a
+    dead `weakref.proxy` answers with `ReferenceError`. One such object
+    anywhere in the process would end the scan, and leave every socket open.
+
+    Aborted, not closed: over TLS a close would wait for the silent relay's
+    close_notify."""
     if getattr(pc, "iceGatheringState", "complete") in ("new", "complete"):
         return
     connections = _ice_connections(pc)
@@ -109,10 +111,12 @@ def _abort_unallocated_relays(pc) -> None:
         return
     aborted = 0
     for candidate in gc.get_objects():
-        if not isinstance(candidate, turn.TurnClientMixin):
+        if not issubclass(type(candidate), turn.TurnClientMixin):
             continue
         transport = getattr(candidate, "transport", None)
-        if candidate.relayed_address is not None or transport is None or transport.is_closing():
+        if getattr(candidate, "relayed_address", None) is not None:
+            continue
+        if transport is None or transport.is_closing():
             continue
         if not any(_made_for(candidate, connection) for connection in connections):
             continue
@@ -134,10 +138,30 @@ def _ice_connections(pc) -> List[Any]:
 
 
 def _made_for(client, connection) -> bool:
+    """Whether the relay client `client` was made for `connection`'s gathering.
+
+    aioice before 0.10 gives the client its receiver before the allocation:
+    the client is `connection`'s when that receiver's own is `connection`.
+
+    0.10 gives it one only after the allocation, so a client still waiting for
+    one is matched by the relay, user name and password it was made for. Two
+    reasons keep that from reaching another connection's client:
+
+    - Fleetless's LiveKit hands out the TURN of its own, which derives the
+      user name and password from the participant: every join has its own.
+    - On 0.10 a connection is closed while it still gathers only when its join
+      is cancelled, and joins are cancelled at a session end or at shutdown,
+      every one at once: 0.10 ends a relay that fails inside its own
+      gathering, so no single start fails out of it. A client matched by
+      shared credentials would belong to a join that is ending too."""
     receiver = getattr(client, "receiver", None)
     if receiver is not None:
         return getattr(receiver, "receiver", None) is connection
-    return (client.server, client.username, client.password) == (
+    return (
+        getattr(client, "server", None),
+        getattr(client, "username", None),
+        getattr(client, "password", None),
+    ) == (
         connection.turn_server,
         connection.turn_username,
         connection.turn_password,
