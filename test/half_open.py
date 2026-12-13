@@ -134,9 +134,12 @@ class _TurnProtocol(asyncio.Protocol):
 
     def connection_made(self, transport):
         self.transport = transport
+        # A connection made while silent is read, and what it says dropped:
+        # the same silence to the bridge, and its close is still seen.
         self._stand_in.connections.append(self)
-        if self._stand_in.silent:
-            transport.pause_reading()
+
+    def connection_lost(self, exc):
+        self._stand_in.lost += 1
 
     def data_received(self, data):
         if self._stand_in.silent:
@@ -170,6 +173,7 @@ class TurnStandIn:
 
     def __init__(self, tls=None):
         self.connections = []
+        self.lost = 0
         self.allocations = 0
         self.silent = False
         self._tls = tls
