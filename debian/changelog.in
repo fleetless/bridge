@@ -1,3 +1,14 @@
+ros-@ROS_DISTRO@-fleetless-bridge (6.6.8-0@DEB_CODENAME@) @DEB_CODENAME@; urgency=medium
+
+  * fix(live): a TURN relay that stops answering holds back the reconnect and a SIGTERM for at most 5 s, instead of 63 s or longer (fleetless/fleetless#1485)
+  * fix(live): the end of a session stops its cameras together and cancels a live start still joining, so a silent TURN relay holds back the reconnect and a SIGTERM for one bounded close per session end, not one per camera or a minute (fleetless/fleetless#1485)
+  * docs(live): the session end's docstring names the aioice that gathers for a minute, not the distributions that ship it
+  * fix(live): a live start cancelled because its session ended closes the connection it had opened to the TURN relay, instead of leaving it open until the relay or the process ends it and logging an error over TLS at exit on Python 3.10 (fleetless/fleetless#1485)
+  * fix(live): a camera start read just before its cloud session ended no longer goes live after it, so the next session's start for that camera is answered instead of found already live (fleetless/fleetless#1485)
+  * fix(live): one dead weak reference anywhere in the bridge no longer keeps a cancelled live start's TURN relay socket open (fleetless/fleetless#1485)
+
+ -- Andre Dehne <andre@dehne-robotik.de>  Sun, 13 Dec 2026 07:48:07 +0000
+
 ros-@ROS_DISTRO@-fleetless-bridge (6.6.7-0@DEB_CODENAME@) @DEB_CODENAME@; urgency=medium
 
   * fix(client): an invoke, cancel, publish, camera start or stop or asset sync from the cloud, a low-bandwidth parameter set on the robot, or a live session's remote ICE candidate is no longer lost to the garbage collector while it waits
