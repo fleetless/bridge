@@ -324,6 +324,7 @@ def _reset_with_live_on_a_silent_relay(relay_tls, slugs, joining):
             client = _client(cloud.url, attempts, ros=ros)
             task = asyncio.ensure_future(client.run())
             elapsed = None
+            closed = None
             try:
                 if joining:
                     await _until(
@@ -349,6 +350,10 @@ def _reset_with_live_on_a_silent_relay(relay_tls, slugs, joining):
                     await _until(lambda: len(attempts.started) >= 2, "a reconnect", bound + 5.0)
                 if len(attempts.started) >= 2:
                     elapsed = attempts.started[1] - reset_at
+                # The relay's side sees a close a moment after the bridge's.
+                with contextlib.suppress(AssertionError):
+                    await _until(lambda: turn.lost >= len(slugs), "the relay sockets closed", 1.0)
+                closed = turn.lost
             finally:
                 # The relay goes away for good, which ends a close still
                 # waiting for it. A join aioice still retries is not ended by
@@ -357,15 +362,19 @@ def _reset_with_live_on_a_silent_relay(relay_tls, slugs, joining):
                 reason = None
                 with contextlib.suppress(asyncio.TimeoutError):
                     reason = await _stop(client, task)
-            return elapsed, reason, ros
+            return elapsed, reason, ros, closed
 
-    elapsed, reason, ros = asyncio.run(scenario())
+    elapsed, reason, ros, closed = asyncio.run(scenario())
     assert elapsed is not None, "no reconnect within {:.0f} s of the reset".format(bound + 5.0)
     assert elapsed <= bound, elapsed
     assert reason is StopReason.SHUTDOWN
     assert ros.live_stopped.is_set()
     assert ros.live._live_publishers == {} and ros.live._live_joins == {}
     assert len(ros.publishers) == len(slugs)
+    if joining:
+        # Every socket a cancelled join had opened to the relay was closed by
+        # the session's end, before the reconnect: none waits for the relay.
+        assert closed == len(slugs), closed
     return ros
 
 
@@ -436,7 +445,7 @@ _BRIDGE = textwrap.dedent(
 
         async def setup():
             servers["turn"] = await TurnStandIn({tls!r}).start()
-            if {joining!r}:
+            if {case!r} != "live":
                 servers["turn"].go_silent()
             servers["cloud"] = FakeCloud(sequence(resets_on_request, accepts()))
             await servers["cloud"].__aenter__()
@@ -459,10 +468,13 @@ _BRIDGE = textwrap.dedent(
             pass
 
         async def _cut_off(self):
-            if {joining!r}:
+            if {case!r} != "live":
                 while not (servers["turn"].connections and self.starting()):
                     await asyncio.sleep(0.05)
                 await asyncio.sleep(0.5)
+                if {case!r} == "joining-unreset":
+                    print("JOINING", flush=True)
+                    return
             else:
                 await self.live_started.wait()
                 while self.connected_publishers() < 1:
@@ -484,18 +496,24 @@ _BRIDGE = textwrap.dedent(
 )
 
 
-@pytest.mark.parametrize("joining", [False, True], ids=["live", "joining"])
-def test_sigterm_while_a_live_teardown_hangs_ends_the_bridge_with_exit_0(relay_tls, joining):
+@pytest.mark.parametrize("case", ["live", "joining", "joining-unreset"])
+def test_sigterm_while_a_live_teardown_hangs_ends_the_bridge_with_exit_0(relay_tls, case):
     """The field report's SIGTERM: logged, and then nothing, because the stop waits for
     the session's teardown and the teardown for the relay. The same with a
-    `camera_start` still joining, whose ALLOCATE the relay never answers.
-    Bound: the close's own bound, and what the rest of the stop takes."""
+    `camera_start` still joining, whose ALLOCATE the relay never answers: after
+    a reset, and (`joining-unreset`) with the SIGTERM itself ending the session.
+    Bound: the close's own bound, and what the rest of the stop takes.
+
+    Nothing is logged as an error after the stop: a relay socket a cancelled
+    join left open used to log, on Python 3.10 over TLS, `Fatal error on SSL
+    transport` once the loop had closed."""
+    ready = "JOINING" if case == "joining-unreset" else "LIVE-STOPPING"
     bound = PEER_CONNECTION_CLOSE_TIMEOUT_S + 3.0
     child = subprocess.Popen(
         [
             sys.executable,
             "-c",
-            _BRIDGE.format(test_dir=TEST_DIR, repo_dir=REPO_DIR, tls=relay_tls, joining=joining),
+            _BRIDGE.format(test_dir=TEST_DIR, repo_dir=REPO_DIR, tls=relay_tls, case=case),
         ],
         cwd=REPO_DIR,
         stdout=subprocess.PIPE,
@@ -510,7 +528,7 @@ def test_sigterm_while_a_live_teardown_hangs_ends_the_bridge_with_exit_0(relay_t
     output = []
     try:
         deadline = time.monotonic() + GIVE_UP_S
-        while not output or output[-1].strip() != "LIVE-STOPPING":
+        while not output or output[-1].strip() != ready:
             remaining = deadline - time.monotonic()
             if remaining <= 0 or (child.poll() is not None and lines.empty()):
                 pytest.fail("the live teardown never began:\n{}".format("".join(output)))
@@ -541,3 +559,4 @@ def test_sigterm_while_a_live_teardown_hangs_ends_the_bridge_with_exit_0(relay_t
     assert elapsed <= bound, elapsed
     text = "".join(output)
     assert "Received SIGTERM" in text and "Bridge stopped" in text, text
+    assert "Fatal error" not in text and "Traceback" not in text, text
