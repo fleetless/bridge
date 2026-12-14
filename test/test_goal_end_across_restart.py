@@ -26,9 +26,11 @@ from helpers import by_slug, drain_until_terminal
 from rclpy.action import ActionServer, GoalResponse
 from rclpy.executors import MultiThreadedExecutor
 
+from fleetless_bridge.client import _JobSource
 from fleetless_bridge.goal_state import load_terminal_statuses, mapping_path, save_mapping
 from fleetless_bridge.protocol import JobStatusEntry, fit_job_status, fit_job_update
 from fleetless_bridge.ros_runtime import RosRuntime
+from fleetless_bridge.runtime_goals import GoalTracker
 from fleetless_bridge.runtime_seams import inside
 from schemas import validate_frame
 from test_ros_runtime import (
@@ -42,6 +44,8 @@ from test_ros_runtime import (
 
 GOAL_ID = "11111111-1111-4111-8111-111111111111"
 NOT_KEPT = {"reason": "not_kept"}
+# A real id: the frames are checked against the contract, which wants a UUID.
+JOB = "00000000-0000-4000-8000-0000000014e7"
 
 
 def _failed_request(_index=0):
@@ -60,14 +64,15 @@ def _unknown_answer():
 def _settle_after_restart(stored, answer, ros_name):
     """A persisted goal, with `stored` as its stored end (or none), re-attached
     by a fresh runtime whose result request `answer` settles. Returns the
-    update and the persisted statuses before the answer."""
+    update, the persisted statuses before the answer, and the cloud's
+    `job_query` answer while the update is still undelivered."""
     cfg = _action_cfg("count", ros_name=ros_name)
 
     async def body():
         state_dir = pathlib.Path(tempfile.mkdtemp())
-        observed = {"job-1": time.time()} if stored is not None else {}
-        statuses = {"job-1": stored} if stored is not None else {}
-        save_mapping(mapping_path(state_dir), {"job-1": ("count", GOAL_ID)}, observed, statuses)
+        observed = {JOB: time.time()} if stored is not None else {}
+        statuses = {JOB: stored} if stored is not None else {}
+        save_mapping(mapping_path(state_dir), {JOB: ("count", GOAL_ID)}, observed, statuses)
         rt = RosRuntime(node_name="test_goal_end_{}".format(id(object())), goal_state_dir=state_dir)
         try:
             rt.start(asyncio.get_event_loop())
@@ -84,7 +89,8 @@ def _settle_after_restart(stored, answer, ros_name):
             persisted = load_terminal_statuses(mapping_path(state_dir))
             _on_executor(rt, lambda: answer(service))
             update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
-            return update, persisted
+            entries, _unknown = await rt.job_query([JOB])
+            return update, persisted, entries
         finally:
             rt.stop()
 
@@ -109,20 +115,36 @@ def _answer_failed(service):
     ],
 )
 def test_a_stored_end_is_reported_when_the_server_cannot_answer(stored, state, error_code, answer):
-    update, persisted = _settle_after_restart(
+    update, persisted, entries = _settle_after_restart(
         stored, answer, "/count_stored_{}_{}".format(stored, answer.__name__)
     )
-    assert persisted == {"job-1": stored}
-    assert update.job_id == "job-1"
+    assert persisted == {JOB: stored}
+    assert update.job_id == JOB
     assert update.state == state
     assert (update.error[0] if update.error else None) == error_code
     assert update.result is None
     assert update.result_omitted == NOT_KEPT
+    # On the wire: the job_update frame the client sends, and the job_status
+    # entry for a cloud that asks before that frame is delivered.
+    frame = json.loads(_JobSource(_holding(update)).try_next())
+    assert (frame["state"], frame["result"], frame["result_omitted"]) == (state, None, NOT_KEPT)
+    validate_frame("bridge-job-update", frame)
+    assert [(e.job_id, e.state, e.result_omitted) for e in entries] == [(JOB, state, NOT_KEPT)]
+
+
+def _holding(update):
+    """A stand-in for the runtime whose job queue holds just `update`."""
+    queue = [update]
+    return SimpleNamespace(
+        jobs=SimpleNamespace(
+            updates=SimpleNamespace(try_get=lambda: queue.pop() if queue else None)
+        )
+    )
 
 
 @pytest.mark.parametrize("answer", [_answer_unknown, _answer_failed], ids=["unknown", "failed"])
 def test_without_a_stored_end_the_job_is_lost_as_before(answer):
-    update, _persisted = _settle_after_restart(
+    update, _persisted, _entries = _settle_after_restart(
         None, answer, "/count_nothing_stored_{}".format(answer.__name__)
     )
     assert (update.state, update.error[0]) == ("lost", "job_unknown_to_bridge")
@@ -130,7 +152,7 @@ def test_without_a_stored_end_the_job_is_lost_as_before(answer):
 
 
 def test_the_server_wins_over_the_stored_end():
-    update, _persisted = _settle_after_restart(
+    update, _persisted, _entries = _settle_after_restart(
         "aborted",
         lambda service: service.answer(0, GoalStatus.STATUS_SUCCEEDED),
         "/count_server_wins",
@@ -160,7 +182,7 @@ def test_each_case_has_its_own_log_line(answer, line):
         _settle_after_restart(None, answer, "/count_log_{}".format(answer.__name__))
     finally:
         logger.removeHandler(handler)
-    lines = [r.getMessage() for r in records if "job-1" in r.getMessage()]
+    lines = [r.getMessage() for r in records if JOB in r.getMessage()]
     other = (
         "the result request failed"
         if line.startswith("the action server")
@@ -265,18 +287,57 @@ def _start_aborting_server(action_name, step_delay=0.3):
     return stop
 
 
-def test_an_abort_unreported_before_a_restart_is_reported_after_it(request):
+def _hold_terminal_status_snapshots(monkeypatch):
+    """Makes the bridge receive a goal's result before its terminal status,
+    as with an rclcpp_action server (nav2): `on_terminal_state` there sends
+    the result, then publishes the status. rclpy publishes the status first,
+    so the tracker holds back every snapshot naming an ended goal until
+    `release()`, which hands them over in order. Patched on the class, since
+    the status subscription binds the method when the tracker is made."""
+    original = GoalTracker._on_status
+    held = []
+    released = []
+
+    def on_status(tracker, msg):
+        if not released and any(e.status in _ENDED for e in msg.status_list):
+            held.append((tracker, msg))
+            return
+        original(tracker, msg)
+
+    def release():
+        released.append(True)
+        for tracker, msg in held:
+            original(tracker, msg)
+
+    monkeypatch.setattr(GoalTracker, "_on_status", on_status)
+    return release
+
+
+_ENDED = (GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_CANCELED)
+
+
+@pytest.mark.parametrize("order", ["status_before_result", "result_before_status"])
+def test_an_abort_unreported_before_a_restart_is_reported_after_it(request, monkeypatch, order):
     """The robot aborts the goal while the cloud is unreachable; the bridge
     restarts before the end is delivered, and the action server it finds no
     longer knows the goal. The job ends `failed`/`action_failed`, with
-    `result_omitted: not_kept`, not `lost` (fleetless#1485, #1487)."""
+    `result_omitted: not_kept`, not `lost` (fleetless#1485, #1487).
+
+    Both orders in which the bridge can learn the end: the status first
+    (rclpy servers) and the result first (rclcpp_action servers, nav2). With
+    the result first, the report forgets the goal before its status
+    arrives, so the end must be stored from the result: without that, this
+    case ends `lost` every time. Keep both orders."""
+    release = (
+        _hold_terminal_status_snapshots(monkeypatch) if order == "result_before_status" else None
+    )
 
     async def body():
         state_dir = pathlib.Path(tempfile.mkdtemp())
         stop_server = _start_aborting_server("/count")
         request.addfinalizer(stop_server)
         rt1 = RosRuntime(
-            node_name="test_unreported_abort_before_{}".format(id(object())),
+            node_name="test_unreported_abort_before_{}_{}".format(order, id(object())),
             goal_state_dir=state_dir,
         )
         try:
@@ -287,6 +348,11 @@ def test_an_abort_unreported_before_a_restart_is_reported_after_it(request):
             await rt1.invoke("job-1", "count", {"order": 3}, patience_ms=15000)
             first_run = await drain_until_terminal(rt1, timeout=10.0)
             assert (first_run[-1].state, first_run[-1].error[0]) == ("failed", "action_failed")
+            if release is not None:
+                # The end is stored before any terminal status reached the
+                # tracker; the late snapshots then change nothing.
+                assert load_terminal_statuses(mapping_path(state_dir)) == {"job-1": "aborted"}
+                _on_executor(rt1, release)
             wait_until(
                 lambda: load_terminal_statuses(mapping_path(state_dir)) == {"job-1": "aborted"}
             )
