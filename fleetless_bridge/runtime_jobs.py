@@ -14,7 +14,11 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from fleetless_bridge import params, sampling
-from fleetless_bridge.goal_state import save_mapping
+from fleetless_bridge.goal_state import (
+    load_terminal_observations,
+    load_terminal_statuses,
+    save_mapping,
+)
 from fleetless_bridge.jobs import JobUpdate
 from fleetless_bridge.protocol import CancelOutcome, CancelResultEntry
 from fleetless_bridge.runtime_goals import (
@@ -118,9 +122,8 @@ class RuntimeJobs(RuntimePart):
         # job_id -> the rclpy goal handle for a goal *this process itself
         # sent* — only ever populated for the life of that one
         # `get_result_async()` call (`_on_goal_response`/`_on_action_result`);
-        # own-goal cancel and the 1 Hz heartbeat no longer read this —
-        # own and external goals now go through the same tracker-based
-        # code — see `GoalTracker`, `_cancel_job`, `_emit_job_heartbeats`.
+        # own-goal cancel and the 1 Hz heartbeat no longer read this — see
+        # `GoalTracker`, `_cancel_job`, `_emit_job_heartbeats`.
         self._active_goals: Dict[str, object] = {}
         # job_id -> the ROS 2 goal id string this bridge reports for it —
         # for *both* an own job (minted by this process, before
@@ -141,6 +144,7 @@ class RuntimeJobs(RuntimePart):
         # goal's restart-survival is not a promise this makes.
         self._goal_mapping: Dict[str, Tuple[str, str]] = {}
         self._terminal_observations: Dict[str, float] = {}
+        self._terminal_statuses: Dict[str, str] = {}  # how each ended (`load_terminal_ends`)
         self._goal_mapping_path: Optional[pathlib.Path] = None
         # When `_save_goal_mapping` last logged a failed write — the
         # rate limit for that warning (`GOAL_STATE_ERROR_LOG_INTERVAL_S`).
@@ -604,6 +608,7 @@ class RuntimeJobs(RuntimePart):
         error: Optional[Tuple[str, str]] = None,
         details: Any = None,
         timestamp_ms: Optional[int] = None,
+        result_omitted: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Every word this bridge says about a job goes through here — which
         is also why `origin` and `goal_id` (protocol 5) need no new
@@ -637,6 +642,7 @@ class RuntimeJobs(RuntimePart):
                 details=details,
                 origin=origin,
                 goal_id=resolved_goal_id,
+                result_omitted=result_omitted,
             ),
         )
         if state in _JOB_TERMINAL_STATES:
@@ -686,11 +692,31 @@ class RuntimeJobs(RuntimePart):
     def _retire_goal_mapping(self, job_id: str) -> None:
         if self._goal_mapping.pop(job_id, None) is not None:
             self._terminal_observations.pop(job_id, None)
+            self._terminal_statuses.pop(job_id, None)
             self._save_goal_mapping()
 
-    def _record_terminal_observation(self, job_id: str, observed_wall: float) -> None:
-        if job_id in self._goal_mapping and job_id not in self._terminal_observations:
+    def load_terminal_ends(self, path: pathlib.Path) -> None:
+        """At `start()`: when each persisted own goal was seen to end, and
+        how, if the entry says (`goal_state.py`). The status is what a
+        restarted bridge reports when the action server has forgotten the
+        goal (fleetless#1487)."""
+        self._terminal_observations = load_terminal_observations(path)
+        self._terminal_statuses = load_terminal_statuses(path)
+
+    def _record_terminal_observation(self, job_id: str, observed_wall: float, status: str) -> None:
+        """The first terminal status the tracker saw for an own goal: when,
+        and how it ended. An entry read back from an older file has the time
+        and no status; the status then joins it."""
+        if job_id not in self._goal_mapping:
+            return
+        changed = False
+        if job_id not in self._terminal_observations:
             self._terminal_observations[job_id] = observed_wall
+            changed = True
+        if job_id not in self._terminal_statuses:
+            self._terminal_statuses[job_id] = status
+            changed = True
+        if changed:
             self._save_goal_mapping()
 
     def _save_goal_mapping(self) -> None:
@@ -708,7 +734,12 @@ class RuntimeJobs(RuntimePart):
         if self._goal_mapping_path is None:
             return
         try:
-            save_mapping(self._goal_mapping_path, self._goal_mapping, self._terminal_observations)
+            save_mapping(
+                self._goal_mapping_path,
+                self._goal_mapping,
+                self._terminal_observations,
+                self._terminal_statuses,
+            )
         except OSError:
             now = time.monotonic()
             last = self._goal_mapping_error_logged_at

@@ -3,7 +3,12 @@
 
 import json
 
-from fleetless_bridge.goal_state import load_mapping, load_terminal_observations, save_mapping
+from fleetless_bridge.goal_state import (
+    load_mapping,
+    load_terminal_observations,
+    load_terminal_statuses,
+    save_mapping,
+)
 
 
 def test_round_trips_a_mapping(tmp_path):
@@ -27,6 +32,57 @@ def test_invalid_observation_does_not_discard_a_valid_goal_mapping(tmp_path):
     path.write_text(json.dumps({"job-1": ["drive_to", "goal-a", "bad"]}), encoding="utf-8")
     assert load_mapping(path) == {"job-1": ("drive_to", "goal-a")}
     assert load_terminal_observations(path) == {}
+
+
+def test_a_terminal_status_round_trips_as_the_fourth_element(tmp_path):
+    """How the goal ended, beside when (fleetless#1487); the status alone,
+    never the result."""
+    path = tmp_path / "goal_state.json"
+    mapping = {"job-1": ("drive_to", "goal-a"), "job-2": ("dock", "goal-b"), "job-3": ("x", "g")}
+    save_mapping(
+        path,
+        mapping,
+        {"job-1": 1793574000.25, "job-2": 1793574001.0},
+        {"job-1": "aborted", "job-3": "succeeded"},
+    )
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw["job-1"] == ["drive_to", "goal-a", 1793574000.25, "aborted"]
+    assert raw["job-2"] == ["dock", "goal-b", 1793574001.0]
+    # A status needs its observation: without one it is not written.
+    assert raw["job-3"] == ["x", "g"]
+    assert load_mapping(path) == mapping
+    assert load_terminal_observations(path) == {"job-1": 1793574000.25, "job-2": 1793574001.0}
+    assert load_terminal_statuses(path) == {"job-1": "aborted"}
+
+
+def test_two_and_three_element_entries_still_read(tmp_path):
+    path = tmp_path / "goal_state.json"
+    path.write_text(
+        json.dumps({"job-1": ["drive_to", "goal-a"], "job-2": ["dock", "goal-b", 1793574000.5]}),
+        encoding="utf-8",
+    )
+    assert load_mapping(path) == {"job-1": ("drive_to", "goal-a"), "job-2": ("dock", "goal-b")}
+    assert load_terminal_observations(path) == {"job-2": 1793574000.5}
+    assert load_terminal_statuses(path) == {}
+
+
+def test_each_stored_status_reads_and_an_unknown_one_is_ignored(tmp_path):
+    path = tmp_path / "goal_state.json"
+    entries = {
+        "job-s": ["a", "g1", 1.5, "succeeded"],
+        "job-a": ["a", "g2", 1.5, "aborted"],
+        "job-c": ["a", "g3", 1.5, "cancelled"],
+        "job-x": ["a", "g4", 1.5, "exploded"],
+    }
+    path.write_text(json.dumps(entries), encoding="utf-8")
+    assert load_terminal_statuses(path) == {
+        "job-s": "succeeded",
+        "job-a": "aborted",
+        "job-c": "cancelled",
+    }
+    # An unknown status costs only the status: the mapping and the time stay.
+    assert load_mapping(path)["job-x"] == ("a", "g4")
+    assert load_terminal_observations(path)["job-x"] == 1.5
 
 
 def test_a_missing_file_loads_as_empty(tmp_path):

@@ -66,6 +66,11 @@ class JobUpdate:
     # emitted before a goal ever existed).
     origin: str = "fleetless"
     goal_id: Optional[str] = None
+    # Why `result` is `None` although the goal had one, when the bridge
+    # knows before the frame is built (contracts' `resultOmitted`): only
+    # `{"reason": "not_kept"}` (fleetless#1487). `too_large` is the frame
+    # writer's own (`protocol.fit_job_update`).
+    result_omitted: Optional[Dict[str, Any]] = None
 
 
 class JobUpdateQueue:

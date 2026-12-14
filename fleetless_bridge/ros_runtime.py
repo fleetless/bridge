@@ -102,7 +102,6 @@ from fleetless_bridge.failsafe_process import PARTING_FAILSAFE_ACK_TIMEOUT_S  # 
 from fleetless_bridge.jobs import JobManager
 from fleetless_bridge.goal_state import (
     load_mapping,
-    load_terminal_observations,
     mapping_path,
 )
 from fleetless_bridge.link_mode import LowBandwidthSettings
@@ -557,7 +556,7 @@ class RosRuntime:
         # `_settle_unreconciled_goals`.
         self._job_part._goal_mapping_path = mapping_path(self._goal_state_dir_override)
         self._job_part._goal_mapping = load_mapping(self._goal_mapping_path)
-        self._job_part._terminal_observations = load_terminal_observations(self._goal_mapping_path)
+        self._job_part.load_terminal_ends(self._goal_mapping_path)
         for job_id, (slug, goal_id) in self._goal_mapping.items():
             self.jobs.start(job_id, slug, "action")
             self._job_goal_ids[job_id] = goal_id

@@ -1,0 +1,319 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A restarted bridge reports how a goal ended (fleetless#1487).
+
+The bridge stores a goal's terminal status beside the time it saw the end
+(`goal_state.py`). After a restart, the action server's answer still wins;
+only when the server no longer knows the goal, or the request fails, does
+the stored status stand in for it, with a `null` result and
+`result_omitted: {reason: 'not_kept'}`. Without one, `lost`/
+`job_unknown_to_bridge` as before."""
+
+import asyncio  # noqa: I001
+import json
+import logging
+import pathlib
+import tempfile
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+import rclpy
+from action_msgs.msg import GoalStatus
+from conftest import wait_until
+from example_interfaces.action import Fibonacci
+from helpers import by_slug, drain_until_terminal
+from rclpy.action import ActionServer, GoalResponse
+from rclpy.executors import MultiThreadedExecutor
+
+from fleetless_bridge.goal_state import load_terminal_statuses, mapping_path, save_mapping
+from fleetless_bridge.protocol import JobStatusEntry, fit_job_status, fit_job_update
+from fleetless_bridge.ros_runtime import RosRuntime
+from fleetless_bridge.runtime_seams import inside
+from schemas import validate_frame
+from test_ros_runtime import (
+    RESTART_SETTLE_TIMEOUT_S,
+    _action_cfg,
+    _FakeResultService,
+    _on_executor,
+    _start_fibonacci_server,
+    _status_array,
+)
+
+GOAL_ID = "11111111-1111-4111-8111-111111111111"
+NOT_KEPT = {"reason": "not_kept"}
+
+
+def _failed_request(_index=0):
+    def result():
+        raise RuntimeError("the request timed out")
+
+    return SimpleNamespace(result=result)
+
+
+def _unknown_answer():
+    return SimpleNamespace(
+        result=lambda: SimpleNamespace(status=GoalStatus.STATUS_UNKNOWN, result=Fibonacci.Result())
+    )
+
+
+def _settle_after_restart(stored, answer, ros_name):
+    """A persisted goal, with `stored` as its stored end (or none), re-attached
+    by a fresh runtime whose result request `answer` settles. Returns the
+    update and the persisted statuses before the answer."""
+    cfg = _action_cfg("count", ros_name=ros_name)
+
+    async def body():
+        state_dir = pathlib.Path(tempfile.mkdtemp())
+        observed = {"job-1": time.time()} if stored is not None else {}
+        statuses = {"job-1": stored} if stored is not None else {}
+        save_mapping(mapping_path(state_dir), {"job-1": ("count", GOAL_ID)}, observed, statuses)
+        rt = RosRuntime(node_name="test_goal_end_{}".format(id(object())), goal_state_dir=state_dir)
+        try:
+            rt.start(asyncio.get_event_loop())
+            rt.set_connected(True)
+            await rt.apply_actions(by_slug([cfg]))
+            tracker = inside(rt)._actions["count"].tracker
+
+            def match_and_ask():
+                service = _FakeResultService(tracker)
+                inside(rt)._check_reconciled_goals()
+                return service
+
+            service = _on_executor(rt, match_and_ask)
+            persisted = load_terminal_statuses(mapping_path(state_dir))
+            _on_executor(rt, lambda: answer(service))
+            update = await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
+            return update, persisted
+        finally:
+            rt.stop()
+
+    return asyncio.run(body())
+
+
+def _answer_unknown(service):
+    service.requests[0][1](_unknown_answer())
+
+
+def _answer_failed(service):
+    service.requests[0][1](_failed_request())
+
+
+@pytest.mark.parametrize("answer", [_answer_unknown, _answer_failed], ids=["unknown", "failed"])
+@pytest.mark.parametrize(
+    "stored, state, error_code",
+    [
+        ("succeeded", "succeeded", None),
+        ("cancelled", "cancelled", None),
+        ("aborted", "failed", "action_failed"),
+    ],
+)
+def test_a_stored_end_is_reported_when_the_server_cannot_answer(stored, state, error_code, answer):
+    update, persisted = _settle_after_restart(
+        stored, answer, "/count_stored_{}_{}".format(stored, answer.__name__)
+    )
+    assert persisted == {"job-1": stored}
+    assert update.job_id == "job-1"
+    assert update.state == state
+    assert (update.error[0] if update.error else None) == error_code
+    assert update.result is None
+    assert update.result_omitted == NOT_KEPT
+
+
+@pytest.mark.parametrize("answer", [_answer_unknown, _answer_failed], ids=["unknown", "failed"])
+def test_without_a_stored_end_the_job_is_lost_as_before(answer):
+    update, _persisted = _settle_after_restart(
+        None, answer, "/count_nothing_stored_{}".format(answer.__name__)
+    )
+    assert (update.state, update.error[0]) == ("lost", "job_unknown_to_bridge")
+    assert update.result_omitted is None
+
+
+def test_the_server_wins_over_the_stored_end():
+    update, _persisted = _settle_after_restart(
+        "aborted",
+        lambda service: service.answer(0, GoalStatus.STATUS_SUCCEEDED),
+        "/count_server_wins",
+    )
+    assert update.state == "succeeded"
+    assert update.result == {"sequence": []}
+    assert update.result_omitted is None
+
+
+@pytest.mark.parametrize(
+    "answer, line",
+    [
+        (_answer_unknown, "the action server no longer knows this goal"),
+        (_answer_failed, "the result request failed: the request timed out"),
+    ],
+    ids=["unknown", "failed"],
+)
+def test_each_case_has_its_own_log_line(answer, line):
+    """A handler on the module logger: `caplog` does not see it here (see
+    `test_ros_runtime.reattached_lines`)."""
+    records = []
+    handler = logging.Handler(level=logging.WARNING)
+    handler.emit = records.append
+    logger = logging.getLogger("fleetless_bridge.ros_runtime")
+    logger.addHandler(handler)
+    try:
+        _settle_after_restart(None, answer, "/count_log_{}".format(answer.__name__))
+    finally:
+        logger.removeHandler(handler)
+    lines = [r.getMessage() for r in records if "job-1" in r.getMessage()]
+    other = (
+        "the result request failed"
+        if line.startswith("the action server")
+        else "no longer knows this goal"
+    )
+    assert [m for m in lines if line in m]
+    assert not [m for m in lines if other in m]
+
+
+def test_the_tracker_stores_the_status_it_saw():
+    """The first terminal status of an own goal is stored with its time,
+    as its word."""
+    cfg = _action_cfg("count", ros_name="/count_stores_the_status")
+
+    async def body():
+        state_dir = pathlib.Path(tempfile.mkdtemp())
+        save_mapping(mapping_path(state_dir), {"job-1": ("count", GOAL_ID)})
+        rt = RosRuntime(node_name="test_goal_end_stores", goal_state_dir=state_dir)
+        try:
+            rt.start(asyncio.get_event_loop())
+            await rt.apply_actions(by_slug([cfg]))
+            tracker = inside(rt)._actions["count"].tracker
+            _on_executor(
+                rt, lambda: tracker._on_status(_status_array((GOAL_ID, GoalStatus.STATUS_ABORTED)))
+            )
+            # A later, different status changes nothing: the first one counts.
+            _on_executor(
+                rt,
+                lambda: tracker._on_status(_status_array((GOAL_ID, GoalStatus.STATUS_SUCCEEDED))),
+            )
+            return json.loads(mapping_path(state_dir).read_text(encoding="utf-8"))
+        finally:
+            rt.stop()
+
+    raw = asyncio.run(body())
+    assert raw["job-1"][:2] == ["count", GOAL_ID]
+    assert raw["job-1"][3] == "aborted"
+
+
+def test_not_kept_reaches_the_frames_as_the_contract_shapes_it():
+    payload, shrink = fit_job_update(
+        "00000000-0000-4000-8000-000000000001",
+        "count",
+        "failed",
+        timestamp_ms=1_795_000_000_000,
+        goal_id=GOAL_ID,
+        error=("action_failed", "the action was aborted"),
+        result_omitted=NOT_KEPT,
+    )
+    frame = json.loads(payload)
+    assert frame["result"] is None
+    assert frame["result_omitted"] == NOT_KEPT
+    assert not shrink.shrunk
+    validate_frame("bridge-job-update", frame)
+    status, _shrinks = fit_job_status(
+        "q1",
+        [
+            JobStatusEntry(
+                job_id="00000000-0000-4000-8000-000000000001",
+                state="succeeded",
+                result_omitted=NOT_KEPT,
+            )
+        ],
+        [],
+    )
+    status_frame = json.loads(status)
+    assert status_frame["jobs"][0]["result_omitted"] == NOT_KEPT
+    validate_frame("bridge-job-status", status_frame)
+
+
+def _start_aborting_server(action_name, step_delay=0.3):
+    """A Fibonacci server that aborts each goal after `step_delay`, on its own
+    context so it outlives a `RosRuntime.stop()`. Returns `stop()`."""
+    context = rclpy.Context()
+    rclpy.init(context=context, args=[])
+    node = rclpy.create_node("test_aborting_server_{}".format(id(object())), context=context)
+    executor = MultiThreadedExecutor(context=context)
+    executor.add_node(node)
+
+    def execute(goal_handle):
+        time.sleep(step_delay)
+        goal_handle.abort()
+        return Fibonacci.Result()
+
+    server = ActionServer(
+        node, Fibonacci, action_name, execute, goal_callback=lambda _r: GoalResponse.ACCEPT
+    )
+    thread = threading.Thread(target=executor.spin, daemon=True)
+    thread.start()
+    stopped = []
+
+    def stop():
+        if stopped:
+            return
+        stopped.append(True)
+        server.destroy()
+        executor.shutdown(timeout_sec=5.0)
+        node.destroy_node()
+        rclpy.shutdown(context=context)
+        thread.join(timeout=5.0)
+
+    return stop
+
+
+def test_an_abort_unreported_before_a_restart_is_reported_after_it(request):
+    """The robot aborts the goal while the cloud is unreachable; the bridge
+    restarts before the end is delivered, and the action server it finds no
+    longer knows the goal. The job ends `failed`/`action_failed`, with
+    `result_omitted: not_kept`, not `lost` (fleetless#1485, #1487)."""
+
+    async def body():
+        state_dir = pathlib.Path(tempfile.mkdtemp())
+        stop_server = _start_aborting_server("/count")
+        request.addfinalizer(stop_server)
+        rt1 = RosRuntime(
+            node_name="test_unreported_abort_before_{}".format(id(object())),
+            goal_state_dir=state_dir,
+        )
+        try:
+            rt1.start(asyncio.get_event_loop())
+            rt1.set_connected(False)
+            await rt1.apply_actions(by_slug([_action_cfg("count")]))
+            wait_until(lambda: inside(rt1)._actions["count"].client.server_is_ready())
+            await rt1.invoke("job-1", "count", {"order": 3}, patience_ms=15000)
+            first_run = await drain_until_terminal(rt1, timeout=10.0)
+            assert (first_run[-1].state, first_run[-1].error[0]) == ("failed", "action_failed")
+            wait_until(
+                lambda: load_terminal_statuses(mapping_path(state_dir)) == {"job-1": "aborted"}
+            )
+        finally:
+            rt1.stop()  # never delivered: the cloud was unreachable
+        stop_server()
+
+        # A fresh server on the same name: it never heard of the goal.
+        stop_new_server = _start_fibonacci_server(steps=2, step_delay=0.02, own_context=True)
+        request.addfinalizer(stop_new_server)
+        rt2 = RosRuntime(
+            node_name="test_unreported_abort_after_{}".format(id(object())),
+            goal_state_dir=state_dir,
+        )
+        try:
+            rt2.start(asyncio.get_event_loop())
+            rt2.set_connected(True)
+            await rt2.apply_actions(by_slug([_action_cfg("count")]))
+            updates = await drain_until_terminal(rt2, timeout=RESTART_SETTLE_TIMEOUT_S)
+        finally:
+            rt2.stop()
+            stop_new_server()
+        return updates
+
+    updates = asyncio.run(body())
+    last = updates[-1]
+    assert last.job_id == "job-1"
+    assert (last.state, last.error[0]) == ("failed", "action_failed")
+    assert last.result is None
+    assert last.result_omitted == NOT_KEPT

@@ -38,6 +38,13 @@ _TERMINAL_GOAL_STATUSES = frozenset(
     {GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_CANCELED}
 )
 
+# A terminal status as `goal_state.py` stores it (`TERMINAL_STATUS_WORDS`).
+_TERMINAL_STATUS_WORDS = {
+    GoalStatus.STATUS_SUCCEEDED: "succeeded",
+    GoalStatus.STATUS_ABORTED: "aborted",
+    GoalStatus.STATUS_CANCELED: "cancelled",
+}
+
 
 def _goal_id_str(goal_id_msg) -> str:
     """A `unique_identifier_msgs/UUID` (16 raw bytes, as carried by every
@@ -125,7 +132,7 @@ class GoalTracker:
         node,
         action_class: type,
         ros_name: str,
-        on_terminal_status: Optional[Callable[[str, float], None]] = None,
+        on_terminal_status: Optional[Callable[[str, float, str], None]] = None,
         on_status: Optional[Callable[[], None]] = None,
     ) -> None:
         self._action_class = action_class
@@ -204,7 +211,9 @@ class GoalTracker:
             ):
                 self._terminal_seen_at[goal_id] = now
                 if self._on_terminal_status is not None:
-                    self._on_terminal_status(self._own_job_ids[goal_id], time.time())
+                    self._on_terminal_status(
+                        self._own_job_ids[goal_id], time.time(), _TERMINAL_STATUS_WORDS[status]
+                    )
         # Feedback is kept only for goals this snapshot names active:
         # `_feedback` is keyed by every goal id the feedback topic ever
         # named, external goals included, and nothing else ever forgets

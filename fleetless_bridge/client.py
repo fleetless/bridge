@@ -1253,6 +1253,7 @@ class _JobSource:
             result=update.result,
             error=update.error,
             details=update.details,
+            result_omitted=update.result_omitted,
         )
         if shrink.shrunk:
             self._frame_log.shrunk(update.job_id, update.slug, shrink)
@@ -1264,10 +1265,9 @@ class _JobSource:
             self._ros.jobs.mark_delivered(update)
 
     def on_dropped(self, payload) -> None:
-        # The writer refused the frame — only an absurd `error.details` gets
-        # it past `fit_job_update`. Retired like a sent one: putting it back
-        # would hand the writer the same frame again, for ever, and the
-        # bridge keeps nothing it did not send.
+        # The writer refused the frame (only an absurd `error.details` gets it
+        # past `fit_job_update`). Retired like a sent one: put back, the same
+        # frame would come again for ever.
         self.on_sent(payload)
 
     def on_send_failure(self, payload) -> None:
