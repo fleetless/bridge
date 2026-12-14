@@ -6,7 +6,7 @@ query that answers from the same tables."""
 from __future__ import annotations
 
 import logging
-from typing import Any, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from action_msgs.msg import GoalStatus
 
@@ -93,10 +93,12 @@ class RuntimeGoalEvents(RuntimePart):
             progress: Optional[float] = None
             result: Any = None
             error: Optional[Tuple[str, str]] = None
+            result_omitted: Optional[Dict[str, Any]] = None
             terminal = self.jobs.terminal_update_of(job_id) if state != "running" else None
             if terminal is not None:
                 feedback_json, progress = terminal.feedback, terminal.progress
                 result, error = terminal.result, terminal.error
+                result_omitted = terminal.result_omitted
             elif state == "running":
                 slug = self.jobs.slug_for(job_id)
                 goal_id = self._job_goal_ids.get(job_id)
@@ -116,6 +118,7 @@ class RuntimeGoalEvents(RuntimePart):
                     progress=progress,
                     result=result,
                     error=error,
+                    result_omitted=result_omitted,
                 )
             )
         return entries, unknown_job_ids

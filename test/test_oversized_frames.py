@@ -606,6 +606,7 @@ def test_the_job_source_logs_an_omitted_result_once_per_job(recording_log):
             "g1",
         )
         feedback, progress, result, error, details = None, None, {"map": BIG}, None, None
+        result_omitted = None
 
     ros = type("Ros", (), {})()
     ros.jobs = Jobs()
@@ -819,6 +820,7 @@ def test_the_guard_never_fires_for_the_three_shaped_frames(recording_log):
             "g1",
         )
         feedback, progress, result, error, details = {"cells": BIG}, None, {"map": BIG}, None, None
+        result_omitted = None
 
     ros = FakeRos(samples=[_oversized("map", 1), _small("map", 2)])
     ros.jobs = Jobs()

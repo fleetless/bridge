@@ -4,7 +4,10 @@ Plain file I/O, no ROS dependency, so it is easy to unit-test in
 isolation from `ros_runtime.py` (already 5000+ lines and
 executor-thread-sensitive) — this module only reads and writes one small
 JSON file. A third element, when present, is the first observed terminal
-status as Unix seconds; legacy two-element entries remain readable.
+status as Unix seconds; a fourth, how the goal ended (`succeeded`,
+`aborted` or `cancelled`, `TERMINAL_STATUS_WORDS`), so a restarted bridge
+can still report the end when the action server has forgotten the goal
+(fleetless#1487). Two- and three-element entries remain readable.
 
 Written before a goal is sent, so a mapping entry always exists by the time
 there is anything to lose; removed once the job is terminal *and reported*.
@@ -27,7 +30,7 @@ import logging
 import math
 import os
 import pathlib
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +41,10 @@ log = logging.getLogger(__name__)
 _DEFAULT_STATE_DIR = pathlib.Path.home() / ".local" / "state" / "fleetless-bridge"
 
 _MAPPING_FILENAME = "goal_state.json"
+
+#: The words a goal's terminal status is stored as: never its result, which
+#: can be a map of several megabytes.
+TERMINAL_STATUS_WORDS = frozenset({"succeeded", "aborted", "cancelled"})
 
 
 def state_dir() -> pathlib.Path:
@@ -85,7 +92,7 @@ def load_mapping(path: pathlib.Path) -> Dict[str, Tuple[str, str]]:
         if (
             isinstance(job_id, str)
             and isinstance(entry, list)
-            and len(entry) in (2, 3)
+            and len(entry) in (2, 3, 4)
             and all(isinstance(x, str) and x for x in entry[:2])
         ):
             mapping[job_id] = (entry[0], entry[1])
@@ -105,7 +112,7 @@ def load_terminal_observations(path: pathlib.Path) -> Dict[str, float]:
         if (
             isinstance(job_id, str)
             and isinstance(entry, list)
-            and len(entry) == 3
+            and len(entry) in (3, 4)
             and all(isinstance(x, str) and x for x in entry[:2])
             and _valid_observation(entry[2])
         ):
@@ -113,10 +120,29 @@ def load_terminal_observations(path: pathlib.Path) -> Dict[str, float]:
     return observations
 
 
+def load_terminal_statuses(path: pathlib.Path) -> Dict[str, str]:
+    """How each mapped own goal ended, for the entries that say: the fourth
+    element, one of `TERMINAL_STATUS_WORDS`. Any other value is ignored, and
+    the goal reads as one whose end was not seen."""
+    statuses: Dict[str, str] = {}
+    for job_id, entry in _read_entries(path).items():
+        if (
+            isinstance(job_id, str)
+            and isinstance(entry, list)
+            and len(entry) == 4
+            and all(isinstance(x, str) and x for x in entry[:2])
+            and _valid_observation(entry[2])
+            and entry[3] in TERMINAL_STATUS_WORDS
+        ):
+            statuses[job_id] = entry[3]
+    return statuses
+
+
 def save_mapping(
     path: pathlib.Path,
     mapping: Dict[str, Tuple[str, str]],
     terminal_observations: Optional[Dict[str, float]] = None,
+    terminal_statuses: Optional[Dict[str, str]] = None,
 ) -> None:
     """Atomic and durable: write to a temp file in the same directory,
     fsync it, `os.replace` it over the old file, then fsync the directory —
@@ -129,14 +155,22 @@ def save_mapping(
     Raises `OSError` for a directory it cannot create or a file it cannot
     write — the caller (`RuntimeJobs._save_goal_mapping`) decides what a
     failed write means, since only it knows whether it runs on the
-    executor thread."""
+    executor thread.
+
+    A status is written only beside an observation: the fourth element
+    needs the third."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(path.name + ".tmp")
     observations = terminal_observations or {}
-    payload = {
-        job_id: [slug, goal_id] + ([observations[job_id]] if job_id in observations else [])
-        for job_id, (slug, goal_id) in mapping.items()
-    }
+    statuses = terminal_statuses or {}
+    payload = {}
+    for job_id, (slug, goal_id) in mapping.items():
+        entry: List[object] = [slug, goal_id]
+        if job_id in observations:
+            entry.append(observations[job_id])
+            if job_id in statuses:
+                entry.append(statuses[job_id])
+        payload[job_id] = entry
     with tmp_path.open("w", encoding="utf-8") as handle:
         json.dump(payload, handle)
         handle.flush()

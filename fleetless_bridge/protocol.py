@@ -1127,8 +1127,10 @@ def fit_job_update(
     error: Optional[Tuple[str, str]] = None,
     details: Any = None,
     limit: int = BRIDGE_FRAME_MAX_BYTES,
+    result_omitted: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, JobFrameShrink]:
     """`job_update_message`, made to fit `limit`, and what it left out.
+    `result_omitted`: one the caller already knows (`not_kept`), sent as is.
 
     Over the limit, the frame sheds in this order and is rebuilt after each
     step: `feedback` (a running report; the next one may fit, and state,
@@ -1148,6 +1150,7 @@ def fit_job_update(
         "result": result,
         "error": _job_error_object(error, details),
         "timestamp_ms": timestamp_ms,
+        **({"result_omitted": result_omitted} if result_omitted is not None else {}),
     }
     payload = json.dumps(fields)
     shrink = JobFrameShrink()
@@ -1188,16 +1191,11 @@ def job_update_message(
     about, or `None` for a service job (no goal exists) or an update
     emitted before any goal was ever sent (e.g. `goal_send_failed`).
 
-    `details` is the structured payload for an error code that has a documented
-    one (`job_queue_full`'s `{limit, queued}`, today's only example) — nested
-    inside `error`, not a
-    sibling field, matching `bridgeJobUpdate.error.details`. Omitted from
-    the object entirely when `None` (it is `.optional()` on the schema, not
-    `.nullable()`: most job errors have nothing structured to add, and
-    `"details": null` would claim there was something to say and it was
-    nothing, which is not the same claim as never having the field).
-    Ignored when `error` is `None` — details about no error is not a shape
-    that means anything.
+    `details` is the structured payload for an error code that documents one
+    (`job_queue_full`'s `{limit, queued}`), nested inside `error` as in
+    `bridgeJobUpdate.error.details`. Omitted when `None` (`.optional()`, not
+    `.nullable()`: `"details": null` would claim something was said), and
+    ignored when `error` is `None`.
 
     Never longer than `BRIDGE_FRAME_MAX_BYTES` when feedback and result are
     what made it long: see `fit_job_update`, which this is the frame half
@@ -1238,6 +1236,7 @@ class JobStatusEntry(NamedTuple):
     progress: Optional[float] = None
     result: Any = None
     error: Optional[Tuple[str, str]] = None
+    result_omitted: Optional[Dict[str, Any]] = None
 
 
 def fit_job_status(
@@ -1260,6 +1259,7 @@ def fit_job_status(
             "progress": j.progress,
             "result": j.result,
             "error": _job_error_object(j.error, None),
+            **({"result_omitted": j.result_omitted} if j.result_omitted is not None else {}),
         }
         for j in jobs
     ]

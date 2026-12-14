@@ -93,6 +93,7 @@ class RuntimeGoalWatch(RuntimePart):
     _settle_terminal_result_unavailable = Forwarded("_runtime._goal_event_part")
     _stopped = Forwarded("_runtime")
     _terminal_observations = Forwarded("_runtime._job_part")
+    _terminal_statuses = Forwarded("_runtime._job_part")
     _timed_out_job_ids = Forwarded("_runtime._job_part")
     jobs = Forwarded("_runtime")
 
@@ -146,7 +147,9 @@ class RuntimeGoalWatch(RuntimePart):
           offline.
         - **The server no longer recognises the goal at all**
           (`GoalStatus.STATUS_UNKNOWN` — its result expired, or a
-          different server entirely since the restart): `lost`/
+          different server entirely since the restart), or the request
+          fails: the end this bridge stored, if it saw one, with
+          `result_omitted: not_kept` (fleetless#1487); else `lost`/
           `job_unknown_to_bridge`.
 
         However long the restart took: the persisted time of the goal's
@@ -381,20 +384,21 @@ class RuntimeGoalWatch(RuntimePart):
             self._end_reconciling(job_id, answered_at=answered_at)
 
     def _settle_reconciled_goal(self, job_id: str, slug: str, future) -> None:
+        """The action server's answer wins whenever it has one. Only when it
+        no longer knows the goal, or the request failed, does a stored end
+        (`_settle_from_stored_status`) stand in for it (fleetless#1487)."""
         try:
             response = future.result()
         except Exception as exc:  # noqa: BLE001 - reported to the caller, not raised here
-            self._emit_job(job_id, slug, "lost", error=("job_unknown_to_bridge", str(exc)))
+            log.warning("Job %r (slug %r): the result request failed: %s", job_id, slug, exc)
+            self._settle_from_stored_status(job_id, slug, str(exc))
             return
         if response.status == GoalStatus.STATUS_UNKNOWN:
-            self._emit_job(
-                job_id,
-                slug,
-                "lost",
-                error=(
-                    "job_unknown_to_bridge",
-                    "the action server no longer recognises this goal",
-                ),
+            log.warning(
+                "Job %r (slug %r): the action server no longer knows this goal", job_id, slug
+            )
+            self._settle_from_stored_status(
+                job_id, slug, "the action server no longer recognises this goal"
             )
             return
         result_json = sampling.message_to_json(response.result)
@@ -410,6 +414,28 @@ class RuntimeGoalWatch(RuntimePart):
                 result=result_json,
                 error=("action_failed", _action_failed_message(response.status)),
             )
+
+    def _settle_from_stored_status(self, job_id: str, slug: str, why: str) -> None:
+        """Reports the end `goal_state.py` stored for this goal, with a `null`
+        result and `result_omitted: not_kept`: the bridge restarted after the
+        goal ended, and the action server no longer had its result. Without a
+        stored end, `lost`/`job_unknown_to_bridge` with `why`."""
+        status = self._terminal_statuses.get(job_id)
+        omitted = {"reason": "not_kept"}
+        if status == "succeeded":
+            self._emit_job(job_id, slug, "succeeded", result_omitted=omitted)
+        elif status == "cancelled":
+            self._emit_job(job_id, slug, "cancelled", result_omitted=omitted)
+        elif status == "aborted":
+            self._emit_job(
+                job_id,
+                slug,
+                "failed",
+                error=("action_failed", _action_failed_message(GoalStatus.STATUS_ABORTED)),
+                result_omitted=omitted,
+            )
+        else:
+            self._emit_job(job_id, slug, "lost", error=("job_unknown_to_bridge", why))
 
     # --- the shared watchdog: one timer, runs on the executor ---------------
 
