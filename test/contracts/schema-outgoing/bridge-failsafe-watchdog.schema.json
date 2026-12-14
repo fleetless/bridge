@@ -12,7 +12,7 @@
         "ok",
         "failed"
       ],
-      "description": "`ok`: the watchdog passed its self-test and holds its bound, and the bridge takes publishes; `failed`: it does not, and the bridge refuses every publish until it recovers."
+      "description": "`ok`: the watchdog passed its self-test, got its publishers ready and holds its bound, and the bridge takes publishes; `failed`: it does not, and the bridge refuses every publish until it recovers."
     },
     "reason": {
       "anyOf": [
@@ -29,7 +29,7 @@
           "type": "null"
         }
       ],
-      "description": "Why the state is `failed`; `null` with `ok`. `self_test`: the failsafe process did not start, did not answer its self-test, or its start-up self-test ran past the 10 ms bound (only then with `lateness_ms`); `late_fire`: a failsafe went out more than 10 ms after its deadline (with `lateness_ms`); `not_alive`: a second without a word from the failsafe process; `crashed`: the process ended, or it reported two errors within 60 s."
+      "description": "Why the state is `failed`; `null` with `ok`. `self_test`: the failsafe process did not start, did not answer its self-test, did not get its publishers ready within 20 s, or its start-up self-test ran past the 10 ms bound (only then with `lateness_ms`); `late_fire`: a failsafe went out more than 10 ms after its deadline (with `lateness_ms`); `not_alive`: a second without a word from the failsafe process; `crashed`: the process ended, or it reported two errors within 60 s."
     },
     "lateness_ms": {
       "anyOf": [
@@ -41,7 +41,7 @@
           "type": "null"
         }
       ],
-      "description": "The lateness that decided the state, in milliseconds after the deadline: with `ok` the self-test's it passed; with `failed` the self-test's that ran late, or the late failsafe's. `null` for `not_alive`, `crashed`, and a `self_test` whose process did not start or did not answer."
+      "description": "The lateness that decided the state, in milliseconds after the deadline: with `ok` the self-test's it passed; with `failed` the self-test's that ran late, or the late failsafe's. `null` for `not_alive`, `crashed`, and a `self_test` whose process did not start, did not answer or did not get its publishers ready."
     },
     "at_ms": {
       "type": "integer",
