@@ -115,29 +115,30 @@ tolerates rather than what this bridge's own serializer produces
 
 ## Which version these came from
 
-    Source: @fleetless/contracts@19.3.0
+    Source: @fleetless/contracts@22.4.0-next.8
             artifacts/schema/, artifacts/schema-outgoing/, artifacts/constants.json
 
-The newest release when the contracts change of fleetless/fleetless#1262
-(19.1.0) was vendored. Diffed file by file against the copies the previous pin
-(18.2.0) carried. Changed:
+The prerelease of the contracts change of fleetless/fleetless#1487
+(`result_omitted.reason: 'not_kept'`), vendored with the bridge that sends it.
+Diffed file by file against the copies the previous pin (19.3.0) carried.
+Changed:
 
-- `constants.json` gains `ROBOT_DATAPOINT_FIELDS`, and its
-  `LATEST_BRIDGE_VERSION` moves from 6.1.0 to 6.6.0
-  (fleetless/fleetless#1222). `protocol.py` only reads the version into a
-  constant; the bridge acts on the one `hello_ok` names.
-- `schema/cloud-config` carries the new descriptions of `retention.enabled`
-  (it also switches the robot's buffer, and switching it off drops what the
-  robot held) and `retention.max_buffer_values` (it needs `enabled`, and it
-  also holds what low-bandwidth mode's rate cap holds back). No shape changed.
+- `bridge-job-update` and `bridge-job-status`, in both directories:
+  `result_omitted` is a union on `reason` (`oneOf`). `too_large` keeps `bytes`
+  and `limit_bytes`; `not_kept` carries neither (fleetless/fleetless#1487).
+- `bridge-failsafe-watchdog`, in both directories: the descriptions of
+  `state`, `reason` and `lateness_ms` name the publishers the failsafe
+  process gets ready, within 20 s. No shape changed.
+- `schema/cloud-config`: zod 4.6 writes a union of plain types as one `type`
+  array where it wrote an `anyOf`, and some descriptions moved. The values
+  it accepts are the same.
+- `constants.json`: `LATEST_BRIDGE_VERSION` moves from 6.6.0 to 6.6.4.
+  `protocol.py` only reads the version into a constant; the bridge acts on
+  the one `hello_ok` names.
 
-Every other vendored file is byte-identical, `schema-outgoing/` included.
-Nothing else that changed from 19.0.0 to 19.3.0 touched a file the bridge
-vendors. 19.1.0's `introspection-response` change (fleetless/fleetless#1221)
-is a REST schema this directory does not carry. `bridge-failsafe-watchdog`, in both
-directories, is 19.3.0's too, vendored with the bridge that sends it
-(fleetless/fleetless#1124). Against its prerelease 19.1.0-next.3, only the
-descriptions of `reason` and `lateness_ms` moved.
+Every other vendored file is byte-identical. `bridge-state` is new in the
+package and not vendored: it is the robot's state as the cloud reports it to
+clients, not a frame on the robot's socket.
 
 `test/test_contracts_sync.py` compares these copies against a real
 `@fleetless/contracts` package when `FLEETLESS_CONTRACTS_DIR` names one — a
