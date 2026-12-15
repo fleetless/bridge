@@ -13,6 +13,7 @@ Client-level, against the fake cloud with a real `JobManager` (rclpy-free);
 the restart and `job_query` halves are in test_goal_end_across_restart.py."""
 
 import asyncio
+import dataclasses
 
 from fake_cloud import FakeCloud, sequence
 from helpers import make_client, run_until
@@ -20,6 +21,7 @@ from test_client_datapoints import FakeRos
 
 from fleetless_bridge import jobs as jobs_module
 from fleetless_bridge.jobs import JobManager, JobUpdate
+from fleetless_bridge.protocol import BRIDGE_FRAME_MAX_BYTES
 
 JOB = "00000000-0000-4000-8000-0000000014e8"
 SLUG = "count"
@@ -122,3 +124,44 @@ def test_an_end_whose_link_stays_alive_is_confirmed_and_not_sent_again(monkeypat
     assert box["retired_after_proof"] == [JOB]
     assert box["again"] is None
     assert fake_ros.jobs.sent_end_of(JOB) is None
+
+
+def test_an_end_the_writer_refuses_is_confirmed_at_once_and_not_sent_again():
+    """A frame over the limit (only an absurd `error.details` gets one past
+    `fit_job_update`) is refused by the writer. Holding it would send the
+    same refused frame on every session, so it is confirmed at once: the
+    mapping goes, and the next session sends nothing (review r-1487-d2)."""
+    fake_ros, retired = _ros_with_real_jobs()
+    refused = dataclasses.replace(_end(), details="x" * (BRIDGE_FRAME_MAX_BYTES + 1))
+    box = {}
+
+    async def first_connection(session):
+        await session.recv_hello()
+        await session.accept()
+        fake_ros.jobs.emit(asyncio.get_event_loop(), refused)
+        deadline = asyncio.get_event_loop().time() + 2.0
+        while not retired and asyncio.get_event_loop().time() < deadline:
+            await asyncio.sleep(0.02)
+        box["retired"] = list(retired)
+        box["held"] = fake_ros.jobs.sent_end_of(JOB)
+        await session.close(1000)
+
+    async def second_connection(session):
+        await session.recv_hello()
+        await session.accept()
+        try:
+            box["again"] = await asyncio.wait_for(session.recv_job_update(), timeout=0.5)
+        except asyncio.TimeoutError:
+            box["again"] = None
+        box["done"] = True
+        await session.drain()
+
+    async def scenario():
+        async with FakeCloud(sequence(first_connection, second_connection)) as cloud:
+            client = make_client(cloud, ros=fake_ros, idle_timeout=0.5)
+            await run_until(client, lambda: "done" in box)
+
+    asyncio.run(scenario())
+    assert box["retired"] == [JOB]
+    assert box["held"] is None
+    assert box["again"] is None

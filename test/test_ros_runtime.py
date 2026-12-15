@@ -4232,8 +4232,10 @@ def test_a_restarted_bridge_whose_result_service_never_matches_settles_at_the_di
     """A goal seen ended after a restart whose result service never
     matches: no request can go out, so `TERMINAL_RESULT_WAIT_S` never
     starts. The reconcile deadline (discovery grace plus debounce from the
-    config) ends the job `lost`/`job_lost`, saying the result service did
-    not answer, once; a later terminal status adds nothing. The test
+    config) ends the job with the status it saw, `succeeded` with
+    `result_omitted: not_kept` (fleetless/fleetless#1487, review r-1487-d2;
+    `lost`/`job_lost` only without one, test_goal_end_across_restart.py),
+    once; a later terminal status adds nothing. The test
     fleetless#1128 listed on Humble: every injected check runs on the executor."""
     cfg = _action_cfg("count", ros_name="/count_result_service_never_matches")
 
@@ -4274,15 +4276,12 @@ def test_a_restarted_bridge_whose_result_service_never_matches_settles_at_the_di
     at_wait, before_deadline, update, leftover, reconciling = asyncio.run(body())
     assert at_wait == "running"
     assert before_deadline == "running"
-    assert (update.state, update.error[0]) == ("lost", "job_lost")
-    assert update.error[1] == (
-        "the goal ended, but its action server's result service did not answer "
-        "within 33s of the bridge restarting"
-    )
+    assert update.state == "succeeded" and update.error is None
+    assert update.result_omitted == {"reason": "not_kept"}
     assert leftover is None
     assert "job-1" not in reconciling
     assert reattached_lines("job-1") == [
-        _ReattachedLine(slug="count", requests=0, answered=False, outcome="lost/job_lost"),
+        _ReattachedLine(slug="count", requests=0, answered=False, outcome="succeeded"),
     ]
 
 
@@ -4292,8 +4291,9 @@ def test_a_goal_that_ends_after_a_restart_before_its_result_service_matches_stil
     """Seen active after the restart, then ended, and its result service
     never matched: being active disarmed the reconcile deadline, and no
     request was out for `TERMINAL_RESULT_WAIT_S` to bound. The deadline
-    arms again from the goal's last active status, so the job still ends
-    `lost`/`job_lost`, once, instead of staying `running` for ever."""
+    arms again from the goal's last active status, so the job still ends,
+    once, with the status it saw (`not_kept`, fleetless/fleetless#1487),
+    instead of staying `running` for ever."""
     cfg = _action_cfg("count", ros_name="/count_ends_before_result_service_matches")
     bound = (
         ros_runtime.ACTION_SERVER_DISCOVERY_GRACE_S + ros_runtime.ACTION_SERVER_LIVENESS_DEBOUNCE_S
@@ -4336,11 +4336,11 @@ def test_a_goal_that_ends_after_a_restart_before_its_result_service_matches_stil
     assert disarmed is None
     assert rearmed_after == pytest.approx(bound)
     assert before == "running"
-    assert (update.state, update.error[0]) == ("lost", "job_lost")
-    assert update.error[1].endswith("within 33s of its last active status")
+    assert update.state == "succeeded" and update.error is None
+    assert update.result_omitted == {"reason": "not_kept"}
     assert leftover is None
     assert reattached_lines("job-1") == [
-        _ReattachedLine(slug="count", requests=0, answered=False, outcome="lost/job_lost"),
+        _ReattachedLine(slug="count", requests=0, answered=False, outcome="succeeded"),
     ]
 
 

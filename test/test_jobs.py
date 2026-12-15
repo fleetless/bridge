@@ -5,6 +5,7 @@ slug, and what `hello.active_jobs` says."""
 
 import asyncio
 
+from fleetless_bridge import jobs as jobs_module
 from fleetless_bridge.jobs import MAX_HELD_SENT_ENDS, SENT_END_PROOF_MARGIN_S, JobManager, JobUpdate
 
 
@@ -602,7 +603,17 @@ def test_a_refused_frame_is_confirmed_at_once_and_a_non_terminal_one_never_held(
     assert retired == ["job-2"]
 
 
-def test_past_the_cap_the_oldest_held_end_is_confirmed_unproved():
+def test_past_the_cap_the_oldest_held_end_is_confirmed_unproved(monkeypatch):
+    warnings = []
+
+    class _Log:
+        def warning(self, fmt, *args):
+            warnings.append(fmt % args)
+
+        def info(self, fmt, *args):
+            pass
+
+    monkeypatch.setattr(jobs_module, "log", _Log())
     jobs = JobManager()
     retired = []
     jobs.on_finished = retired.append
@@ -611,6 +622,8 @@ def test_past_the_cap_the_oldest_held_end_is_confirmed_unproved():
     assert retired == ["job-0"]
     assert jobs.sent_end_of("job-0") is None
     assert jobs.sent_end_of("job-{}".format(MAX_HELD_SENT_ENDS)) is not None
+    # Said, not silent (review r-1487-d2): one warning, naming the job.
+    assert len(warnings) == 1 and "'job-0'" in warnings[0]
 
 
 def test_hello_jobs_leave_external_jobs_out():
