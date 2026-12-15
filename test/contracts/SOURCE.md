@@ -115,11 +115,12 @@ tolerates rather than what this bridge's own serializer produces
 
 ## Which version these came from
 
-    Source: @fleetless/contracts@22.4.0-next.8
+    Source: @fleetless/contracts@22.4.0
             artifacts/schema/, artifacts/schema-outgoing/, artifacts/constants.json
 
-The prerelease of the contracts change of fleetless/fleetless#1487
+The release that carries the contracts change of fleetless/fleetless#1487
 (`result_omitted.reason: 'not_kept'`), vendored with the bridge that sends it.
+Every vendored file is byte-identical to its prerelease, 22.4.0-next.8.
 Diffed file by file against the copies the previous pin (19.3.0) carried.
 Changed:
 
