@@ -22,6 +22,7 @@ from fleetless_bridge.goal_state import (
 from fleetless_bridge.jobs import JobUpdate
 from fleetless_bridge.protocol import CancelOutcome, CancelResultEntry
 from fleetless_bridge.runtime_goals import (
+    _TERMINAL_STATUS_WORDS,
     GoalTracker,
     _answer_from_ros_future,
     _goal_id_msg,
@@ -718,6 +719,14 @@ class RuntimeJobs(RuntimePart):
             changed = True
         if changed:
             self._save_goal_mapping()
+
+    def _record_end_from_result(self, job_id: str, status: int) -> None:
+        """The end a goal's result carries, stored as its terminal status is:
+        rclcpp_action (nav2) sends the result before the status, and the
+        report of the result forgets the goal, so that status is skipped."""
+        word = _TERMINAL_STATUS_WORDS.get(status)
+        if word is not None:
+            self._record_terminal_observation(job_id, time.time(), word)
 
     def _save_goal_mapping(self) -> None:
         """Writes the persisted mapping, and never raises for a write that
