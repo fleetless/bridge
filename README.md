@@ -68,6 +68,11 @@ install time. A suite carries only its own distribution's package, so a
 mismatched pair answers `Unable to locate package` rather than installing the
 wrong thing.
 
+Bridge 6.7.0 and up can report a job with `result_omitted` `not_kept`. On
+hosted Fleetless the cloud and console know it before that bridge ships. An
+on-premises installation updates its cloud and console first: an older cloud
+drops the report and the job ends `lost`, and an older console misses the end.
+
 ## ▶️ Run
 
 Create the robot in the [Fleetless Console](https://console.fleetless.dev),
