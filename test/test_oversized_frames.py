@@ -596,6 +596,12 @@ def test_the_job_source_logs_an_omitted_result_once_per_job(recording_log):
         def mark_delivered(self, update):
             self.delivered.append(update)
 
+        def hold_sent_end(self, update, now):
+            pass
+
+        def give_up_end(self, update):
+            pass
+
     class Update:
         job_id, slug, state, timestamp_ms, origin, goal_id = (
             JOB,
@@ -808,6 +814,12 @@ def test_the_guard_never_fires_for_the_three_shaped_frames(recording_log):
             self.updates = FakeUpdates()
 
         def mark_delivered(self, update):
+            pass
+
+        def hold_sent_end(self, update, now):
+            pass
+
+        def give_up_end(self, update):
             pass
 
     class Update:

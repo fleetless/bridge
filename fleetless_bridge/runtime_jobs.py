@@ -660,11 +660,11 @@ class RuntimeJobs(RuntimePart):
 
         The persisted mapping entry is **not** dropped here: it is kept
         until the job is terminal *and reported*. Its terminal update is
-        only queued at this point; a process that dies before
-        `mark_delivered` would otherwise take the outcome with it, and the
-        next process — finding no entry — could no longer name the job at
-        all, so the cloud would settle it `lost`. `_on_job_delivered`
-        drops the entry once delivery is confirmed."""
+        only queued at this point; a process that dies before its delivery
+        is confirmed would otherwise take the outcome with it, and the next
+        process — finding no entry — could no longer name the job at all,
+        so the cloud would settle it `lost`. `_on_job_delivered` drops the
+        entry once delivery is confirmed."""
         goal_id = self._job_goal_ids.pop(job_id, None)
         if goal_id is None:
             return
@@ -674,7 +674,9 @@ class RuntimeJobs(RuntimePart):
 
     def _on_job_delivered(self, job_id: str) -> None:
         """`JobManager.on_finished`: `job_id`'s terminal update reached the
-        cloud. Called on the asyncio thread (`mark_delivered`), while the
+        cloud, as far as the bridge can tell: sent, and a frame arrived late
+        enough after it to prove its link (`JobManager.confirm_sent_ends`,
+        fleetless/fleetless#1487). Called on the asyncio thread, while the
         mapping is executor-thread state, so the removal is handed to the
         executor rather than done here. Nothing to hand over once the
         runtime is stopped: the entry then simply stays for the next

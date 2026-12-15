@@ -5,7 +5,7 @@ slug, and what `hello.active_jobs` says."""
 
 import asyncio
 
-from fleetless_bridge.jobs import JobManager, JobUpdate
+from fleetless_bridge.jobs import MAX_HELD_SENT_ENDS, SENT_END_PROOF_MARGIN_S, JobManager, JobUpdate
 
 
 def test_a_started_job_is_the_running_job_for_its_slug():
@@ -515,17 +515,102 @@ def test_one_of_several_jobs_on_a_slug_ending_does_not_free_the_slug():
     assert jobs.job_ids_on("count") == []
 
 
-def test_on_finished_is_called_once_a_job_is_retired():
+def test_on_finished_is_called_once_a_jobs_end_is_confirmed_not_when_it_is_sent():
+    """fleetless/fleetless#1487: a send into a silently dead link succeeds,
+    so `mark_delivered` retires the job (the slug is free) but keeps what a
+    restart needs; only the confirmation lets `on_finished` drop it."""
     jobs = JobManager()
     retired = []
     jobs.on_finished = retired.append
     jobs.start("job-1", "drive_to", "action")
-    jobs.mark_delivered(JobUpdate(job_id="job-1", slug="drive_to", state="running", timestamp_ms=1))
+    running = JobUpdate(job_id="job-1", slug="drive_to", state="running", timestamp_ms=1)
+    jobs.mark_delivered(running)
+    end = JobUpdate(job_id="job-1", slug="drive_to", state="succeeded", timestamp_ms=2)
+    jobs.mark_delivered(end)
+    jobs.hold_sent_end(end, now=100.0)
     assert retired == []
-    jobs.mark_delivered(
-        JobUpdate(job_id="job-1", slug="drive_to", state="succeeded", timestamp_ms=2)
-    )
+    assert jobs.running_job_id("drive_to") is None
+    jobs.confirm_delivered("job-1")
     assert retired == ["job-1"]
+
+
+def _sent(jobs, job_id, slug, now, state="succeeded"):
+    update = JobUpdate(job_id=job_id, slug=slug, state=state, timestamp_ms=int(now * 1000))
+    jobs.start(job_id, slug, "action")
+    jobs.mark_delivered(update)
+    jobs.hold_sent_end(update, now=now)
+    return update
+
+
+def test_a_held_end_is_confirmed_by_a_frame_past_the_idle_timeout_and_the_margin():
+    jobs = JobManager()
+    retired = []
+    jobs.on_finished = retired.append
+    _sent(jobs, "job-1", "a", now=100.0)
+    later = 100.0 + 30.0 + SENT_END_PROOF_MARGIN_S
+    assert jobs.confirm_sent_ends(later - 0.01, idle_timeout_s=30.0) == []
+    assert retired == []
+    assert jobs.confirm_sent_ends(later, idle_timeout_s=30.0) == ["job-1"]
+    assert retired == ["job-1"]
+    assert jobs.sent_end_of("job-1") is None
+
+
+def test_unproved_ends_go_back_to_the_front_in_send_order_once():
+    jobs = JobManager()
+    first = _sent(jobs, "job-1", "a", now=100.0)
+    second = _sent(jobs, "job-2", "b", now=101.0)
+    queued = JobUpdate(job_id="job-3", slug="c", state="running", timestamp_ms=1)
+    jobs.updates.requeue_front(queued)
+    assert jobs.requeue_sent_ends() == 2
+    # Already back in the queue: a second session end puts nothing back twice.
+    assert jobs.requeue_sent_ends() == 0
+    assert [jobs.updates.try_get() for _ in range(3)] == [first, second, queued]
+    # Still held, so a job_query is answered from it, until it is sent and proved.
+    assert jobs.sent_end_of("job-1") is first
+
+
+def test_a_requeued_end_is_not_confirmed_until_it_is_sent_again():
+    jobs = JobManager()
+    end = _sent(jobs, "job-1", "a", now=100.0)
+    jobs.requeue_sent_ends()
+    assert jobs.confirm_sent_ends(1000.0, idle_timeout_s=30.0) == []
+    jobs.hold_sent_end(end, now=1000.0)
+    proved = 1000.0 + 30.0 + SENT_END_PROOF_MARGIN_S
+    assert jobs.confirm_sent_ends(proved, idle_timeout_s=30.0) == ["job-1"]
+
+
+def test_the_slug_takes_a_new_job_right_after_its_end_is_sent():
+    """Holding a sent end must not hold the slug: a new invoke on it right
+    after the send is accepted, not refused busy for the proof window."""
+    jobs = JobManager()
+    _sent(jobs, "job-1", "count", now=100.0)
+    assert jobs.running_job_id("count") is None
+    assert jobs.active_jobs() == []
+    jobs.start("job-2", "count", "action")
+    assert jobs.running_job_id("count") == "job-2"
+
+
+def test_a_refused_frame_is_confirmed_at_once_and_a_non_terminal_one_never_held():
+    jobs = JobManager()
+    retired = []
+    jobs.on_finished = retired.append
+    running = JobUpdate(job_id="job-1", slug="a", state="running", timestamp_ms=1)
+    jobs.hold_sent_end(running, now=1.0)
+    assert jobs.sent_end_of("job-1") is None
+    jobs.give_up_end(JobUpdate(job_id="job-2", slug="b", state="failed", timestamp_ms=1))
+    jobs.give_up_end(None)
+    assert retired == ["job-2"]
+
+
+def test_past_the_cap_the_oldest_held_end_is_confirmed_unproved():
+    jobs = JobManager()
+    retired = []
+    jobs.on_finished = retired.append
+    for i in range(MAX_HELD_SENT_ENDS + 1):
+        _sent(jobs, "job-{}".format(i), "s{}".format(i), now=float(i))
+    assert retired == ["job-0"]
+    assert jobs.sent_end_of("job-0") is None
+    assert jobs.sent_end_of("job-{}".format(MAX_HELD_SENT_ENDS)) is not None
 
 
 def test_hello_jobs_leave_external_jobs_out():

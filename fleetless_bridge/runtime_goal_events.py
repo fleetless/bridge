@@ -88,7 +88,23 @@ class RuntimeGoalEvents(RuntimePart):
         for job_id in job_ids:
             state = self.jobs.state_of(job_id)
             if state is None:
-                unknown_job_ids.append(job_id)
+                # Sent, but its link not proved yet (fleetless/fleetless#1487):
+                # the cloud asking is the sign it may not have arrived.
+                held = self.jobs.sent_end_of(job_id)
+                if held is None:
+                    unknown_job_ids.append(job_id)
+                    continue
+                entries.append(
+                    JobStatusEntry(
+                        job_id=job_id,
+                        state=held.state,
+                        feedback=None if self._lb_active else held.feedback,
+                        progress=held.progress,
+                        result=held.result,
+                        error=held.error,
+                        result_omitted=held.result_omitted,
+                    )
+                )
                 continue
             feedback_json: Any = None
             progress: Optional[float] = None
