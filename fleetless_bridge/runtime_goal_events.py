@@ -6,7 +6,6 @@ query that answers from the same tables."""
 from __future__ import annotations
 
 import logging
-import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from action_msgs.msg import GoalStatus
@@ -14,7 +13,7 @@ from action_msgs.msg import GoalStatus
 from fleetless_bridge import sampling
 from fleetless_bridge.protocol import JobStatusEntry
 from fleetless_bridge.runtime_assets import _CONTRACTS_CONSTANTS
-from fleetless_bridge.runtime_goals import _TERMINAL_STATUS_WORDS, _goal_id_str
+from fleetless_bridge.runtime_goals import _goal_id_str
 from fleetless_bridge.runtime_jobs import external_job_id
 from fleetless_bridge.runtime_part import Forwarded, RuntimePart
 
@@ -59,7 +58,7 @@ class RuntimeGoalEvents(RuntimePart):
     _job_goal_ids = Forwarded("_runtime._job_part")
     _lb_active = Forwarded("_runtime")
     _pending_cancels = Forwarded("_runtime._job_part")
-    _record_terminal_observation = Forwarded("_runtime._job_part")
+    _record_end_from_result = Forwarded("_runtime._job_part")
     _robot_id = Forwarded("_runtime")
     _server_lost_job_ids = Forwarded("_runtime._goal_watch_part")
     _settle_pending_cancel_answers = Forwarded("_runtime._job_part")
@@ -323,12 +322,7 @@ class RuntimeGoalEvents(RuntimePart):
             self._emit_job(job_id, slug, "failed", error=("result_failed", str(exc)))
             return
 
-        # rclcpp_action (nav2) sends the result before the terminal status,
-        # and the report below forgets the goal: the end is stored here too.
-        if response.status in _TERMINAL_STATUS_WORDS:
-            self._record_terminal_observation(
-                job_id, time.time(), _TERMINAL_STATUS_WORDS[response.status]
-            )
+        self._record_end_from_result(job_id, response.status)
         result_json = sampling.message_to_json(response.result)
         if response.status == GoalStatus.STATUS_SUCCEEDED:
             self._emit_job(job_id, slug, "succeeded", result=result_json)

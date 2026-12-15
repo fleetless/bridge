@@ -22,7 +22,7 @@ import rclpy
 from action_msgs.msg import GoalStatus
 from conftest import wait_until
 from example_interfaces.action import Fibonacci
-from helpers import by_slug, drain_until_terminal
+from helpers import by_slug, drain_until, drain_until_terminal
 from rclpy.action import ActionServer, GoalResponse
 from rclpy.executors import MultiThreadedExecutor
 
@@ -316,7 +316,23 @@ def _hold_terminal_status_snapshots(monkeypatch):
 _ENDED = (GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_CANCELED)
 
 
-@pytest.mark.parametrize("order", ["status_before_result", "result_before_status"])
+async def _learn_the_abort(rt, state_dir, release):
+    """Drains `rt` until the job fails, then checks the end is stored. With
+    the snapshots held back (`release`), it is stored before any terminal
+    status reached the tracker, from the result alone; the late snapshots
+    then change nothing."""
+    run = await drain_until_terminal(rt, timeout=15.0)
+    assert (run[-1].state, run[-1].error[0]) == ("failed", "action_failed")
+    if release is not None:
+        assert load_terminal_statuses(mapping_path(state_dir)) == {"job-1": "aborted"}
+        _on_executor(rt, release)
+    wait_until(lambda: load_terminal_statuses(mapping_path(state_dir)) == {"job-1": "aborted"})
+
+
+@pytest.mark.parametrize(
+    "order",
+    ["status_before_result", "result_before_status", "reattached_result_before_status"],
+)
 def test_an_abort_unreported_before_a_restart_is_reported_after_it(request, monkeypatch, order):
     """The robot aborts the goal while the cloud is unreachable; the bridge
     restarts before the end is delivered, and the action server it finds no
@@ -327,14 +343,19 @@ def test_an_abort_unreported_before_a_restart_is_reported_after_it(request, monk
     (rclpy servers) and the result first (rclcpp_action servers, nav2). With
     the result first, the report forgets the goal before its status
     arrives, so the end must be stored from the result: without that, this
-    case ends `lost` every time. Keep both orders."""
+    case ends `lost` every time. The result reaches the bridge on two paths,
+    for a goal it sent (`_on_action_result`) and for one it re-attached
+    after an earlier restart (`_settle_reconciled_goal`); the third case is
+    the second path. Keep all three."""
     release = (
-        _hold_terminal_status_snapshots(monkeypatch) if order == "result_before_status" else None
+        _hold_terminal_status_snapshots(monkeypatch) if order != "status_before_result" else None
     )
+    reattached = order.startswith("reattached")
 
     async def body():
         state_dir = pathlib.Path(tempfile.mkdtemp())
-        stop_server = _start_aborting_server("/count")
+        # Re-attached: the goal outlives the first runtime.
+        stop_server = _start_aborting_server("/count", step_delay=3.0 if reattached else 0.3)
         request.addfinalizer(stop_server)
         rt1 = RosRuntime(
             node_name="test_unreported_abort_before_{}_{}".format(order, id(object())),
@@ -346,18 +367,24 @@ def test_an_abort_unreported_before_a_restart_is_reported_after_it(request, monk
             await rt1.apply_actions(by_slug([_action_cfg("count")]))
             wait_until(lambda: inside(rt1)._actions["count"].client.server_is_ready())
             await rt1.invoke("job-1", "count", {"order": 3}, patience_ms=15000)
-            first_run = await drain_until_terminal(rt1, timeout=10.0)
-            assert (first_run[-1].state, first_run[-1].error[0]) == ("failed", "action_failed")
-            if release is not None:
-                # The end is stored before any terminal status reached the
-                # tracker; the late snapshots then change nothing.
-                assert load_terminal_statuses(mapping_path(state_dir)) == {"job-1": "aborted"}
-                _on_executor(rt1, release)
-            wait_until(
-                lambda: load_terminal_statuses(mapping_path(state_dir)) == {"job-1": "aborted"}
-            )
+            if reattached:
+                await drain_until(rt1, lambda u: u[-1].state == "running", timeout=10.0)
+            else:
+                await _learn_the_abort(rt1, state_dir, release)
         finally:
             rt1.stop()  # never delivered: the cloud was unreachable
+        if reattached:
+            rt_mid = RosRuntime(
+                node_name="test_unreported_abort_reattached_{}".format(id(object())),
+                goal_state_dir=state_dir,
+            )
+            try:
+                rt_mid.start(asyncio.get_event_loop())
+                rt_mid.set_connected(False)
+                await rt_mid.apply_actions(by_slug([_action_cfg("count")]))
+                await _learn_the_abort(rt_mid, state_dir, release)
+            finally:
+                rt_mid.stop()  # restarted again before the end was delivered
         stop_server()
 
         # A fresh server on the same name: it never heard of the goal.

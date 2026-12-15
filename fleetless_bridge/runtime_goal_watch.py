@@ -93,6 +93,7 @@ class RuntimeGoalWatch(RuntimePart):
     _settle_terminal_result_unavailable = Forwarded("_runtime._goal_event_part")
     _stopped = Forwarded("_runtime")
     _terminal_observations = Forwarded("_runtime._job_part")
+    _record_end_from_result = Forwarded("_runtime._job_part")
     _terminal_statuses = Forwarded("_runtime._job_part")
     _timed_out_job_ids = Forwarded("_runtime._job_part")
     jobs = Forwarded("_runtime")
@@ -401,6 +402,7 @@ class RuntimeGoalWatch(RuntimePart):
                 job_id, slug, "the action server no longer recognises this goal"
             )
             return
+        self._record_end_from_result(job_id, response.status)
         result_json = sampling.message_to_json(response.result)
         if response.status == GoalStatus.STATUS_SUCCEEDED:
             self._emit_job(job_id, slug, "succeeded", result=result_json)
