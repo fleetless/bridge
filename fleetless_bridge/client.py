@@ -1210,21 +1210,14 @@ class _JobSource:
     """Tier 1: `ros.jobs.updates` as job_update frames — what `_pump_jobs`
     used to do, split into the writer's three callbacks.
 
-    This queue never drops a job's outcome (jobs.py), so the whole backlog
-    delivers on reconnect, not just the latest state. A send that fails
-    because the connection just dropped puts its update back at the front
-    rather than discarding it: `try_next` already removed it, and without
-    this, the very disconnect that drop-nothing promise exists to survive
-    would be exactly when an update goes missing.
+    The queue never drops an outcome (jobs.py), so the backlog delivers on
+    reconnect; a send that fails puts its update back at the front.
 
-    `mark_delivered` runs only from `on_sent`, i.e. only after `ws.send()`
-    actually succeeded — a terminal update that merely got queued must not
-    yet retire its job from `active_jobs` (see jobs.py). A job that
-    finishes while disconnected, with its terminal update still queued at
-    the next hello, must keep being named as active until that update
-    genuinely reaches the cloud, or the cloud marks it `lost`
-    moments before the truthful outcome arrives for a job it has already
-    given up on.
+    `mark_delivered` runs only from `on_sent`, after `ws.send()` succeeded:
+    a job that ends offline stays in `active_jobs` until then, or the cloud
+    settles it `lost` first. A send into a link that died silently succeeds
+    too, so a terminal update is also held (`hold_sent_end`) until a later
+    frame proves the link, and sent again next session if none does.
 
     `_inflight` holds the `JobUpdate` the wire frame was built from,
     because the writer hands `on_sent`/`on_send_failure` the *payload*, not
@@ -1263,12 +1256,15 @@ class _JobSource:
         update, self._inflight = self._inflight, None
         if update is not None:
             self._ros.jobs.mark_delivered(update)
+            self._ros.jobs.hold_sent_end(update, time.monotonic())
 
     def on_dropped(self, payload) -> None:
         # The writer refused the frame (only an absurd `error.details` gets it
-        # past `fit_job_update`). Retired like a sent one: put back, the same
+        # past `fit_job_update`). Retired for good: put back or held, the same
         # frame would come again for ever.
+        update = self._inflight
         self.on_sent(payload)
+        self._ros.jobs.give_up_end(update)
 
     def on_send_failure(self, payload) -> None:
         update, self._inflight = self._inflight, None
@@ -1773,6 +1769,8 @@ class BridgeClient:
             return await self._converse(ws)
         finally:
             await self._close(ws)
+            if self._ros is not None:  # unproved ends go out again first next time
+                self._ros.jobs.requeue_sent_ends()
 
     # --- live settings -----------------------------------------------------
 
@@ -2301,6 +2299,8 @@ class BridgeClient:
 
         if frame is _STOPPED:
             return StopReason.SHUTDOWN
+        if frame is not _TIMED_OUT and self._ros is not None:  # any frame proves held ends' link
+            self._ros.jobs.confirm_sent_ends(time.monotonic(), self._idle_timeout)
         if frame is _TIMED_OUT:
             if session.greeted:
                 log.warning(

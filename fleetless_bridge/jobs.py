@@ -23,6 +23,7 @@ running" means.
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 from collections import deque
 from dataclasses import dataclass
@@ -32,7 +33,19 @@ from typing import Any, Callable, Deque, Dict, List, Optional, Tuple, Union
 # running job" for its slug (see `_by_slug`); it keeps being named in
 # `active_jobs()`, with this state, until its delivery is confirmed (see
 # `finish`).
+log = logging.getLogger(__name__)
+
 _TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled", "lost"})
+
+#: How many sent, unproved terminal updates `JobManager` holds at once
+#: (`hold_sent_end`). A held end costs its result, at most 1.5 MiB as JSON;
+#: a link proves itself within `IDLE_TIMEOUT_S`, so more than a few at a
+#: time means a burst of ends, and the oldest is confirmed unproved.
+MAX_HELD_SENT_ENDS = 32
+
+#: What a frame must arrive later than, beyond the idle timeout, to prove a
+#: held end's link (`confirm_sent_ends`): a round trip, with room.
+SENT_END_PROOF_MARGIN_S = 5.0
 
 
 @dataclass(frozen=True)
@@ -277,14 +290,24 @@ class JobManager:
         # server may run goals concurrently, and one ending must not make
         # the slug look free while another still runs.
         self._by_slug: Dict[str, Dict[str, None]] = {}
-        # Called with the job id, outside the lock, once `finish` retired a
-        # job — i.e. once its terminal update was *delivered*. Runs on
-        # whichever thread called `mark_delivered` (client.py's asyncio
-        # thread); a settable attribute, like `JobUpdateQueue.on_put`, so
-        # nothing here knows who listens. `RosRuntime` uses it to drop the
-        # job's persisted goal mapping only now (goal_state.py: "removed
-        # once the job is terminal *and reported*").
+        # Called with the job id, outside the lock, once a job's terminal
+        # update is *confirmed* (`confirm_delivered`): sent, and the link it
+        # went out on proved alive afterwards. Runs on whichever thread
+        # confirms it (client.py's asyncio thread); a settable attribute,
+        # like `JobUpdateQueue.on_put`, so nothing here knows who listens.
+        # `RosRuntime` uses it to drop the job's persisted goal mapping only
+        # now (goal_state.py: "removed once the job is terminal *and
+        # reported*").
         self.on_finished: Optional[Callable[[str], None]] = None
+        # job_id -> (when it was sent, or None while requeued; the update):
+        # terminal updates `ws.send()` accepted whose arrival is not proved
+        # yet (fleetless/fleetless#1487). A send into a link that died
+        # silently succeeds all the same, into the kernel's buffer; the
+        # bridge notices only after `IDLE_TIMEOUT_S` without a frame.
+        # Held until a frame arrives far enough after the send
+        # (`confirm_sent_ends`), else requeued for the next session
+        # (`requeue_sent_ends`). Insertion order is send order.
+        self._sent_ends: Dict[str, Tuple[Optional[float], JobUpdate]] = {}
 
     def start(self, job_id: str, slug: str, kind: str) -> None:
         """Record a new job as running. Idempotent for the same `job_id` —
@@ -403,8 +426,6 @@ class JobManager:
                 held.pop(job_id, None)
                 if not held:
                     del self._by_slug[record.slug]
-        if self.on_finished is not None:
-            self.on_finished(job_id)
 
     def active_jobs(self) -> List[Tuple[str, str, str]]:
         """Every job this manager still holds, as `(job_id, slug, state)` —
@@ -481,3 +502,80 @@ class JobManager:
         there was to record."""
         if update.state in _TERMINAL_STATES:
             self.finish(update.job_id, update.state)
+
+    def confirm_delivered(self, job_id: str) -> None:
+        """`job_id`'s terminal update is known to have reached the cloud, or
+        will never be sent again (a frame the writer refused): the job is
+        done with for good, and `on_finished` may drop what was kept for a
+        restart."""
+        with self._lock:
+            self._sent_ends.pop(job_id, None)
+        if self.on_finished is not None:
+            self.on_finished(job_id)
+
+    def give_up_end(self, update: Optional[JobUpdate]) -> None:
+        """The writer refused `update`'s frame, so it will never be sent: a
+        terminal one is confirmed at once, as if it had arrived, because
+        holding it would send the same refused frame for ever."""
+        if update is not None and update.state in _TERMINAL_STATES:
+            self.confirm_delivered(update.job_id)
+
+    def hold_sent_end(self, update: JobUpdate, now: float) -> None:
+        """A terminal `update` was just sent (`ws.send()` succeeded). It is
+        held until `confirm_sent_ends` proves its link was alive, or
+        `requeue_sent_ends` puts it back. Past `MAX_HELD_SENT_ENDS`, the
+        oldest is confirmed unproved, which is what every end was before
+        fleetless/fleetless#1487. A non-terminal update is not held."""
+        if update.state not in _TERMINAL_STATES:
+            return
+        overflow: List[str] = []
+        with self._lock:
+            self._sent_ends.pop(update.job_id, None)
+            self._sent_ends[update.job_id] = (now, update)
+            while len(self._sent_ends) > MAX_HELD_SENT_ENDS:
+                overflow.append(next(iter(self._sent_ends)))
+                del self._sent_ends[overflow[-1]]
+        for job_id in overflow:
+            self.confirm_delivered(job_id)
+
+    def confirm_sent_ends(self, now: float, idle_timeout_s: float) -> List[str]:
+        """A frame just arrived. Every held end sent at least `idle_timeout_s`
+        plus `SENT_END_PROOF_MARGIN_S` before `now` is confirmed: had its
+        link been dead when it went out, no frame could arrive this late,
+        because the bridge gives up on a link silent for `idle_timeout_s`
+        (client.py's `IDLE_TIMEOUT_S`); the margin is the round trip.
+        Returns the confirmed ids."""
+        after_s = idle_timeout_s + SENT_END_PROOF_MARGIN_S
+        with self._lock:
+            due = [
+                job_id
+                for job_id, (sent_at, _update) in self._sent_ends.items()
+                if sent_at is not None and now - sent_at >= after_s
+            ]
+        for job_id in due:
+            self.confirm_delivered(job_id)
+        return due
+
+    def requeue_sent_ends(self) -> int:
+        """The session ended before its held ends were proved: each goes
+        back to the front of `updates`, in send order, for the next session
+        to send again. The cloud takes an identical repeat as a no-op.
+        Returns how many went back."""
+        with self._lock:
+            back = [update for sent_at, update in self._sent_ends.values() if sent_at is not None]
+            for update in back:
+                self._sent_ends[update.job_id] = (None, update)
+        for update in reversed(back):
+            self.updates.requeue_front(update)
+        if back:
+            log.info(
+                "%d job end(s) sent shortly before the connection ended go out again", len(back)
+            )
+        return len(back)
+
+    def sent_end_of(self, job_id: str) -> Optional[JobUpdate]:
+        """The held end of `job_id`, sent or requeued, not yet confirmed:
+        what a `job_query` about it is answered from."""
+        with self._lock:
+            held = self._sent_ends.get(job_id)
+            return held[1] if held is not None else None

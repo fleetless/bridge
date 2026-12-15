@@ -316,7 +316,7 @@ def _hold_terminal_status_snapshots(monkeypatch):
 _ENDED = (GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_CANCELED)
 
 
-async def _learn_the_abort(rt, state_dir, release):
+async def _learn_the_abort(rt, state_dir, release, send_into_a_dead_link=False):
     """Drains `rt` until the job fails, then checks the end is stored. With
     the snapshots held back (`release`), it is stored before any terminal
     status reached the tracker, from the result alone; the late snapshots
@@ -327,11 +327,28 @@ async def _learn_the_abort(rt, state_dir, release):
         assert load_terminal_statuses(mapping_path(state_dir)) == {"job-1": "aborted"}
         _on_executor(rt, release)
     wait_until(lambda: load_terminal_statuses(mapping_path(state_dir)) == {"job-1": "aborted"})
+    if send_into_a_dead_link:
+        _send_into_a_dead_link(rt, run[-1])
+        await asyncio.sleep(0.3)
+        assert load_terminal_statuses(mapping_path(state_dir)) == {"job-1": "aborted"}
+    return run
+
+
+def _send_into_a_dead_link(rt, end):
+    """What client.py does when `ws.send()` accepts the end into a link that
+    died silently: the job is retired and the end held, never proved."""
+    rt.jobs.mark_delivered(end)
+    rt.jobs.hold_sent_end(end, now=time.monotonic())
 
 
 @pytest.mark.parametrize(
     "order",
-    ["status_before_result", "result_before_status", "reattached_result_before_status"],
+    [
+        "status_before_result",
+        "result_before_status",
+        "reattached_result_before_status",
+        "sent_into_a_dead_link",
+    ],
 )
 def test_an_abort_unreported_before_a_restart_is_reported_after_it(request, monkeypatch, order):
     """The robot aborts the goal while the cloud is unreachable; the bridge
@@ -346,9 +363,11 @@ def test_an_abort_unreported_before_a_restart_is_reported_after_it(request, monk
     case ends `lost` every time. The result reaches the bridge on two paths,
     for a goal it sent (`_on_action_result`) and for one it re-attached
     after an earlier restart (`_settle_reconciled_goal`); the third case is
-    the second path. Keep all three."""
+    the second path. The fourth: the end was sent, but into a link that had
+    died silently, and the bridge restarted before a frame proved it
+    (fleetless/fleetless#1487). Keep all four."""
     release = (
-        _hold_terminal_status_snapshots(monkeypatch) if order != "status_before_result" else None
+        _hold_terminal_status_snapshots(monkeypatch) if "result_before_status" in order else None
     )
     reattached = order.startswith("reattached")
 
@@ -370,7 +389,7 @@ def test_an_abort_unreported_before_a_restart_is_reported_after_it(request, monk
             if reattached:
                 await drain_until(rt1, lambda u: u[-1].state == "running", timeout=10.0)
             else:
-                await _learn_the_abort(rt1, state_dir, release)
+                await _learn_the_abort(rt1, state_dir, release, order == "sent_into_a_dead_link")
         finally:
             rt1.stop()  # never delivered: the cloud was unreachable
         if reattached:
@@ -410,3 +429,36 @@ def test_an_abort_unreported_before_a_restart_is_reported_after_it(request, monk
     assert (last.state, last.error[0]) == ("failed", "action_failed")
     assert last.result is None
     assert last.result_omitted == NOT_KEPT
+
+
+def test_a_job_query_about_a_sent_unproved_end_is_answered_from_it(request):
+    """The cloud asks about a job whose end went into a link that died
+    silently: the bridge has retired the job, but answers from the held end
+    instead of calling the job unknown, which the cloud settles `lost`
+    (fleetless/fleetless#1487)."""
+
+    async def body():
+        state_dir = pathlib.Path(tempfile.mkdtemp())
+        stop_server = _start_aborting_server("/count", step_delay=0.3)
+        request.addfinalizer(stop_server)
+        rt = RosRuntime(
+            node_name="test_query_sent_end_{}".format(id(object())),
+            goal_state_dir=state_dir,
+        )
+        try:
+            rt.start(asyncio.get_event_loop())
+            rt.set_connected(False)
+            await rt.apply_actions(by_slug([_action_cfg("count")]))
+            wait_until(lambda: inside(rt)._actions["count"].client.server_is_ready())
+            await rt.invoke("job-1", "count", {"order": 3}, patience_ms=15000)
+            await _learn_the_abort(rt, state_dir, None, send_into_a_dead_link=True)
+            return await rt.job_query(["job-1", "job-never"])
+        finally:
+            rt.stop()
+            stop_server()
+
+    entries, unknown = asyncio.run(body())
+    assert unknown == ["job-never"]
+    assert [(e.job_id, e.state, e.error[0]) for e in entries] == [
+        ("job-1", "failed", "action_failed")
+    ]

@@ -4534,6 +4534,7 @@ def test_a_persisted_job_whose_slug_the_config_no_longer_has_is_lost_config_chan
                 await rt2.apply_actions(by_slug([_action_cfg("other")]))
                 updates = await drain_until_terminal(rt2, timeout=5.0)
                 rt2.jobs.mark_delivered(updates[-1])
+                rt2.jobs.confirm_delivered("job-1")
                 path = inside(rt2)._goal_mapping_path
                 wait_until(lambda: "job-1" not in load_mapping(path), timeout=3.0)
                 slug_free = rt2.jobs.running_job_id("count") is None
@@ -4652,10 +4653,8 @@ def test_a_bridge_restart_fetches_the_result_of_a_goal_that_ended_while_down(
 def test_the_persisted_entry_outlives_the_terminal_update_until_it_is_delivered():
     """The mapping entry is removed when the job is terminal *and
     reported*, not when its terminal update is merely queued: a bridge
-    that restarts in between must still know the job, or the outcome it
-    already had in hand is lost with the process and the cloud settles
-    the job `lost`. Only delivery (`jobs.mark_delivered`, on the asyncio
-    thread) retires the entry."""
+    that restarts in between must still know the job, or the cloud settles
+    it `lost`. Only a confirmed delivery retires it (fleetless/fleetless#1487)."""
 
     async def body(rt):
         stop_server = _start_fibonacci_server(steps=2, step_delay=0.02)
@@ -4667,6 +4666,7 @@ def test_the_persisted_entry_outlives_the_terminal_update_until_it_is_delivered(
             path = inside(rt)._goal_mapping_path
             before_delivery = load_mapping(path)
             rt.jobs.mark_delivered(updates[-1])
+            rt.jobs.confirm_delivered("job-1")
             wait_until(lambda: "job-1" not in load_mapping(path), timeout=3.0)
             return updates[-1].state, before_delivery
         finally:
