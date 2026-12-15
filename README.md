@@ -71,11 +71,11 @@ wrong thing.
 Bridge 6.7.0 and up can report a job with `result_omitted` `not_kept`, and
 after a restart may report an end the cloud already has once more. It needs
 the first cloud release that contains fleetless/cloud#450. Cloud v0.129.0 does
-not: there that second report can replace a result the cloud already kept,
-and an older cloud drops `not_kept` and ends the job `lost`. On hosted
-Fleetless that cloud and the console ship before this bridge. An on-premises
-installation updates its cloud and console first; an older console misses
-the end.
+not: there that second report can replace an end or a result the cloud
+already kept, and an older cloud drops `not_kept` and ends the job `lost`. On
+hosted Fleetless that cloud and the console ship before this bridge. An
+on-premises installation updates its cloud and console first; an older
+console misses the end.
 
 ## ▶️ Run
 
