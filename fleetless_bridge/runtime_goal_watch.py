@@ -237,7 +237,7 @@ class RuntimeGoalWatch(RuntimePart):
                 if seen_terminal is not None and seen_terminal > since:
                     since = seen_terminal
                 if now - since >= TERMINAL_RESULT_WAIT_S:
-                    self._settle_terminal_result_unavailable(job_id, goal.slug)
+                    self._settle_unanswered_end(job_id, goal.slug)
                     continue
             elif goal.deadline is None:
                 # Active until now, and nothing else bounds it any more.
@@ -262,11 +262,7 @@ class RuntimeGoalWatch(RuntimePart):
         since = (
             "the bridge restarting" if goal.deadline_from == "restart" else "its last active status"
         )
-        if ended and job_id in self._terminal_statuses:
-            # The end this bridge stored beats `lost`: the cloud may already
-            # hold it (fleetless/fleetless#1487, review r-1487-d2).
-            self._settle_from_stored_status(job_id, goal.slug, "")
-            self._end_reconciling(job_id)
+        if ended and self._settle_stored_end(job_id, goal.slug):
             return
         if ended:
             error = (
@@ -283,6 +279,25 @@ class RuntimeGoalWatch(RuntimePart):
             )
         self._emit_job(job_id, goal.slug, "lost", error=error)
         self._end_reconciling(job_id)
+
+    def _settle_unanswered_end(self, job_id: str, slug: str) -> None:
+        """The result wait ran out for a re-attached goal that ended: its
+        stored end (`_settle_stored_end`), else `lost`/`job_lost`."""
+        if not self._settle_stored_end(job_id, slug):
+            self._settle_terminal_result_unavailable(job_id, slug)
+
+    def _settle_stored_end(self, job_id: str, slug: str) -> bool:
+        """A re-attached goal that ended gets no result in time: at the
+        deadline (its result service never matched) or at the result wait
+        (it matched, and never answered). The end this bridge stored beats
+        `lost`, which could replace an end the cloud already holds
+        (fleetless/fleetless#1487, review r-1487-d2). False, and nothing
+        settled, when none is stored."""
+        if job_id not in self._terminal_statuses:
+            return False
+        self._settle_from_stored_status(job_id, slug, "")
+        self._end_reconciling(job_id)
+        return True
 
     def _request_reconciled_result(
         self, job_id: str, goal: _ReconciledGoal, tracker: "GoalTracker", now: float

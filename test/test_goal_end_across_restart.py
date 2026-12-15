@@ -26,6 +26,7 @@ from helpers import by_slug, drain_until, drain_until_terminal
 from rclpy.action import ActionServer, GoalResponse
 from rclpy.executors import MultiThreadedExecutor
 
+from fleetless_bridge import ros_runtime
 from fleetless_bridge.client import _JobSource
 from fleetless_bridge.goal_state import load_terminal_statuses, mapping_path, save_mapping
 from fleetless_bridge.jobs import JobUpdate
@@ -510,6 +511,56 @@ def test_a_job_query_about_a_sent_unproved_end_is_answered_from_it(request):
     assert [(e.job_id, e.state, e.error[0]) for e in entries] == [
         ("job-1", "failed", "action_failed")
     ]
+
+
+@pytest.mark.parametrize(
+    "stored, state, error_code",
+    [
+        ("succeeded", "succeeded", None),
+        ("aborted", "failed", "action_failed"),
+        (None, "lost", "job_lost"),
+    ],
+)
+def test_a_stored_end_is_reported_when_the_server_matches_but_never_answers(
+    stored, state, error_code
+):
+    """The result service matched after a restart and was asked, but the
+    hung server never answers within `TERMINAL_RESULT_WAIT_S`: the end this
+    bridge stored, as at the deadline, not `lost`/`job_lost` (review
+    r-1487-d2-r1). Without a stored end, `lost`/`job_lost` as before."""
+    cfg = _action_cfg("count", ros_name="/count_matched_silent_{}".format(stored))
+
+    async def body():
+        state_dir = pathlib.Path(tempfile.mkdtemp())
+        statuses = {JOB: stored} if stored is not None else {}
+        observed = {JOB: time.time()}
+        save_mapping(mapping_path(state_dir), {JOB: ("count", GOAL_ID)}, observed, statuses)
+        name = "test_matched_silent_{}".format(id(object()))
+        rt = RosRuntime(node_name=name, goal_state_dir=state_dir)
+        try:
+            rt.start(asyncio.get_event_loop())
+            rt.set_connected(True)
+            await rt.apply_actions(by_slug([cfg]))
+            tracker = inside(rt)._actions["count"].tracker
+            asked_at = inside(rt)._reconciling[JOB].attached_at + 1.0
+
+            def match_and_ask():
+                service = _FakeResultService(tracker)
+                inside(rt)._check_reconciled_goals(asked_at)
+                return service
+
+            service = _on_executor(rt, match_and_ask)
+            assert len(service.requests) == 1
+            _check_both_at(rt, asked_at + ros_runtime.TERMINAL_RESULT_WAIT_S)
+            return await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
+        finally:
+            rt.stop()
+
+    update = asyncio.run(body())
+    assert (update.job_id, update.state) == (JOB, state)
+    assert (update.error[0] if update.error else None) == error_code
+    assert update.result is None
+    assert update.result_omitted == (NOT_KEPT if stored is not None else None)
 
 
 _HELD_WITH_RESULT = dict(
