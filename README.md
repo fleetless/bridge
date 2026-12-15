@@ -68,10 +68,14 @@ install time. A suite carries only its own distribution's package, so a
 mismatched pair answers `Unable to locate package` rather than installing the
 wrong thing.
 
-Bridge 6.7.0 and up can report a job with `result_omitted` `not_kept`. On
-hosted Fleetless the cloud and console know it before that bridge ships. An
-on-premises installation updates its cloud and console first: an older cloud
-drops the report and the job ends `lost`, and an older console misses the end.
+Bridge 6.7.0 and up can report a job with `result_omitted` `not_kept`, and
+after a restart may report an end the cloud already has once more. It needs
+the first cloud release that contains fleetless/cloud#450. Cloud v0.129.0 does
+not: there that second report can replace a result the cloud already kept,
+and an older cloud drops `not_kept` and ends the job `lost`. On hosted
+Fleetless that cloud and the console ship before this bridge. An on-premises
+installation updates its cloud and console first; an older console misses
+the end.
 
 ## ▶️ Run
 
