@@ -536,15 +536,33 @@ class JobManager:
                 overflow.append(next(iter(self._sent_ends)))
                 del self._sent_ends[overflow[-1]]
         for job_id in overflow:
+            log.warning(
+                "Job %r: more than %d job ends wait for proof that they arrived; its end "
+                "counts as arrived unproved, and a restart now would not report it again",
+                job_id,
+                MAX_HELD_SENT_ENDS,
+            )
             self.confirm_delivered(job_id)
 
     def confirm_sent_ends(self, now: float, idle_timeout_s: float) -> List[str]:
         """A frame just arrived. Every held end sent at least `idle_timeout_s`
-        plus `SENT_END_PROOF_MARGIN_S` before `now` is confirmed: had its
-        link been dead when it went out, no frame could arrive this late,
-        because the bridge gives up on a link silent for `idle_timeout_s`
-        (client.py's `IDLE_TIMEOUT_S`); the margin is the round trip.
-        Returns the confirmed ids."""
+        plus `SENT_END_PROOF_MARGIN_S` before `now` is confirmed. Returns
+        the confirmed ids. The proof rests on three bounds, two of them the
+        cloud's; a change to any of them can break it:
+
+        - **Dead both ways.** The bridge gives up on a link silent for
+          `idle_timeout_s` (client.py's `IDLE_TIMEOUT_S`), so no frame can
+          arrive this late on a link that was dead at the send; the margin
+          is the round trip.
+        - **Dead bridge to cloud only.** Cloud pings still arrive, but TCP
+          keeps order: a pong the cloud reads came after the end. The cloud
+          closes a bridge whose pongs stop after 3 missed pings 2 s apart
+          (cloud `src/server/routes-connections.ts`, `pingIntervalMs` and
+          `missedPongLimit`; `src/ws/bridge.ts`), so it sends nothing
+          past about send + 8 s.
+        - **The same, with pongs slow to count.** A `job_query` the bridge
+          leaves unanswered closes it with 4006 (cloud
+          `src/server/live-state.ts`), also inside the window."""
         after_s = idle_timeout_s + SENT_END_PROOF_MARGIN_S
         with self._lock:
             due = [

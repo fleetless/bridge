@@ -28,6 +28,7 @@ from rclpy.executors import MultiThreadedExecutor
 
 from fleetless_bridge.client import _JobSource
 from fleetless_bridge.goal_state import load_terminal_statuses, mapping_path, save_mapping
+from fleetless_bridge.jobs import JobUpdate
 from fleetless_bridge.protocol import JobStatusEntry, fit_job_status, fit_job_update
 from fleetless_bridge.ros_runtime import RosRuntime
 from fleetless_bridge.runtime_goals import GoalTracker
@@ -36,6 +37,7 @@ from schemas import validate_frame
 from test_ros_runtime import (
     RESTART_SETTLE_TIMEOUT_S,
     _action_cfg,
+    _check_both_at,
     _FakeResultService,
     _on_executor,
     _start_fibonacci_server,
@@ -130,6 +132,52 @@ def test_a_stored_end_is_reported_when_the_server_cannot_answer(stored, state, e
     assert (frame["state"], frame["result"], frame["result_omitted"]) == (state, None, NOT_KEPT)
     validate_frame("bridge-job-update", frame)
     assert [(e.job_id, e.state, e.result_omitted) for e in entries] == [(JOB, state, NOT_KEPT)]
+
+
+@pytest.mark.parametrize(
+    "stored, state, error_code",
+    [
+        ("succeeded", "succeeded", None),
+        ("cancelled", "cancelled", None),
+        ("aborted", "failed", "action_failed"),
+        (None, "lost", "job_lost"),
+    ],
+)
+def test_a_stored_end_is_reported_when_the_server_never_answers(stored, state, error_code):
+    """The action server is not back within the deadline after a restart
+    (nav2 slow to start, or gone): the end this bridge stored, not
+    `lost`/`job_lost`, which would replace an end the cloud may already hold
+    (fleetless/fleetless#1487, review r-1487-d2). Without a stored end,
+    `lost`/`job_lost` as before."""
+    cfg = _action_cfg("count", ros_name="/count_never_back_{}".format(stored))
+
+    async def body():
+        state_dir = pathlib.Path(tempfile.mkdtemp())
+        statuses = {JOB: stored} if stored is not None else {}
+        observed = {JOB: time.time()}
+        save_mapping(mapping_path(state_dir), {JOB: ("count", GOAL_ID)}, observed, statuses)
+        name = "test_never_back_{}".format(id(object()))
+        rt = RosRuntime(node_name=name, goal_state_dir=state_dir)
+        try:
+            rt.start(asyncio.get_event_loop())
+            rt.set_connected(True)
+            await rt.apply_actions(by_slug([cfg]))
+            deadline = inside(rt)._reconciling[JOB].deadline
+            _check_both_at(rt, deadline)
+            return await asyncio.wait_for(rt.jobs.updates.get(), timeout=2.0)
+        finally:
+            rt.stop()
+
+    update = asyncio.run(body())
+    assert (update.job_id, update.state) == (JOB, state)
+    assert (update.error[0] if update.error else None) == error_code
+    assert update.result is None
+    assert update.result_omitted == (NOT_KEPT if stored is not None else None)
+    if stored is None:
+        assert update.error[1] == (
+            "the goal ended, but its action server's result service did not answer "
+            "within 33s of the bridge restarting"
+        )
 
 
 def _holding(update):
@@ -461,4 +509,53 @@ def test_a_job_query_about_a_sent_unproved_end_is_answered_from_it(request):
     assert unknown == ["job-never"]
     assert [(e.job_id, e.state, e.error[0]) for e in entries] == [
         ("job-1", "failed", "action_failed")
+    ]
+
+
+_HELD_WITH_RESULT = dict(
+    state="failed",
+    feedback={"partial_sequence": [0, 1]},
+    progress=0.5,
+    result={"sequence": [0, 1]},
+    error=("action_failed", "the action was aborted"),
+)
+_HELD_NOT_KEPT = dict(
+    state="succeeded",
+    feedback={"partial_sequence": [0, 1, 1]},
+    progress=1.0,
+    result_omitted=NOT_KEPT,
+)
+
+
+@pytest.mark.parametrize("low_bandwidth", [False, True], ids=["normal", "low_bandwidth"])
+@pytest.mark.parametrize("held", [_HELD_WITH_RESULT, _HELD_NOT_KEPT], ids=["result", "not_kept"])
+def test_a_job_query_answer_from_a_held_end_carries_all_of_it(held, low_bandwidth):
+    """Everything the held end says goes into the answer: state, result,
+    `result_omitted`, `progress` and `error`; `feedback` too, except in
+    low-bandwidth mode, as for any other terminal job (review r-1487-d2)."""
+    end = JobUpdate(job_id=JOB, slug="count", timestamp_ms=1, **held)
+
+    async def body():
+        rt = RosRuntime(node_name="test_query_held_{}".format(id(object())))
+        try:
+            rt.start(asyncio.get_event_loop())
+            inside(rt)._lb_active = low_bandwidth
+            rt.jobs.start(JOB, "count", "action")
+            _send_into_a_dead_link(rt, end)
+            return await rt.job_query([JOB])
+        finally:
+            rt.stop()
+
+    entries, unknown = asyncio.run(body())
+    assert unknown == []
+    assert entries == [
+        JobStatusEntry(
+            job_id=JOB,
+            state=end.state,
+            feedback=None if low_bandwidth else end.feedback,
+            progress=end.progress,
+            result=end.result,
+            error=end.error,
+            result_omitted=end.result_omitted,
+        )
     ]

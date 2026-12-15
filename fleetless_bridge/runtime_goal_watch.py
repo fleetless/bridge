@@ -262,6 +262,12 @@ class RuntimeGoalWatch(RuntimePart):
         since = (
             "the bridge restarting" if goal.deadline_from == "restart" else "its last active status"
         )
+        if ended and job_id in self._terminal_statuses:
+            # The end this bridge stored beats `lost`: the cloud may already
+            # hold it (fleetless/fleetless#1487, review r-1487-d2).
+            self._settle_from_stored_status(job_id, goal.slug, "")
+            self._end_reconciling(job_id)
+            return
         if ended:
             error = (
                 "job_lost",
