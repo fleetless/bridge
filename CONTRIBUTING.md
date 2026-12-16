@@ -7,6 +7,8 @@ Thanks for showing up. This is how to build it, test it, and get it merged.
 The canonical repository is
 [github.com/fleetless/bridge](https://github.com/fleetless/bridge), and it is
 public. **Pull requests are welcome**: we read them, review them and land them.
+Maintainers answer issues, discussions, pull requests and mail, each from
+their own account.
 
 **CI runs the suite, the packaging and the release logic's own tests on
 every pull request and every push to `main`** (`.github/workflows/verify.yml`,
