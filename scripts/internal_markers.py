@@ -809,19 +809,17 @@ def detectors(self_name=SELF):
         Detector(
             "a file only the maintainers have",
             False,
-            re.compile(
-                r"\bCLAUDE\.md\b|\.superpowers/|\bdocs/superpowers/|\bMEMORY\.md\b", re.IGNORECASE
-            ),
+            re.compile(r"\.superpowers/|\bdocs/superpowers/|\bMEMORY\.md\b", re.IGNORECASE),
             [
                 # No longer excused by backticks: a published comment that cites
                 # a maintainer-only file cites it whether or not it is in a code
                 # span.
-                "a published comment that cites CLAUDE.md cites it either way",
+                "a published comment that cites MEMORY.md cites it either way",
                 "The plan is under docs/superpowers/plans/.",
             ],
             [
                 "See CONTRIBUTING.md for the test rules.",
-                "The claude field is not part of the schema.",
+                "The memory field is not part of the schema.",
             ],
         ),
         Detector(

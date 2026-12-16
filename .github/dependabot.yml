@@ -3,7 +3,7 @@
 # as soon as GitHub reports them. No major versions (a major is a planned
 # change), a 3-day cooldown (pnpm's minimumReleaseAge is one day), no labels
 # (`full-ci` stays a person's call), and no @fleetless/* package: those pins
-# move by the release rules (AGENTS.md in fleetless/fleetless, "Contracts").
+# move by the release rules.
 version: 2
 updates:
   - package-ecosystem: github-actions
