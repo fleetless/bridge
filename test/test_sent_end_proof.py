@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A sent end is kept until its link is proved (fleetless/fleetless#1487).
+"""A sent end is kept until its link is proved.
 
 `ws.send()` succeeds into a link that died silently: the kernel buffers the
 write, and the bridge notices only after the idle timeout. Before this, a
@@ -130,7 +130,7 @@ def test_an_end_the_writer_refuses_is_confirmed_at_once_and_not_sent_again():
     """A frame over the limit (only an absurd `error.details` gets one past
     `fit_job_update`) is refused by the writer. Holding it would send the
     same refused frame on every session, so it is confirmed at once: the
-    mapping goes, and the next session sends nothing (review r-1487-d2)."""
+    mapping goes, and the next session sends nothing."""
     fake_ros, retired = _ros_with_real_jobs()
     refused = dataclasses.replace(_end(), details="x" * (BRIDGE_FRAME_MAX_BYTES + 1))
     box = {}

@@ -175,15 +175,15 @@ def _fake_feedback(**fields):
 
 
 #: `example_interfaces/Fibonacci`'s feedback field (`sequence`) is `int32[]`;
-#: the plain sequence overflows that around the 46th value (fleetless#68).
+#: the plain sequence overflows that around the 46th value.
 #: Wrapping at 2**31 keeps every value representable for any `steps` a test
 #: passes — nothing here asserts feedback *values*, only that feedback
 #: arrived.
 _FEEDBACK_MODULUS = 2**31
 
 #: How long the Fibonacci server's `stop()` waits for a running
-#: `execute_callback` to return before tearing down regardless (fleetless#92,
-#: "Error handling": the suite must not hang on a callback that cannot see
+#: `execute_callback` to return before tearing down regardless (the
+#: suite must not hang on a callback that cannot see
 #: the stop flag in time).
 _FIBONACCI_STOP_JOIN_TIMEOUT_S = 2.0
 
@@ -231,7 +231,7 @@ def _start_fibonacci_server(  # noqa: C901
     robot's action server: this is rclpy, not a test shortcut.
 
     `stop()` bounds a goal in flight rather than letting it run to
-    completion (fleetless#68): a stop flag `execute_callback` checks on
+    completion: a stop flag `execute_callback` checks on
     every step, right next to `is_cancel_requested`, so a goal that is
     mid-`time.sleep()` when `stop()` is called notices within at most one
     `step_delay` and returns. `stop()` destroys the server first, then
@@ -247,7 +247,7 @@ def _start_fibonacci_server(  # noqa: C901
     **`server.destroy()` runs before the stop flag is set, not after —
     measured, not assumed.** An earlier version set the flag first (so
     `execute_callback` would notice as early as possible) and destroyed
-    the server second; under `fleetless#92`'s own measurement that let
+    the server second; measured, that order let
     the callback's own `goal_handle.abort()` occasionally win a genuine
     race against `destroy()` and reach the network before the handle was
     invalidated — 15/15 reproductions once the window between the two
@@ -517,7 +517,7 @@ def _start_trigger_server(*, service_name="/do_it", success=True, message="done"
 #: robot (`_start_witness_process`), gets the same sample repaired once it has
 #: matched: on jazzy, with both processes on one machine, 189 ms after the
 #: publish in the median and 524 ms at most without packet loss, well inside
-#: this timeout (fleetless/fleetless#287).
+#: this timeout.
 DELIVERY_TIMEOUT_S = 10.0
 
 
@@ -721,7 +721,7 @@ def _start_witness_process(topic, transports="UDPv4"):
     its own. Fast DDS 2.x sleeps up to 333 ms the first time it sends to the
     bridge's main process's port once that port is more than a second old,
     and the samples it is receiving wait too. That is a limit of the
-    subscriber's Fast DDS, recorded on fleetless/fleetless#1124, not lateness
+    subscriber's Fast DDS, recorded as such, not lateness
     of the bridge. `transports=None` keeps this process's setting: Fast DDS's
     defaults, as a robot's subscriber runs."""
     env = os.environ.copy()
@@ -748,8 +748,8 @@ def _wait_until_matched(publisher, witness, timeout=5.0):
 
     For a reader in the writer's own process on another context -- a
     `_start_witness(..., own_context=True)`, which every caller of this helper
-    uses -- whether that sample arrives depends on the Fast DDS version
-    (fleetless#257, fleetless/fleetless#287). A witness on the bridge's own
+    uses -- whether that sample arrives depends on the Fast DDS version.
+    A witness on the bridge's own
     context was not measured. Fast DDS hands a sample to a reader in its own
     process directly. Since
     `ros-jazzy-fastrtps` 2.14.7, which the Jazzy sync of 2026-10-06
@@ -1983,7 +1983,7 @@ def test_cancel_by_a_non_matching_job_id_falls_back_to_the_external_goals_only()
 
 
 def test_an_own_only_cancel_of_a_job_the_bridge_does_not_hold_cancels_nothing():
-    """fleetless#84: the cloud's republish reset names an `unknown` job the
+    """The cloud's republish reset names an `unknown` job the
     bridge does not hold. Without `own_only` that cancels every external
     goal on the action (see the fallback test above); with it, nothing —
     and the skip is logged at info so the operator can see why."""
@@ -2848,7 +2848,7 @@ def test_a_settled_job_gets_no_further_heartbeat():
 
 #: The liveness tests' own action name, so no other server in the process can
 #: answer for the one they stop: a `/count` server another test left behind
-#: kept `server_is_ready()` true, and job-1 never settled (fleetless#1393).
+#: kept `server_is_ready()` true, and job-1 never settled.
 _VANISHING = "/count_vanishing"
 
 
@@ -2880,7 +2880,7 @@ def test_an_action_server_vanishing_for_3s_straight_settles_lost_and_frees_the_s
             # before the first `_action/status` snapshot arrives) and could be
             # wiped again before `stop_server()` ever ran — turning this test's
             # 3-8s debounce into `ACTION_SERVER_DISCOVERY_GRACE_S` + debounce,
-            # 33s, on a loaded machine (fleetless#92).
+            # 33s, on a loaded machine.
             wait_until(
                 lambda: inside(rt)._actions["count"].liveness_confirmed_ready,
                 timeout=15.0,
@@ -2956,7 +2956,7 @@ def test_an_action_server_that_recovers_within_1s_is_never_declared_lost():
 
         # The watchdog's own reads from here on: a witness that the outage
         # happened at all. A leftover `/count` server once answered for the
-        # stopped one, and this test passed with no outage (fleetless#1393).
+        # stopped one, and this test passed with no outage.
         reads, ready = [], inside(rt)._actions["count"].client.server_is_ready
 
         def read_by_watchdog():
@@ -3003,7 +3003,7 @@ def test_an_action_server_that_recovers_within_1s_is_never_declared_lost():
 
 
 def test_a_running_own_job_survives_a_momentary_gap_in_active_goal_ids():
-    """fleetless#92, hypothesis A pinned directly: while the bridge holds
+    """Pinned directly: while the bridge holds
     a non-terminal own job for a slug, a tick where the tracker's own
     `active_goal_ids()` is momentarily empty must not wipe
     `liveness_confirmed_ready` back to `False` — that gap is the
@@ -3064,8 +3064,7 @@ def test_a_running_own_job_survives_a_momentary_gap_in_active_goal_ids():
 
 
 def test_the_fibonacci_server_stops_within_1s_with_a_goal_in_flight(ros):
-    """fleetless/fleetless#92, "Fibonacci test server": "`stop()` returns
-    within 1 s with a goal in flight" — the premise the recovery test's
+    """`stop()` returns within 1 s with a goal in flight: the premise the recovery test's
     "about 1 s" outage rests on."""
     stop_server = _start_fibonacci_server(steps=60, step_delay=0.05)
     try:  # `stop()` returns at once if the timed stop below already ran
@@ -3083,9 +3082,8 @@ def test_the_fibonacci_server_stops_within_1s_with_a_goal_in_flight(ros):
 
 
 def test_the_fibonacci_server_stop_is_bounded_even_if_the_callback_is_not(ros):
-    """fleetless/fleetless#92, "Error handling": "`stop()` that cannot join
-    the execute callback within its bound still tears the node down and
-    logs it; the test suite must not hang." A callback asleep for 10s
+    """A `stop()` that cannot join the execute callback within its bound
+    still tears the node down and logs it; the test suite must not hang. A callback asleep for 10s
     between steps cannot see the stop flag before it wakes up; `stop()`
     must not wait for it."""
 
@@ -3257,7 +3255,7 @@ def test_terminal_result_timeout_leaves_a_normal_result_unchanged():
 
 
 def test_action_failed_message_names_abort_and_keeps_every_other_status_as_a_number():
-    """fleetless/fleetless#1220: ABORTED is the status a server sends on
+    """ABORTED is the status a server sends on
     purpose, so it gets words; the rest stay the number ROS gave."""
     assert ros_runtime._action_failed_message(GoalStatus.STATUS_ABORTED) == "the action was aborted"
     assert (
@@ -3270,8 +3268,7 @@ def test_action_failed_message_names_abort_and_keeps_every_other_status_as_a_num
 def test_an_aborted_goal_fails_as_aborted_and_keeps_its_result():
     """The turtle's `drive_to_square` on an occupied square: the goal ends
     ABORTED with a result that says why. The job is `failed` with
-    `action_failed: the action was aborted`, and the result travels with it
-    (fleetless/fleetless#1220)."""
+    `action_failed: the action was aborted`, and the result travels with it."""
     from types import SimpleNamespace
 
     async def body(rt):
@@ -3974,7 +3971,7 @@ class _FakeResultService:
 #: nothing due while a test steps through its values. It starts on a whole
 #: second, so adding the bridge's whole-second bounds cannot round: started at
 #: `monotonic() + 100`, 255.71 on a CI machine, `+ 10.0` crossed 256 and rounded
-#: down, and the bound was not due at its own value (fleetless#1393).
+#: down, and the bound was not due at its own value.
 _INJECTED_CLOCK_AHEAD_S = 100.0
 
 #: How long a restart test against a real action server waits for each
@@ -3984,7 +3981,7 @@ _INJECTED_CLOCK_AHEAD_S = 100.0
 #: answer may take `TERMINAL_RESULT_WAIT_S` (10 s) after the first request,
 #: and 2 s more cover the tick that settles it: 45 s. A 10 s wait gave up
 #: once in 20 runs under `docker run --cpus=2`, before the bridge's own
-#: bound had passed (fleetless#1251). The wait only bounds a failure: a
+#: bound had passed. The wait only bounds a failure: a
 #: bridge that answers in 70 ms passes in 70 ms.
 RESTART_SETTLE_TIMEOUT_S = (
     ros_runtime.ACTION_SERVER_DISCOVERY_GRACE_S
@@ -4002,7 +3999,7 @@ def test_a_restart_longer_than_the_result_bound_still_asks_the_server(
     restarted bridge came back. The persisted time of its end says that it
     ended, not that its result had its wait: the job stays `running` at
     every clock value until the restarted bridge has asked, and the answer
-    then settles it with the real outcome (fleetless#1251). The earlier
+    then settles it with the real outcome. The earlier
     request's answer, arriving after that, is dropped."""
     cfg = _action_cfg("count", ros_name="/count_restart_longer_than_the_bound")
 
@@ -4233,10 +4230,9 @@ def test_a_restarted_bridge_whose_result_service_never_matches_settles_at_the_di
     matches: no request can go out, so `TERMINAL_RESULT_WAIT_S` never
     starts. The reconcile deadline (discovery grace plus debounce from the
     config) ends the job with the status it saw, `succeeded` with
-    `result_omitted: not_kept` (fleetless/fleetless#1487, review r-1487-d2;
-    `lost`/`job_lost` only without one, test_goal_end_across_restart.py),
-    once; a later terminal status adds nothing. The test
-    fleetless#1128 listed on Humble: every injected check runs on the executor."""
+    `result_omitted: not_kept` (`lost`/`job_lost` only without one,
+    test_goal_end_across_restart.py), once; a later terminal status adds
+    nothing. A test that failed on Humble: every injected check runs on the executor."""
     cfg = _action_cfg("count", ros_name="/count_result_service_never_matches")
 
     async def body():
@@ -4292,7 +4288,7 @@ def test_a_goal_that_ends_after_a_restart_before_its_result_service_matches_stil
     never matched: being active disarmed the reconcile deadline, and no
     request was out for `TERMINAL_RESULT_WAIT_S` to bound. The deadline
     arms again from the goal's last active status, so the job still ends,
-    once, with the status it saw (`not_kept`, fleetless/fleetless#1487),
+    once, with the status it saw (`not_kept`),
     instead of staying `running` for ever."""
     cfg = _action_cfg("count", ros_name="/count_ends_before_result_service_matches")
     bound = (
@@ -4654,7 +4650,7 @@ def test_the_persisted_entry_outlives_the_terminal_update_until_it_is_delivered(
     """The mapping entry is removed when the job is terminal *and
     reported*, not when its terminal update is merely queued: a bridge
     that restarts in between must still know the job, or the cloud settles
-    it `lost`. Only a confirmed delivery retires it (fleetless/fleetless#1487)."""
+    it `lost`. Only a confirmed delivery retires it."""
 
     async def body(rt):
         stop_server = _start_fibonacci_server(steps=2, step_delay=0.02)
@@ -5484,7 +5480,7 @@ def test_the_watchdog_tick_exists_only_while_a_reconciled_goal_is_awaited(monkey
     timer's period. This test runs a second runtime and an action server in
     this process, and on a loaded machine its executor started a tick 20 to
     22 ms after the one before, past the 15 ms a timed check allows, whatever
-    the tick did (fleetless/fleetless#1124, lyrical under a CPU hog)."""
+    the tick did (lyrical under a CPU hog)."""
     monkeypatch.setattr(where("ACTION_SERVER_DISCOVERY_GRACE_S"), 0.3)
     monkeypatch.setattr(where("ACTION_SERVER_LIVENESS_DEBOUNCE_S"), 0.3)
 
@@ -6092,7 +6088,7 @@ def test_a_command_published_at_the_bridges_match_reaches_a_subscriber_in_anothe
     resolved. That gap is where a witness in the
     test process loses the sample on `ros-jazzy-fastrtps` 2.14.7 (see
     `_wait_until_matched`); between two processes the sample is repaired once
-    the reader has matched (fleetless/fleetless#287). The order of the two
+    the reader has matched. The order of the two
     matches is not in this test's hands, so it is printed, not asserted.
 
     One command only: with the bridge's history depth of 10, a stream sent
@@ -6344,7 +6340,7 @@ def test_removing_an_armed_publisher_fires_its_failsafe_before_teardown():
             # The parting failsafe reaches the witness through its own context
             # and executor, so it lands when that thread runs, not within a
             # fixed 0.2 s: on a busy runner it came later and the count below
-            # read 1 (fleetless/fleetless#1128). Waited for, bounded by how long
+            # read 1. Waited for, bounded by how long
             # the retiring handle waits for its acknowledgement.
             wait_until(lambda: len(received) >= 2, timeout=PARTING_FAILSAFE_ACK_TIMEOUT_S)
         finally:
@@ -6369,8 +6365,7 @@ def test_a_removed_armed_publisher_is_destroyed_once_its_failsafe_is_acknowledge
     missed on a loaded machine is repaired only at the writer's next Fast DDS
     heartbeat, 3 s later, the period the bound is longer than. Half the bound
     read that as the bound running out: on humble under a CPU hog, 3 of 30
-    runs left at about 3.0 s, every one acknowledged
-    (fleetless/fleetless#1124)."""
+    runs left at about 3.0 s, every one acknowledged."""
     warnings = []
 
     class _Warnings(logging.Handler):
@@ -8274,7 +8269,7 @@ def test_a_slug_can_start_live_again_after_stop_all_live():
     assert count == 2  # a genuinely new LivePublisher, not blocked as "already live"
 
 
-# --- a session that ends while a start joins (fleetless/fleetless#1247) -----
+# --- a session that ends while a start joins -----
 
 
 def _camera_states_of(states):

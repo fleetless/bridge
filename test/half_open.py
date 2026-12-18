@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Stand-ins that stop answering without a FIN or an RST, for
-`test_half_open.py` (fleetless/fleetless#1485).
+`test_half_open.py`.
 
 A peer that a Wi-Fi roam or a lost NAT mapping has cut off sends nothing more,
 not even the end of the connection, and reads nothing more. On 127.0.0.1 the

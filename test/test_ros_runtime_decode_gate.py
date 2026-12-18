@@ -537,7 +537,7 @@ def test_a_held_message_with_no_arrival_time_counts_as_arriving_when_it_is_conve
     assert run(body) == 1_000
 
 
-# --- a paused publisher needs no frames (fleetless/fleetless#1118) ----------
+# --- a paused publisher needs no frames ----------
 #
 # "A publisher exists and nobody is subscribed" happens between a
 # `camera_start` and the first viewer, and while a viewer's client has

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A restarted bridge reports how a goal ended (fleetless#1487).
+"""A restarted bridge reports how a goal ended.
 
 The bridge stores a goal's terminal status beside the time it saw the end
 (`goal_state.py`). After a restart, the action server's answer still wins;
@@ -147,8 +147,8 @@ def test_a_stored_end_is_reported_when_the_server_cannot_answer(stored, state, e
 def test_a_stored_end_is_reported_when_the_server_never_answers(stored, state, error_code):
     """The action server is not back within the deadline after a restart
     (nav2 slow to start, or gone): the end this bridge stored, not
-    `lost`/`job_lost`, which would replace an end the cloud may already hold
-    (fleetless/fleetless#1487, review r-1487-d2). Without a stored end,
+    `lost`/`job_lost`, which would replace an end the cloud may already hold.
+    Without a stored end,
     `lost`/`job_lost` as before."""
     cfg = _action_cfg("count", ros_name="/count_never_back_{}".format(stored))
 
@@ -403,7 +403,7 @@ def test_an_abort_unreported_before_a_restart_is_reported_after_it(request, monk
     """The robot aborts the goal while the cloud is unreachable; the bridge
     restarts before the end is delivered, and the action server it finds no
     longer knows the goal. The job ends `failed`/`action_failed`, with
-    `result_omitted: not_kept`, not `lost` (fleetless#1485, #1487).
+    `result_omitted: not_kept`, not `lost`.
 
     Both orders in which the bridge can learn the end: the status first
     (rclpy servers) and the result first (rclcpp_action servers, nav2). With
@@ -413,8 +413,8 @@ def test_an_abort_unreported_before_a_restart_is_reported_after_it(request, monk
     for a goal it sent (`_on_action_result`) and for one it re-attached
     after an earlier restart (`_settle_reconciled_goal`); the third case is
     the second path. The fourth: the end was sent, but into a link that had
-    died silently, and the bridge restarted before a frame proved it
-    (fleetless/fleetless#1487). Keep all four."""
+    died silently, and the bridge restarted before a frame proved it.
+    Keep all four."""
     release = (
         _hold_terminal_status_snapshots(monkeypatch) if "result_before_status" in order else None
     )
@@ -483,8 +483,7 @@ def test_an_abort_unreported_before_a_restart_is_reported_after_it(request, monk
 def test_a_job_query_about_a_sent_unproved_end_is_answered_from_it(request):
     """The cloud asks about a job whose end went into a link that died
     silently: the bridge has retired the job, but answers from the held end
-    instead of calling the job unknown, which the cloud settles `lost`
-    (fleetless/fleetless#1487)."""
+    instead of calling the job unknown, which the cloud settles `lost`."""
 
     async def body():
         state_dir = pathlib.Path(tempfile.mkdtemp())
@@ -526,8 +525,8 @@ def test_a_stored_end_is_reported_when_the_server_matches_but_never_answers(
 ):
     """The result service matched after a restart and was asked, but the
     hung server never answers within `TERMINAL_RESULT_WAIT_S`: the end this
-    bridge stored, as at the deadline, not `lost`/`job_lost` (review
-    r-1487-d2-r1). Without a stored end, `lost`/`job_lost` as before."""
+    bridge stored, as at the deadline, not `lost`/`job_lost`.
+    Without a stored end, `lost`/`job_lost` as before."""
     cfg = _action_cfg("count", ros_name="/count_matched_silent_{}".format(stored))
 
     async def body():
@@ -583,7 +582,7 @@ _HELD_NOT_KEPT = dict(
 def test_a_job_query_answer_from_a_held_end_carries_all_of_it(held, low_bandwidth):
     """Everything the held end says goes into the answer: state, result,
     `result_omitted`, `progress` and `error`; `feedback` too, except in
-    low-bandwidth mode, as for any other terminal job (review r-1487-d2)."""
+    low-bandwidth mode, as for any other terminal job."""
     end = JobUpdate(job_id=JOB, slug="count", timestamp_ms=1, **held)
 
     async def body():

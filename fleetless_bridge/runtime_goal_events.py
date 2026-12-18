@@ -88,7 +88,7 @@ class RuntimeGoalEvents(RuntimePart):
         for job_id in job_ids:
             state = self.jobs.state_of(job_id)
             if state is None:
-                # Sent, but its link not proved yet (fleetless/fleetless#1487):
+                # Sent, but its link not proved yet:
                 # the cloud asking is the sign it may not have arrived.
                 held = self.jobs.sent_end_of(job_id)
                 if held is None:

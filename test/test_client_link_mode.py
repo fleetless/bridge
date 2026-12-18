@@ -870,7 +870,7 @@ def test_the_lever_pull_does_not_hold_up_the_receive_loop_at_hello():
             # Until the pull is seen blocked, not only until the pong: the
             # pong lands first by construction, and stopping the client there
             # left `blocked_pull` unwritten whenever the cloud's side had not
-            # got to it yet (KeyError, fleetless/fleetless#1128).
+            # got to it yet (KeyError).
             await run_until(client, lambda: "blocked_pull" in box)
         return box
 

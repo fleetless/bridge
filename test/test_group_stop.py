@@ -7,8 +7,8 @@ same to a process group. The failsafe process gets the SIGTERM together with
 the bridge, fires every armed failsafe and exits, usually before the
 bridge's own stop reaches its watchdog. That is the bridge's stop, not a
 crash: no ERROR line saying the failsafe process ended, failed or did not
-start, and no replacement process (fleetless/fleetless#1124, the area C
-review's finding 1: 18 of 19 such stops logged one before).
+start, and no replacement process (18 of 19 such stops logged one
+before).
 
 Every bridge here runs as `python3 -m fleetless_bridge.main` in a session of
 its own, against the suite's fake cloud, and is stopped with
@@ -317,7 +317,7 @@ def test_a_process_that_ended_on_the_group_s_sigterm_is_no_crash(watchdog, logge
     when it reads the process's end (`_ended_with_the_bridge`). Counted
     from this test's own `_gone()` poll instead, the supervisor's wake-up
     and the poll interval ate into the 0.2 s the `0.8` case leaves, and a
-    loaded machine lost it (fleetless/fleetless#1393)."""
+    loaded machine lost it."""
     dog = _up(watchdog)
     # Only the stop is judged here: on a loaded machine the start's self-test
     # can run late, which is said at ERROR and retried until `_up` sees it ok.

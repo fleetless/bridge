@@ -81,7 +81,7 @@ class JobUpdate:
     goal_id: Optional[str] = None
     # Why `result` is `None` although the goal had one, when the bridge
     # knows before the frame is built (contracts' `resultOmitted`): only
-    # `{"reason": "not_kept"}` (fleetless#1487). `too_large` is the frame
+    # `{"reason": "not_kept"}`. `too_large` is the frame
     # writer's own (`protocol.fit_job_update`).
     result_omitted: Optional[Dict[str, Any]] = None
 
@@ -301,7 +301,7 @@ class JobManager:
         self.on_finished: Optional[Callable[[str], None]] = None
         # job_id -> (when it was sent, or None while requeued; the update):
         # terminal updates `ws.send()` accepted whose arrival is not proved
-        # yet (fleetless/fleetless#1487). A send into a link that died
+        # yet. A send into a link that died
         # silently succeeds all the same, into the kernel's buffer; the
         # bridge notices only after `IDLE_TIMEOUT_S` without a frame.
         # Held until a frame arrives far enough after the send
@@ -525,7 +525,7 @@ class JobManager:
         held until `confirm_sent_ends` proves its link was alive, or
         `requeue_sent_ends` puts it back. Past `MAX_HELD_SENT_ENDS`, the
         oldest is confirmed unproved, which is what every end was before
-        fleetless/fleetless#1487. A non-terminal update is not held."""
+        ends were held. A non-terminal update is not held."""
         if update.state not in _TERMINAL_STATES:
             return
         overflow: List[str] = []

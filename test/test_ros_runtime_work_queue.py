@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The work queue's account of itself (fleetless/fleetless#1238): a job whose
+"""The work queue's account of itself: a job whose
 waiter timed out gets one WARNING line that says why — H1 lost wake-up, H2
 head-of-line, H3 slow job, H4 waiter — and the queue writes an INFO summary
 an hour.

@@ -541,7 +541,7 @@ class RuntimeCameras(RuntimePart):
             # Paused means nobody is subscribed: between a `camera_start` and
             # the first viewer, while a viewer's client has unsubscribed, and
             # for as long as the cloud keeps the robot in its room after the
-            # last one (fleetless/fleetless#1118; off unless the cloud is
+            # last one (off unless the cloud is
             # configured for it, up to half a minute per viewing when it
             # is). The publisher's encoder and its feed loop already idle
             # then; converting every message for a picture nobody pulls was

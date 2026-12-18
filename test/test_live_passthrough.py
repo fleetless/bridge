@@ -822,7 +822,7 @@ def _nack_list_bounded(monkeypatch):
     lost, and the receiver names all of them in every NACK. Under load, once
     that NACK outgrows pylibsrtp's 1,500-byte buffer, `protect_rtcp` raises
     `ValueError`, which ends the receiving transport: the receiver hears
-    nothing more (fleetless/fleetless#1268). 1.6.0 added `truncate()`, called
+    nothing more. 1.6.0 added `truncate()`, called
     at the end of `add()`, which forgets gaps older than `RTP_HISTORY_SIZE`;
     no sender keeps an older packet to resend. Where the class lacks it, it
     gets that method, verbatim. Where it has it (jazzy, lyrical), nothing
@@ -888,11 +888,11 @@ def test_a_real_sender_forwards_the_units_and_a_real_receiver_decodes_the_pictur
     receiver, which shares one loop and one GIL with the sender, cannot empty
     its socket in time: the kernel drops datagrams, resends included, until
     its jitter buffer gives up a frame and the next pictures decode against a
-    missing reference (fleetless/fleetless#1268). The bridge loses none; a
+    missing reference. The bridge loses none; a
     viewer's receiver is LiveKit, in another process on another machine.
 
     On humble the receiver also needs aiortc's later bound on its NACK
-    (`_nack_list_bounded`). Without it, one run in ten under #1268's load
+    (`_nack_list_bounded`). Without it, one run in ten under that load
     ended with pylibsrtp refusing an oversized NACK, and the receiving
     transport stopped before a whole GOP. The bridge never sends a NACK: it
     opens no subscriber connection."""

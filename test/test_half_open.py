@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A connection that stops answering without a FIN or an RST, in every phase of
 its life, ends in a reconnect within a stated bound, and a SIGTERM while one
-hangs ends the bridge with exit 0 within a stated bound
-(fleetless/fleetless#1485).
+hangs ends the bridge with exit 0 within a stated bound.
 
 The stand-ins are in `half_open.py`. Each phase names the clock that ends it:
 

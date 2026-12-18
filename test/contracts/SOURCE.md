@@ -118,15 +118,15 @@ tolerates rather than what this bridge's own serializer produces
     Source: @fleetless/contracts@22.4.0
             artifacts/schema/, artifacts/schema-outgoing/, artifacts/constants.json
 
-The release that carries the contracts change of fleetless/fleetless#1487
-(`result_omitted.reason: 'not_kept'`), vendored with the bridge that sends it.
+The release that carries the contracts change for a goal end the bridge
+stored (`result_omitted.reason: 'not_kept'`), vendored with the bridge that sends it.
 Every vendored file is byte-identical to its prerelease, 22.4.0-next.8.
 Diffed file by file against the copies the previous pin (19.3.0) carried.
 Changed:
 
 - `bridge-job-update` and `bridge-job-status`, in both directories:
   `result_omitted` is a union on `reason` (`oneOf`). `too_large` keeps `bytes`
-  and `limit_bytes`; `not_kept` carries neither (fleetless/fleetless#1487).
+  and `limit_bytes`; `not_kept` carries neither.
 - `bridge-failsafe-watchdog`, in both directories: the descriptions of
   `state`, `reason` and `lateness_ms` name the publishers the failsafe
   process gets ready, within 20 s. No shape changed.

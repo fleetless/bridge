@@ -54,7 +54,7 @@ The failsafe is the one piece of this bridge that must keep working with
 no cloud, no asyncio loop and no client connected at all: it is the
 platform's safety primitive, independent of everything else here by design.
 It does not live in this file any more. It runs in a process of its own
-(`failsafe.py`, `failsafe_process.py`; fleetless/fleetless#1124), because a
+(`failsafe.py`, `failsafe_process.py`), because a
 thread here needs this interpreter's GIL to publish, and under a busy
 executor that made it up to hundreds of milliseconds late. That process owns
 the only writer of every publisher: `RuntimePublishers._publish` builds the
@@ -620,7 +620,7 @@ class RosRuntime:
             ),
         )
         self._node.add_on_set_parameters_callback(self._on_set_parameters)
-        # The failsafe process (fleetless/fleetless#1124), started beside
+        # The failsafe process, started beside
         # the runtime and self-tested by its supervisor: no publish is taken
         # before the watchdog proved it meets its bound. Not waited for, so
         # a stop during the start stays as quick as it was. The goal and
@@ -807,7 +807,7 @@ class RosRuntime:
         self._guard.trigger()
 
     def _drain_by_net(self) -> None:
-        """The safety net for a lost wake-up (fleetless/fleetless#1238): the
+        """The safety net for a lost wake-up: the
         1 Hz heartbeat tick drains whatever is still queued. On a robot, a
         trigger of the guard condition was now and then never served while
         the executor served everything else, and the job waited for the
@@ -858,7 +858,7 @@ class RosRuntime:
                 self._report_stall(job, timeout)
             raise
 
-    # --- the work queue's account of itself (fleetless/fleetless#1238) ------
+    # --- the work queue's account of itself ------
 
     def _classify_stall(self, job: _WorkJob, timeout: float) -> Tuple[str, str]:
         """Why a waiter gave up on `job`: one of four causes, each with the

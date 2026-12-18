@@ -85,7 +85,7 @@ def _cpu_limit() -> Optional[float]:
 #: participant only then (`run-tests.sh`). On Lyrical in Docker on 2 CPUs a
 #: stop, from the signal to the process gone, takes at most 0.44 s of the
 #: bridge's own with the cores free, and 0.60 s with four busy loops on
-#: them, where the clock reads up to 1.71 s (fleetless/fleetless#1124, 32
+#: them, where the clock reads up to 1.71 s (32
 #: stops each). A stop that sleeps or hangs waits for no core and counts in
 #: full: three seconds' sleep after `Bridge stopped` comes to 3.39 s of its
 #: own.
@@ -264,7 +264,7 @@ class _Stop:
 #: process on this machine, at the process's start or after a restart. A stop
 #: starts no self-test, so the verdict judges the machine and not the stop;
 #: on a starved core it comes whatever the stop does (18.5 ms late, once in
-#: twenty sweeps under a CPU hog, fleetless/fleetless#1124). It is the only
+#: twenty sweeps under a CPU hog). It is the only
 #: error line left out: a late self-test is followed by a new process and a
 #: new self-test, whose verdict is the machine's too. A stop that ends the
 #: failsafe process wrongly, or makes it fail, says so in lines of its own

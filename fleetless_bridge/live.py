@@ -196,9 +196,8 @@ ENCODER_CLAMP_BPS = {
 #:
 #: The hardware encoder's own bound for a running frame and its pipeline's
 #: stop (`RUNNING_CLOSE_BOUND_S`, 6 s), and a second's margin: a close inside
-#: its own bounds is waited for, not reported as left behind
-#: (fleetless/fleetless#1147). A frame that still probes its chains can take
-#: far longer, and is still cut here.
+#: its own bounds is waited for, not reported as left behind. A frame that
+#: still probes its chains can take far longer, and is still cut here.
 ENCODER_CLOSE_TIMEOUT_S = RUNNING_CLOSE_BOUND_S + 1.0
 
 

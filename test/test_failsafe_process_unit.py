@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The failsafe process's loop and its supervisor, in this process, on a
-fake clock and a fake node: the paths no real process reaches on cue
-(fleetless/fleetless#1124)."""
+fake clock and a fake node: the paths no real process reaches on cue."""
 
 import logging
 import multiprocessing

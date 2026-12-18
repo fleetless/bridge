@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The websocket's send buffer and the link rate read from the kernel.
 
-fleetless/fleetless#1479: on a slow uplink a pong waited behind hundreds of
+On a slow uplink a pong waited behind hundreds of
 kilobytes of snapshots the kernel had accepted and not yet sent. These tests
 drive the real adapter (`websocket_connect`) against a local aiohttp server.
 """
@@ -520,7 +520,7 @@ def test_a_link_busy_under_a_fifth_of_the_window_gives_the_delivery_rate():
 def test_a_link_busy_a_quarter_of_the_window_gives_its_goodput():
     """`BUSY_SHARE_MIN` is 0.2, not more: at 0.4 the goodput takes over too
     late after the link's rate drops, and a pong waits a second behind
-    snapshots (fleetless/fleetless#1479)."""
+    snapshots."""
     kernel = _Kernel()
     rate = _link(kernel)
     rate.sample()

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The failsafe process's environment (`failsafe.child_environment`): the
 bridge's own, with the import path made safe and Fast DDS on UDP unless the
-robot chose its transports itself (fleetless/fleetless#1124)."""
+robot chose its transports itself."""
 
 import os
 

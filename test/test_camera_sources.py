@@ -1922,7 +1922,7 @@ def test_a_mixed_transport_fleet_keeps_same_transport_parallel_and_cross_transpo
     # busy runner those arrivals spread out by more than one open's
     # `delay_s`: a `udp` camera that reaches the gate after the other has
     # finished opens alone, and there is no overlap to see (Lyrical, CI run
-    # 45894259260; fleetless/fleetless#1128). Each first open waits here for
+    # 45894259260). Each first open waits here for
     # the other four, then goes to the gate.
     arrived = threading.Barrier(len(fleet))
 

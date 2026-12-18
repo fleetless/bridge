@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The failsafe watchdog: the bridge's side of the failsafe process
-(fleetless/fleetless#1124; the child is `failsafe_process`).
+(the child is `failsafe_process`).
 
 What the bridge sees:
 
@@ -190,7 +190,7 @@ TRANSPORTS_VARIABLE = "FASTDDS_BUILTIN_TRANSPORTS"
 #: port more than about a second old whose listener looks idle, and it does
 #: so under a lock every send of that participant waits on. A new failsafe
 #: process opens the bridge's own long-lived port that way, so a fire could
-#: wait a third of a second (fleetless/fleetless#1124). Over UDP the process
+#: wait a third of a second. Over UDP the process
 #: opens no shared-memory port at all.
 CHILD_TRANSPORTS = "UDPv4"
 
@@ -603,7 +603,7 @@ class FailsafeWatchdog:
             # The process imports the arms' message types only once the
             # self-test's deadline is past, and a publish to a publisher
             # whose writer it has not created yet is dropped: `ok` waits for
-            # them (fleetless/fleetless#1124).
+            # them.
             self._await(parent_conn, "writers", WRITERS_TIMEOUT_S)
         return lateness_ms
 

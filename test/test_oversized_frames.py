@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""No text frame over `BRIDGE_FRAME_MAX_BYTES` (fleetless/fleetless#1222).
+"""No text frame over `BRIDGE_FRAME_MAX_BYTES`.
 
 The cloud closes the socket at 2 MiB with 1009 and the bridge would
 reconnect into the same frame, so every frame that can grow that large on
@@ -250,7 +250,7 @@ def test_a_value_whose_frame_is_exactly_the_limit_is_sent(recording_log):
     assert len(recording_log.warnings) == 1
 
 
-# --- drops per source, and a fit ends the report window (fleetless/fleetless#1301)
+# --- drops per source, and a fit ends the report window ------------------
 
 
 def _reports(reports):
@@ -371,8 +371,7 @@ def test_a_new_session_ends_both_report_windows_and_keeps_the_log_windows_and_wa
 
 def test_a_reconnect_within_the_minute_reports_the_next_drop_at_once(recording_log):
     # The cloud keeps resource health in memory: one that restarted has
-    # forgotten the drop it was told about (fleetless/fleetless#1301, review
-    # pass B, O1). The log line stays once a minute.
+    # forgotten the drop it was told about. The log line stays once a minute.
     ros = SessionRos()
     reported = []
 

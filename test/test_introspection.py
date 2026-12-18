@@ -42,7 +42,7 @@ def test_graph_snapshot_reports_an_action_and_hides_its_backing_topics_and_servi
 
     # Destroyed by hand: `spun_node`'s `destroy_node()` leaves an action
     # server to the garbage collector, and until it runs, `/count` stays
-    # served for every test after this one in the process (fleetless#1393).
+    # served for every test after this one in the process.
     server = ActionServer(spun_node, Fibonacci, "count", execute)
     try:
         wait_until(lambda: any(a["name"] == "/count" for a in graph_snapshot(spun_node)["actions"]))
