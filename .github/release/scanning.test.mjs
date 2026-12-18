@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Tests of .github/release/scanning.mjs (fleetless/fleetless#1419). The source
+// Tests of .github/release/scanning.mjs. The source
 // copy lives in fleetless/fleetless; every repository carries it byte-identical.
 //
 //   node --test .github/release/scanning.test.mjs
