@@ -27,8 +27,8 @@ async def _finish_stop(publisher) -> None:
     `start_live` and `stop_live` run as fire-and-forget tasks, and the loop
     cancels them when the bridge stops. A stop cut short there skips the
     teardown order `LivePublisher._teardown` keeps (track, connection,
-    end of candidates, encoder, signalling) and leaves the room joined
-    (fleetless/fleetless#1247). An error of the stop itself goes to the
+    end of candidates, encoder, signalling) and leaves the room joined.
+    An error of the stop itself goes to the
     caller as before."""
     stop = asyncio.ensure_future(publisher.stop())
     cancelled = False
@@ -86,12 +86,12 @@ class RuntimeLive(RuntimePart):
         self._live_locks: Dict[str, asyncio.Lock] = {}
         # The `start_live` calls not finished yet, by slug: waiting for the
         # slug's lock or joining. `stop_all_live` waits for them as well as
-        # for the committed publishers (fleetless/fleetless#1247).
+        # for the committed publishers.
         self._live_starting: Dict[str, int] = {}
         # The joins (`publisher.start()`) in flight, each with whether the
         # session that asked for it has ended and cancelled it. A join can
         # wait a minute for a TURN relay that stopped answering, and the end
-        # of a session does not wait for it (fleetless/fleetless#1485).
+        # of a session does not wait for it.
         self._live_joins: Dict["asyncio.Future[None]", bool] = {}
         # Counts the cloud sessions that ended (`stop_all_live`). A start
         # whose session ended while it joined does not commit: it stops its
@@ -253,12 +253,12 @@ class RuntimeLive(RuntimePart):
         returns; the read that ends the session can come before the spawned
         start's first step, and `stop_all_live` with it. Read then, the start
         would take the next session for its own and commit with no session
-        to stop it (fleetless/fleetless#1485)."""
+        to stop it."""
         # Read before the lock: the publisher logs how long this start took,
         # and a stop still running for the same slug is part of that time.
         received_s = time.monotonic()
         # The session that asked. The start commits only if it is still the
-        # current one (fleetless/fleetless#1247).
+        # current one.
         session = self._live_session
         return self._counted_start(slug, url, room, token, request_id, received_s, session)
 
@@ -684,11 +684,9 @@ class RuntimeLive(RuntimePart):
         a session ending mid-`start_live` for some slug cannot race this:
         the session counts as ended first, so a start still joining stops
         its own publisher instead of committing it, and this waits for that
-        start's lock too, not only for the committed slugs
-        (fleetless/fleetless#1247).
+        start's lock too, not only for the committed slugs.
 
-        **Bounded once per session end, not once per camera**
-        (fleetless/fleetless#1485). A join still in flight is cancelled
+        **Bounded once per session end, not once per camera.** A join still in flight is cancelled
         rather than waited for: against a TURN relay that stopped answering
         an aioice before 0.10 gathers for a minute. Its start then stops the
         half-joined publisher and lets the slug's lock go. And the cameras

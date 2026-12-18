@@ -1,11 +1,11 @@
 ros-@ROS_DISTRO@-fleetless-bridge (6.6.8-0@DEB_CODENAME@) @DEB_CODENAME@; urgency=medium
 
-  * fix(live): a TURN relay that stops answering holds back the reconnect and a SIGTERM for at most 5 s, instead of 63 s or longer (fleetless/fleetless#1485)
-  * fix(live): the end of a session stops its cameras together and cancels a live start still joining, so a silent TURN relay holds back the reconnect and a SIGTERM for one bounded close per session end, not one per camera or a minute (fleetless/fleetless#1485)
+  * fix(live): a TURN relay that stops answering holds back the reconnect and a SIGTERM for at most 5 s, instead of 63 s or longer
+  * fix(live): the end of a session stops its cameras together and cancels a live start still joining, so a silent TURN relay holds back the reconnect and a SIGTERM for one bounded close per session end, not one per camera or a minute
   * docs(live): the session end's docstring names the aioice that gathers for a minute, not the distributions that ship it
-  * fix(live): a live start cancelled because its session ended closes the connection it had opened to the TURN relay, instead of leaving it open until the relay or the process ends it and logging an error over TLS at exit on Python 3.10 (fleetless/fleetless#1485)
-  * fix(live): a camera start read just before its cloud session ended no longer goes live after it, so the next session's start for that camera is answered instead of found already live (fleetless/fleetless#1485)
-  * fix(live): one dead weak reference anywhere in the bridge no longer keeps a cancelled live start's TURN relay socket open (fleetless/fleetless#1485)
+  * fix(live): a live start cancelled because its session ended closes the connection it had opened to the TURN relay, instead of leaving it open until the relay or the process ends it and logging an error over TLS at exit on Python 3.10
+  * fix(live): a camera start read just before its cloud session ended no longer goes live after it, so the next session's start for that camera is answered instead of found already live
+  * fix(live): one dead weak reference anywhere in the bridge no longer keeps a cancelled live start's TURN relay socket open
 
  -- Andre Dehne <andre@dehne-robotik.de>  Sun, 13 Dec 2026 07:48:07 +0000
 
@@ -18,18 +18,18 @@ ros-@ROS_DISTRO@-fleetless-bridge (6.6.7-0@DEB_CODENAME@) @DEB_CODENAME@; urgenc
   * refactor(protocol): each cloud frame type has a parser of its own, found by its type in one table
   * refactor(client): a session hands each frame from the cloud to a handler of its own
   * refactor(client): the handler table's comment says frame classes are frozen and have no subclasses
-  * fix(protocol): a ping whose latency or lag is NaN or infinite is answered instead of stopping the bridge (fleetless/fleetless#1431)
-  * fix(protocol): a frame nested deeper than the JSON decoder goes is refused instead of stopping the bridge (fleetless/fleetless#1431)
-  * fix(protocol): a frame whose type is a list nested almost as deep as the JSON decoder goes is refused (fleetless/fleetless#1431)
-  * fix(protocol): a frame from the cloud that carries NaN or an infinity is refused instead of reaching ROS, the failsafe's message included (fleetless/fleetless#1431)
-  * fix(sampling): a value scaled past a float's range goes out as null instead of an Infinity the cloud cannot read (fleetless/fleetless#1431)
-  * fix(protocol): a ping whose lag is an integer past a float's range reads as nothing measured instead of losing the low-bandwidth transition (fleetless/fleetless#1431)
-  * fix(protocol): a frame from the cloud that carries an integer past a float's range is refused instead of stopping the bridge (fleetless/fleetless#1431)
-  * refactor(runtime): the ROS runtime's work is done by collaborators it owns, each in a module of its own (fleetless/fleetless#1436)
-  * refactor(runtime): the asset sync and a job's cancel come under the complexity limit by extraction (fleetless/fleetless#1436)
-  * refactor(runtime): the ceiling follows what the split moved, and the runtime leaves the pending list (fleetless/fleetless#1436)
-  * docs(runtime): comments that sent a reader to a method the ROS runtime no longer has now name the collaborator that owns it (fleetless/fleetless#1436)
-  * docs(protocol): the JSON gate's docstring says what a frame that opens it without a past-range integer costs: nesting depth, not its reading (fleetless/fleetless#1436)
+  * fix(protocol): a ping whose latency or lag is NaN or infinite is answered instead of stopping the bridge
+  * fix(protocol): a frame nested deeper than the JSON decoder goes is refused instead of stopping the bridge
+  * fix(protocol): a frame whose type is a list nested almost as deep as the JSON decoder goes is refused
+  * fix(protocol): a frame from the cloud that carries NaN or an infinity is refused instead of reaching ROS, the failsafe's message included
+  * fix(sampling): a value scaled past a float's range goes out as null instead of an Infinity the cloud cannot read
+  * fix(protocol): a ping whose lag is an integer past a float's range reads as nothing measured instead of losing the low-bandwidth transition
+  * fix(protocol): a frame from the cloud that carries an integer past a float's range is refused instead of stopping the bridge
+  * refactor(runtime): the ROS runtime's work is done by collaborators it owns, each in a module of its own
+  * refactor(runtime): the asset sync and a job's cancel come under the complexity limit by extraction
+  * refactor(runtime): the ceiling follows what the split moved, and the runtime leaves the pending list
+  * docs(runtime): comments that sent a reader to a method the ROS runtime no longer has now name the collaborator that owns it
+  * docs(protocol): the JSON gate's docstring says what a frame that opens it without a past-range integer costs: nesting depth, not its reading
   * fix(client): the kernel holds at most 16 KiB of unsent frames, so a pong no longer waits behind hundreds of kilobytes of snapshots
   * fix(client): the bridge reads the link's rate from the kernel, by what it delivered while it was the limit
   * fix(client): a snapshot holds the link for at most a quarter second, sized by the rate the link delivered
@@ -42,16 +42,16 @@ ros-@ROS_DISTRO@-fleetless-bridge (6.6.7-0@DEB_CODENAME@) @DEB_CODENAME@; urgenc
 
 ros-@ROS_DISTRO@-fleetless-bridge (6.6.6-0@DEB_CODENAME@) @DEB_CODENAME@; urgency=medium
 
-  * fix(work-queue): a queued job whose wake-up was lost now runs within a second instead of waiting up to 10 s (fleetless/fleetless#1238)
+  * fix(work-queue): a queued job whose wake-up was lost now runs within a second instead of waiting up to 10 s
   * docs(work-queue): the summary's safety-net count is an upper bound on lost wake-ups
 
  -- Andre Dehne <andre@dehne-robotik.de>  Wed, 02 Dec 2026 09:44:29 +0000
 
 ros-@ROS_DISTRO@-fleetless-bridge (6.6.5-0@DEB_CODENAME@) @DEB_CODENAME@; urgency=medium
 
-  * fix(live): a teardown waits for the hardware encoder's close as long as the encoder's own bounds allow (fleetless/fleetless#1147)
-  * fix(live): a live start still joining when the cloud session ends no longer keeps publishing after it (fleetless/fleetless#1247)
-  * fix(failsafe): a stop sent to the bridge's whole process group no longer reports the failsafe process as crashed or starts a new one (fleetless/fleetless#1124)
+  * fix(live): a teardown waits for the hardware encoder's close as long as the encoder's own bounds allow
+  * fix(live): a live start still joining when the cloud session ends no longer keeps publishing after it
+  * fix(failsafe): a stop sent to the bridge's whole process group no longer reports the failsafe process as crashed or starts a new one
 
  -- Andre Dehne <andre@dehne-robotik.de>  Tue, 01 Dec 2026 03:58:52 +0000
 
@@ -65,8 +65,8 @@ ros-@ROS_DISTRO@-fleetless-bridge (6.6.4-0@DEB_CODENAME@) @DEB_CODENAME@; urgenc
 
 ros-@ROS_DISTRO@-fleetless-bridge (6.6.3-0@DEB_CODENAME@) @DEB_CODENAME@; urgency=medium
 
-  * fix(live): a live session that ends while ICE is still checking leaves no burst of tracebacks and no ICE checks running (fleetless/fleetless#1247)
-  * fix(live): a pending aioice task that waits on no STUN transaction keeps its ERROR line (fleetless/fleetless#1247)
+  * fix(live): a live session that ends while ICE is still checking leaves no burst of tracebacks and no ICE checks running
+  * fix(live): a pending aioice task that waits on no STUN transaction keeps its ERROR line
 
  -- Andre Dehne <andre@dehne-robotik.de>  Mon, 30 Nov 2026 08:56:30 +0000
 
@@ -93,16 +93,16 @@ ros-@ROS_DISTRO@-fleetless-bridge (6.6.2-0@DEB_CODENAME@) @DEB_CODENAME@; urgenc
   * fix(failsafe): a stop's word about a failsafe that reached no reader now reaches the bridge's log
   * fix(failsafe): a stop right after a restart sends a failsafe a recorder had again to the robot's reader, and gives a late one its acknowledgement time
   * fix(failsafe): a stop right after a restart, with no teardown before it, keeps a publisher's failsafe for the robot's late reader
-  * docs(failsafe): the watchdog's module comment says not_alive counts any word from the process, not only alive (fleetless/fleetless#1124)
-  * docs: the README and the apt description say the same in plainer words, and the apt description names the three dependencies it once installed from PyPI (fleetless/fleetless#1322)
-  * docs: the README writes its kill-test range and the token's missing default in words, and the apt description says ROS 2 (fleetless/fleetless#1322)
+  * docs(failsafe): the watchdog's module comment says not_alive counts any word from the process, not only alive
+  * docs: the README and the apt description say the same in plainer words, and the apt description names the three dependencies it once installed from PyPI
+  * docs: the README writes its kill-test range and the token's missing default in words, and the apt description says ROS 2
   * fix(jobs): the bridge's log says, for each job it re-attached after a restart, how long its action server took to answer and how the job ended
   * fix(jobs): a restarted bridge asks the action server how a goal ended, however long it was down
   * fix(jobs): the log line of a re-attached job names how it ended even when another check settled it and the update was already sent
   * docs: the apt and rosdep READMEs, CONTRIBUTING and SECURITY say the same in plainer words, and the apt README says where the signing key lives now
   * docs: CONTRIBUTING packs the contracts version test/contracts/SOURCE.md names, not 1.0.5
-  * fix(failsafe): after a restart the watchdog is `ok` only once its new process has every publisher's writer, so a publish right after it is no longer dropped (fleetless/fleetless#1124)
-  * fix: a stop the moment the bridge sets up its logging still logs that it stopped (fleetless/fleetless#1124)
+  * fix(failsafe): after a restart the watchdog is `ok` only once its new process has every publisher's writer, so a publish right after it is no longer dropped
+  * fix: a stop the moment the bridge sets up its logging still logs that it stopped
 
  -- Andre Dehne <andre@dehne-robotik.de>  Mon, 30 Nov 2026 06:02:35 +0000
 

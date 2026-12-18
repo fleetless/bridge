@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A live start and the cloud session that asked for it, on a real node
-(fleetless/fleetless#1247, fleetless/fleetless#1485).
+"""A live start and the cloud session that asked for it, on a real node.
 
 The rest of the start-and-session cases are in `test_ros_runtime.py`, whose
 stand-in publisher these use.

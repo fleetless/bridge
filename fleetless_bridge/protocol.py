@@ -707,7 +707,7 @@ class CloudCancel:
     that answers this frame, so the cloud can tell its caller what the
     action server said.
 
-    `own_only` (fleetless#84): `True` limits the cancel to a job this
+    `own_only`: `True` limits the cancel to a job this
     bridge started itself and holds — the cloud sets it on the cancels it
     sends on its own (a republish's reset), never on a user's. Absent on
     the wire is `False`, today's meaning."""
@@ -990,7 +990,7 @@ def fit_type_definitions_message(
     unresolved: Sequence[str],
     max_bytes: int = BRIDGE_FRAME_MAX_BYTES,
 ) -> Tuple[str, List[str]]:
-    """`type_definitions_message`, kept within `max_bytes` (fleetless/fleetless#1221).
+    """`type_definitions_message`, kept within `max_bytes`.
 
     While the payload would exceed the budget, the last definition's name
     moves to `unresolved`: the cloud asks a name from a batch again on its

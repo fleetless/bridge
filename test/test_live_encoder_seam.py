@@ -440,7 +440,7 @@ def test_the_close_wait_outlasts_the_hardware_encoder_s_own_close_of_a_running_f
     frame bounds (a bitrate change, a keyframe request, the frame), the
     pipeline's stop and the watcher's record: 6 s. A wait shorter than that
     logged a close inside its own bounds as left behind, and the camera's
-    next start probed a new encoder beside it (fleetless/fleetless#1147)."""
+    next start probed a new encoder beside it."""
     from fleetless_bridge import live_encoder
 
     running = (

@@ -66,7 +66,7 @@ ACTION_SERVER_DISCOVERY_GRACE_S = 30.0
 # restarted process re-attached, it starts when that process first asked for
 # the result, or first saw the goal end, whichever is later
 # (`_check_reconciled_goals`): the time it was down is no wait, and the action
-# server, not the bridge, knows how long it keeps a result (fleetless#1251).
+# server, not the bridge, knows how long it keeps a result.
 TERMINAL_RESULT_WAIT_S = 10.0
 
 
@@ -74,7 +74,7 @@ TERMINAL_RESULT_WAIT_S = 10.0
 # sent again (`_check_reconciled_goals`), while the goal is not active: an
 # answer rmw dropped ("failed to send response") never comes, and asking
 # changes nothing on the server. At most TERMINAL_RESULT_WAIT_S / this = 5
-# requests before the bound above (fleetless#1251).
+# requests before the bound above.
 RESULT_REQUEST_RETRY_S = 2.0
 
 
@@ -150,14 +150,14 @@ class RuntimeGoalWatch(RuntimePart):
           (`GoalStatus.STATUS_UNKNOWN` — its result expired, or a
           different server entirely since the restart), or the request
           fails: the end this bridge stored, if it saw one, with
-          `result_omitted: not_kept` (fleetless#1487); else `lost`/
+          `result_omitted: not_kept`; else `lost`/
           `job_unknown_to_bridge`.
 
         However long the restart took: the persisted time of the goal's
         end only says that it ended (`ended_before_restart`); the bound on
         its result starts in this process (`_check_reconciled_goals`), and
         the server's own `result_timeout` decides how long it can still
-        answer (fleetless#1251)."""
+        answer."""
         for job_id, (mapped_slug, goal_id) in list(self._unreconciled_goals.items()):
             if mapped_slug != slug:
                 continue
@@ -290,8 +290,8 @@ class RuntimeGoalWatch(RuntimePart):
         """A re-attached goal that ended gets no result in time: at the
         deadline (its result service never matched) or at the result wait
         (it matched, and never answered). The end this bridge stored beats
-        `lost`, which could replace an end the cloud already holds
-        (fleetless/fleetless#1487, review r-1487-d2). False, and nothing
+        `lost`, which could replace an end the cloud already holds.
+        False, and nothing
         settled, when none is stored."""
         if job_id not in self._terminal_statuses:
             return False
@@ -408,7 +408,7 @@ class RuntimeGoalWatch(RuntimePart):
     def _settle_reconciled_goal(self, job_id: str, slug: str, future) -> None:
         """The action server's answer wins whenever it has one. Only when it
         no longer knows the goal, or the request failed, does a stored end
-        (`_settle_from_stored_status`) stand in for it (fleetless#1487)."""
+        (`_settle_from_stored_status`) stand in for it."""
         try:
             response = future.result()
         except Exception as exc:  # noqa: BLE001 - reported to the caller, not raised here
@@ -570,7 +570,7 @@ class RuntimeGoalWatch(RuntimePart):
         to lose" branch to tell a genuine gap (no goal of any kind left
         on the action) from a tick where the tracker's own status view
         merely has not (yet, or again) caught up with a job the bridge
-        knows perfectly well is still running (fleetless#92). `state_of`
+        knows perfectly well is still running. `state_of`
         rather than `origin_of` alone: a job already settled but not yet
         delivered (e.g. this very method just declared it `lost`) must
         not count as "running" here, or the reset below would never run
@@ -633,10 +633,10 @@ class RuntimeGoalWatch(RuntimePart):
 
         **An empty `active_goal_ids()` resets the debounce state only if
         the bridge also holds no non-terminal own job for this slug**
-        (`_slug_has_running_own_job`, fleetless#92). The tracker's own
+        (`_slug_has_running_own_job`). The tracker's own
         status view can lag the bridge's: right after a goal is accepted
         `active_goal_ids()` reads empty for a tick or more although the
-        job that goal belongs to is running (measured in fleetless#92),
+        job that goal belongs to is running (measured),
         and nothing guarantees a later snapshot names it either — each
         snapshot replaces the last wholesale (`GoalTracker._on_status`).
         Resetting `liveness_confirmed_ready` on such a tick is harmless
@@ -644,7 +644,7 @@ class RuntimeGoalWatch(RuntimePart):
         "seen ready" back into "never seen", so a server that vanishes
         moments later is reported only after
         `ACTION_SERVER_DISCOVERY_GRACE_S` + debounce (33s) instead of the
-        3s debounce. The 33.02s CI failures in fleetless#92 were this
+        3s debounce. The 33.02s CI failures seen once were this
         reset wiping the liveness tests' hand-seeded `True` in the
         post-acceptance gap; a real `True` wiped by a later gap was not
         reproduced under load, so this guards a path that was shown

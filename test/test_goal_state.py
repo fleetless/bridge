@@ -35,7 +35,7 @@ def test_invalid_observation_does_not_discard_a_valid_goal_mapping(tmp_path):
 
 
 def test_a_terminal_status_round_trips_as_the_fourth_element(tmp_path):
-    """How the goal ended, beside when (fleetless#1487); the status alone,
+    """How the goal ended, beside when; the status alone,
     never the result."""
     path = tmp_path / "goal_state.json"
     mapping = {"job-1": ("drive_to", "goal-a"), "job-2": ("dock", "goal-b"), "job-3": ("x", "g")}

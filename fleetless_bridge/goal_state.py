@@ -6,8 +6,8 @@ executor-thread-sensitive) — this module only reads and writes one small
 JSON file. A third element, when present, is the first observed terminal
 status as Unix seconds; a fourth, how the goal ended (`succeeded`,
 `aborted` or `cancelled`, `TERMINAL_STATUS_WORDS`), so a restarted bridge
-can still report the end when the action server has forgotten the goal
-(fleetless#1487). Two- and three-element entries remain readable.
+can still report the end when the action server has forgotten the goal.
+Two- and three-element entries remain readable.
 
 Written before a goal is sent, so a mapping entry always exists by the time
 there is anything to lose; removed once the job is terminal *and reported*.

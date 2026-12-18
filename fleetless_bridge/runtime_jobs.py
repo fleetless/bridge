@@ -219,7 +219,7 @@ class RuntimeJobs(RuntimePart):
         cancelled is `_cancel_job`'s: `job_id=None` every goal active on the
         action, a held `job_id` that job's goal alone, an id the bridge does
         not hold every *external* goal on the action, never an own one.
-        With `own_only` (fleetless#84) only a job this bridge holds as its
+        With `own_only` only a job this bridge holds as its
         own is cancelled; any other id cancels nothing and is answered
         `goals=[]`.
 
@@ -399,7 +399,7 @@ class RuntimeJobs(RuntimePart):
         Never an own goal: that is a different job this bridge knows, and
         cancelling it would cancel the wrong job.
 
-        `own_only` (fleetless#84) is the cloud's own cancel — a republish's
+        `own_only` is the cloud's own cancel — a republish's
         reset. It cancels the named job only if this bridge holds it as its
         own; an id it does not hold, or holds as an external goal, cancels
         nothing: only a user's explicit cancel may stop a goal Fleetless
@@ -675,8 +675,8 @@ class RuntimeJobs(RuntimePart):
     def _on_job_delivered(self, job_id: str) -> None:
         """`JobManager.on_finished`: `job_id`'s terminal update reached the
         cloud, as far as the bridge can tell: sent, and a frame arrived late
-        enough after it to prove its link (`JobManager.confirm_sent_ends`,
-        fleetless/fleetless#1487). Called on the asyncio thread, while the
+        enough after it to prove its link (`JobManager.confirm_sent_ends`).
+        Called on the asyncio thread, while the
         mapping is executor-thread state, so the removal is handed to the
         executor rather than done here. Nothing to hand over once the
         runtime is stopped: the entry then simply stays for the next
@@ -702,7 +702,7 @@ class RuntimeJobs(RuntimePart):
         """At `start()`: when each persisted own goal was seen to end, and
         how, if the entry says (`goal_state.py`). The status is what a
         restarted bridge reports when the action server has forgotten the
-        goal (fleetless#1487)."""
+        goal."""
         self._terminal_observations = load_terminal_observations(path)
         self._terminal_statuses = load_terminal_statuses(path)
 

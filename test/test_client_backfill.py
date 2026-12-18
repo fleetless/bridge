@@ -105,7 +105,7 @@ def test_a_backfill_datapoint_says_so_and_a_live_one_does_not():
     assert replayed["slug"] == "old" and replayed["backfill"] is True
 
 
-# --- the session's first config comes before any backfill (#1262) -----------
+# --- the session's first config comes before any backfill ------------------
 
 _BATTERY = {"topic": "/battery", "type": "sensor_msgs/msg/BatteryState", "field": "percentage"}
 

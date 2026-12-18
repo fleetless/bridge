@@ -386,7 +386,7 @@ class Session:
         # this slug", today's behaviour, and the meaning every existing
         # caller of this helper already relies on. `request_id` is required
         # on the wire since protocol 5; it correlates the `cancel_result`.
-        # `own_only` defaults to omitted (fleetless#84): every existing
+        # `own_only` defaults to omitted: every existing
         # caller sends today's frame, and adding the key only when it is
         # not `None` keeps that true.
         frame = {"type": "cancel", "request_id": request_id, "slug": slug, "job_id": job_id}

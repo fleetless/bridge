@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A live session's peer connection, closed within a bound
-(fleetless/fleetless#1485).
+"""A live session's peer connection, closed within a bound.
 
 `pc.close()` deletes the TURN allocation, and a relay that stopped answering
 without a FIN or an RST (a Wi-Fi roam, a lost NAT mapping) never answers:

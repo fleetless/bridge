@@ -915,8 +915,8 @@ def test_a_killed_failsafe_process_is_failed_and_replaced():
     second can stall once for up to 333 ms around that discovery, on its own
     side: Fast DDS 2.x shared memory sleeps in `Port::healthy_check` the
     first time it sends to such a port (fixed upstream in 3.6.x). That is
-    the subscriber's Fast DDS, not the bridge, and fleetless/fleetless#1124
-    records the limit.
+    the subscriber's Fast DDS, not the bridge, and a limit
+    the bridge cannot lift.
 
     It runs on Fast DDS's default transports, shared memory included, as a
     robot's subscriber does: the replacement has no shared-memory port to

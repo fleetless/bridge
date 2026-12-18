@@ -91,7 +91,7 @@ def by_slug(entries):
 #: How long `drain_until` waits in all. The bridge's heartbeat repeats
 #: `running` every second, so a job that never settles never runs out the
 #: per-update `timeout`; this fails it with what it last said instead of
-#: hanging the suite (fleetless#1393). A bound on a failure only, so generous:
+#: hanging the suite. A bound on a failure only, so generous:
 #: a passing drain takes what the job takes.
 DRAIN_DEADLINE_S = 30.0
 

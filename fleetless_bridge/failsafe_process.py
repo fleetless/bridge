@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The failsafe process: the child side of `failsafe.FailsafeWatchdog`.
 
-A process of its own, not a thread (fleetless/fleetless#1124). A thread in the
+A process of its own, not a thread. A thread in the
 bridge's interpreter needs the bridge's GIL to publish. Under a busy executor
 it was measured 12 ms late, and under four busy Python threads up to 327 ms.
 This process has its own interpreter and its own GIL, and nothing else runs in
@@ -454,7 +454,7 @@ class FailsafeProcess:
     def _say_writers(self) -> None:
         """`writers`, once, after the self-test's report: every arm has its
         writer, so no publish from here on is dropped for want of one. The
-        bridge says `ok` only then (fleetless/fleetless#1124). An arm whose
+        bridge says `ok` only then. An arm whose
         type is loaded has its writer at once (`_arm`, `_create_pending`),
         unless it waits for a retiring writer of another type on its topic.
         That wait is a type change's, which can last a replacement's window,

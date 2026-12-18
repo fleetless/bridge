@@ -174,7 +174,7 @@ CLOSE_TIMEOUT_S = 5.0
 MAX_SEND_OCCUPANCY_S = 2.0
 
 # How long one snapshot may hold the link: `snapshot_max_bytes()` asks for
-# what the link delivers in this long (fleetless/fleetless#1479).
+# what the link delivers in this long.
 #
 # A snapshot is one WebSocket message, and the pong is a text message, not a
 # control frame: once a snapshot's first byte is written, a pong waits for the
@@ -249,7 +249,7 @@ _OMITTED_RESULT_IDS_MAX = 1024
 _FRAME_TYPE_RE = re.compile(r'^\{"type": "([a-z_]+)"')
 
 # The budget a `type_definitions` answer is kept under (`_handle_type_request`):
-# the cloud's frame limit (fleetless/fleetless#1221), which the writer guard
+# the cloud's frame limit, which the writer guard
 # would otherwise enforce by refusing the whole answer. A module name so a
 # test can shrink it.
 TYPE_DEFINITIONS_MAX_BYTES = BRIDGE_FRAME_MAX_BYTES
@@ -1072,7 +1072,7 @@ class DatapointDropGuard:
     (`datapoint_dropped`) at most once a minute per slug and source while
     its values stay too large.
 
-    **Two sources, live and buffered** (fleetless/fleetless#1301). Each has
+    **Two sources, live and buffered**. Each has
     its own log window and its own report window per slug. The catch-up
     after an outage replays values older than the live ones; with one
     window between them, a buffered drop held back the report of a live one
@@ -1689,7 +1689,7 @@ class BridgeClient:
         The runtime hears it first (`stopping()`, a flag): a SIGTERM to the
         whole process group ends the failsafe process too, often before the
         runtime's own stop runs, and that end is the bridge's stop, not a
-        crash (fleetless/fleetless#1124)."""
+        crash."""
         stopping = getattr(self._ros, "stopping", None)
         if stopping is not None:
             stopping()

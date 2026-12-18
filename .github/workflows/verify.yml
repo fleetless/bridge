@@ -43,8 +43,8 @@ on:
     branches: [main]
   pull_request:
 
-# A new push to a pull request cancels the run of the push before it
-# (fleetless/fleetless#296). Only `pull_request` runs of the same pull
+# A new push to a pull request cancels the run of the push before it.
+# Only `pull_request` runs of the same pull
 # request share a group; every other run (a push to `main`, a manual run)
 # gets a group of its own, `run_id`, and is never cancelled.
 concurrency:
@@ -270,7 +270,7 @@ jobs:
           package-manager-cache: false
       - run: node --test '.github/release/*.test.mjs'
 
-  # The scan gates (fleetless/fleetless#1419), from the copy every
+  # The scan gates, from the copy every
   # repository carries in .github/release/scanning.mjs: every action pinned
   # by commit, and no secret in the commits this run brings (redacted: this
   # log is public). No `pnpm audit`: the bridge has no npm dependency.

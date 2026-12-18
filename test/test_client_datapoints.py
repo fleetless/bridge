@@ -62,7 +62,7 @@ class _FakeJobs:
     def mark_delivered(self, update):
         self.delivered_calls.append(update)
 
-    # The sent-end proof (fleetless/fleetless#1487) is `JobManager`'s own;
+    # The sent-end proof is `JobManager`'s own;
     # test_sent_end_proof.py drives it with a real one.
     def hold_sent_end(self, update, now):
         pass

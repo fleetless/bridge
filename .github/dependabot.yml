@@ -1,4 +1,4 @@
-# Dependabot (fleetless/fleetless#1419). Version updates once a month,
+# Dependabot. Version updates once a month,
 # one grouped pull request per ecosystem; security updates grouped the same way,
 # as soon as GitHub reports them. No major versions (a major is a planned
 # change), a 3-day cooldown (pnpm's minimumReleaseAge is one day), no labels

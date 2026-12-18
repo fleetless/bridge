@@ -6,11 +6,11 @@ link delivers.
 socket, pong first and snapshots last. The tiers end at `send()`: whatever the
 kernel has accepted and not yet sent is ahead of the next pong, whatever its
 tier. With an autotuned send buffer that is hundreds of kilobytes of
-snapshots on a slow uplink, and a pong waits a second behind them
-(fleetless/fleetless#1479). Everything here reads or sets
-that socket, and nothing here is fatal. Only `None` (a test fake, a transport
-without a socket) is left alone without a word; a socket that refuses an
-option, one that is not TCP among them, gets a warning once per process.
+snapshots on a slow uplink, and a pong waits a second behind them.
+Everything here reads or sets that socket, and nothing here is fatal. Only
+`None` (a test fake, a transport without a socket) is left alone without a
+word; a socket that refuses an option, one that is not TCP among them, gets a
+warning once per process.
 """
 
 import asyncio

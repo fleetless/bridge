@@ -517,7 +517,7 @@ def test_one_of_several_jobs_on_a_slug_ending_does_not_free_the_slug():
 
 
 def test_on_finished_is_called_once_a_jobs_end_is_confirmed_not_when_it_is_sent():
-    """fleetless/fleetless#1487: a send into a silently dead link succeeds,
+    """A send into a silently dead link succeeds,
     so `mark_delivered` retires the job (the slug is free) but keeps what a
     restart needs; only the confirmation lets `on_finished` drop it."""
     jobs = JobManager()
@@ -622,7 +622,7 @@ def test_past_the_cap_the_oldest_held_end_is_confirmed_unproved(monkeypatch):
     assert retired == ["job-0"]
     assert jobs.sent_end_of("job-0") is None
     assert jobs.sent_end_of("job-{}".format(MAX_HELD_SENT_ENDS)) is not None
-    # Said, not silent (review r-1487-d2): one warning, naming the job.
+    # Said, not silent: one warning, naming the job.
     assert len(warnings) == 1 and "'job-0'" in warnings[0]
 
 
