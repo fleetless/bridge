@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The scan gates of every Fleetless repository (fleetless/fleetless#1419).
+// The scan gates of every Fleetless repository.
 //
 // The source copy lives in fleetless/fleetless at .github/release/scanning.mjs;
 // every other repository carries it byte-identical, beside release.mjs, under
