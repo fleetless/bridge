@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Tests of .github/release/scanning.mjs. The source
-// copy lives in fleetless/fleetless; every repository carries it byte-identical.
+// Tests of .github/release/scanning.mjs. Every repository carries both files
+// byte-identical.
 //
 //   node --test .github/release/scanning.test.mjs
 import assert from 'node:assert/strict'
@@ -561,8 +561,19 @@ test('image: --ref or --report, exactly one', () => {
   }
 })
 
+test('image: --local takes an image id, never a tag, and nothing beside it', () => {
+  for (const ref of ['ghcr.io/example/server:1.2.3', 'sha256:abc', 'server']) {
+    const r = spawnSync(process.execPath, [script, 'image', '--local', ref], { encoding: 'utf8' })
+    assert.equal(r.status, 2, ref)
+    assert.match(r.stderr, /is not an image id/)
+  }
+  const both = spawnSync(process.execPath, [script, 'image', '--local', `sha256:${'a'.repeat(64)}`, '--report', 'r.json'], { encoding: 'utf8' })
+  assert.equal(both.status, 2)
+  assert.match(both.stderr, /or --local/)
+})
+
 test('image: --ref takes a digest, never a tag that can move', () => {
-  for (const ref of ['ghcr.io/fleetless/cloud:1.2.3', 'ghcr.io/fleetless/cloud@sha256:abc', `ghcr.io/fleetless/cloud:1@sha256:${'A'.repeat(64)}`]) {
+  for (const ref of ['ghcr.io/example/server:1.2.3', 'ghcr.io/example/server@sha256:abc', `ghcr.io/example/server:1@sha256:${'A'.repeat(64)}`]) {
     const r = spawnSync(process.execPath, [script, 'image', '--ref', ref], { encoding: 'utf8' })
     assert.equal(r.status, 2, ref)
     assert.match(r.stderr, /is not <image>@sha256:<digest>/)
