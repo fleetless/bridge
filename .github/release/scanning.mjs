@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // The scan gates of every Fleetless repository.
 //
-// The source copy lives in fleetless/fleetless at .github/release/scanning.mjs;
-// every other repository carries it byte-identical, beside release.mjs, under
-// the same licence. Change it there and copy it, never in one repository alone.
+// Every repository carries this file and its test byte-identical, under the same
+// licence. Change them in all of them, never in one repository alone.
 //
 //   node .github/release/scanning.mjs audit   [--dir <d>] [--allowlist <file>] [--public]
-//   node .github/release/scanning.mjs image   (--ref <image@digest> [--platform <p>] | --report <grype.json>)
+//   node .github/release/scanning.mjs image   (--ref <image@digest> [--platform <p>] | --local <image id> | --report <grype.json>)
 //                                        [--allowlist <file>] [--public]
 //   node .github/release/scanning.mjs leaks
 //   node .github/release/scanning.mjs pins    [--dir <d>] [--offline]
@@ -14,8 +13,8 @@
 //   node .github/release/scanning.mjs install <grype|gitleaks> <dir>
 //
 // `audit` runs `pnpm audit --prod --json` and holds every advisory it reports
-// against audit-allowlist.json. `image` scans an image by its digest with Grype
-// (or reads a report) and holds its High and Critical findings that have a fix
+// against audit-allowlist.json. `image` scans an image by its digest with Grype,
+// or one the local Docker holds by its id, before it is pushed (or reads a report) and holds its High and Critical findings that have a fix
 // against image-scan-allowlist.json: a Medium gate would block every release on
 // the base distribution's backlog, and an unfixed finding cannot be closed by a
 // rebuild. `leaks` runs gitleaks over the commits this run brings. `pins` fails
@@ -478,11 +477,11 @@ const scratch = () => process.env.RUNNER_TEMP || mkdtempSync(join(tmpdir(), 'sca
 
 const git = (args, opts = {}) => spawnSync('git', args, { encoding: 'utf8', ...opts })
 
-async function scanImage(ref, platform) {
+async function scanImage(ref, platform, source = 'registry') {
   const tmp = scratch()
   const grype = await install('grype', join(tmp, 'scanners'))
   const out = join(tmp, `grype-${`${ref}${platform ? `-${platform}` : ''}`.replace(/[^A-Za-z0-9._-]/g, '_')}.json`)
-  const args = [`registry:${ref}`, '-o', 'json', '--file', out, ...(platform ? ['--platform', platform] : [])]
+  const args = [`${source}:${ref}`, '-o', 'json', '--file', out, ...(platform ? ['--platform', platform] : [])]
   console.log(`image: ${ref}${platform ? ` (${platform})` : ''}`)
   // Grype refuses a vulnerability database older than five days (its default),
   // so a database that did not update fails the scan rather than passing it.
@@ -559,14 +558,15 @@ export async function main(argv) {
     return report('audit', evaluate(findings, doc, { isPublic, staleFails: true }), [`- \`pnpm audit --prod\` in \`${args.dir ?? '.'}\`: ${findings.length} advisories`])
   }
   if (cmd === 'image') {
-    if (!args.report === !args.ref) throw new Error('image needs --ref <image@digest> or --report <grype.json>')
+    if ([args.report, args.ref, args.local].filter(Boolean).length !== 1) throw new Error('image needs --ref <image@digest> or --report <grype.json>, or --local <image id>')
     if (args.ref && !/^[^@\s]+@sha256:[0-9a-f]{64}$/.test(args.ref)) throw new Error(`image --ref ${args.ref} is not <image>@sha256:<digest>: a tag can move between the scan and the deploy`)
+    if (args.local && !/^sha256:[0-9a-f]{64}$/.test(args.local)) throw new Error(`image --local ${args.local} is not an image id (sha256:…): a tag can move between the scan and the push`)
     const doc = readJson(args.allowlist ?? 'image-scan-allowlist.json', 'allowlist')
-    const file = args.report ?? (await scanImage(args.ref, args.platform))
+    const file = args.report ?? (args.local ? await scanImage(args.local, undefined, 'docker') : await scanImage(args.ref, args.platform))
     const { gated, counts } = grypeFindings(readJson(file, 'report'))
     const tally = Object.entries(counts).map(([s, c]) => `${s} ${c.fixed + c.other} (${c.fixed} fixable)`).join(', ') || 'nothing'
     const unique = new Set(gated.map((g) => keyOf(g.id, g.package))).size
-    const head = [...(args.ref ? [`- \`${args.ref}\`${args.platform ? ` (${args.platform})` : ''}`] : []), `- Grype: ${tally}`, `- gated (High or Critical, fixable): ${unique}`]
+    const head = [...(args.local ? [`- local image \`${args.local}\``] : []), ...(args.ref ? [`- \`${args.ref}\`${args.platform ? ` (${args.platform})` : ''}`] : []), `- Grype: ${tally}`, `- gated (High or Critical, fixable): ${unique}`]
     return report('image scan', evaluate(gated, doc, { isPublic, staleFails: false, locations: true }), head)
   }
   if (cmd === 'leaks') return scanSecrets()
