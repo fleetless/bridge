@@ -1,0 +1,5 @@
+* docs: bridge 6.7.0 needs cloud v0.130.0 or later; a self-hosted installation updates its cloud and console first
+* feat(jobs): a bridge restarted after a goal ended reports how it ended, with result_omitted not_kept, when the action server no longer knows the goal, instead of losing the job
+* fix(jobs): this also holds when the action server sends the result before the status, as nav2 and every rclcpp_action server do, and across a second restart
+* fix(jobs): a job's end sent shortly before the connection silently died goes out again on the next connection
+* fix(jobs): a restarted bridge whose action server does not come back in time, or comes back and never answers, reports the end it stored instead of lost
