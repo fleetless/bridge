@@ -134,6 +134,16 @@ anything scoped `release`, are left out. They describe the work on this
 repository rather than the package a robot installs. A release with nothing
 else left refuses rather than announce an empty list.
 
+The notes name only repositories the reader can open: `#N` and the public
+repositories in `PUBLIC_REPOSITORIES` (`.github/release/bridge-version.mjs`).
+A group of references in brackets at the end of a subject keeps those and
+loses the rest. A reference to any other repository anywhere else in a
+subject refuses the release, because cutting it out of a sentence breaks the
+sentence. That release gets written notes instead: `debian/release-notes`,
+one `* ` bullet per line, replaces the subjects, goes through the same
+check, and the release commit deletes it. The release log lists the subjects
+it replaced.
+
 `scripts/verify_commit_messages.py` checks the messages you're about to push
 and refuses anything that names something a reader of the public history
 can't resolve. Run it before you push:

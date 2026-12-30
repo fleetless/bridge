@@ -5,7 +5,9 @@
 # Commits since the last tag (.github/release/release.mjs). A release PR
 # writes it into the three places that must agree — __version__,
 # package.xml, and a new top entry in debian/changelog.in listing the commit
-# subjects (bridge-version.mjs) — and the button run turns on GitHub
+# subjects, or debian/release-notes' bullets when a release needs written
+# notes; either way it refuses a reference to a repository the notes may not
+# name (bridge-version.mjs) — and the button run turns on GitHub
 # auto-merge and ends. GitHub runs the required `verify` check, the suite on
 # every distribution, and merges the PR once it passes; that merge starts
 # this workflow again (the `pull_request: closed` trigger), which tags the
