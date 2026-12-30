@@ -1569,7 +1569,8 @@ DOC_EXT = {".md", ".txt", ".yaml", ".yml"}
 #: decision somebody makes rather than a file that silently stops being scanned. ``debian/rules``
 #: is a makefile and ``debian/postinst`` is a shell script; the rest of ``debian/`` and all of
 #: ``apt/reprepro/conf/`` are declarative control files that describe this package to its own
-#: reader.
+#: reader. ``debian/release-notes`` is a release's written notes, read by
+#: ``.github/release/bridge-version.mjs`` and deleted by the release commit.
 CODE_NAMES = {
     "rules",
     "postinst",
@@ -1586,6 +1587,7 @@ DOC_NAMES = {
     "control",
     "copyright",
     "format",
+    "release-notes",
     "distributions",
     "options",
     "fleetless_bridge",
